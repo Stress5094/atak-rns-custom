@@ -148,6 +148,16 @@ android {
     }
 
     buildTypes {
+        // A debug build is signed with the local debug key and a published
+        // release with the key from the GitHub secret. Under one applicationId
+        // Android reads the swap as an upgrade, sees a different certificate,
+        // and refuses it -- reporting only "App not installed" with no reason,
+        // which costs an afternoon every time it happens. Separate ids let the
+        // two sit on one phone instead, which is also how you compare a bench
+        // build against the released one on the same handset.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
             if (signingReady) {

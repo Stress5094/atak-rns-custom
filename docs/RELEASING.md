@@ -120,6 +120,33 @@ debuggable build, and in a debuggable build this app registers a broadcast
 receiver that lets any other app on the phone key the radio. That is a bench
 convenience and the reason debug builds should stay on your own phones.
 
+## Debug and release are two apps on purpose
+
+They are signed with different keys -- the local debug key and the one from the
+secret -- and Android will not let either replace the other. Installed over one
+another they fail with a bare **"App not installed"** and no reason given, which
+looks like a corrupt download and is not one.
+
+So the debug build carries `applicationIdSuffix = ".debug"` and the launcher
+name **ATAK Radio Bridge (dev)**. The two install side by side; neither blocks
+the other; you can run a bench build against the released one on one handset.
+
+Two things follow from it:
+
+- The `FM_TEST` broadcast action follows the applicationId, so a bench command
+  aimed at a debug build reads
+  `-a io.github.stress5094.customrnsbridge.debug.FM_TEST`. Sent with the
+  unsuffixed action it reaches nothing and looks exactly like a command that
+  did not work.
+- `adb shell run-as` likewise takes the suffixed package for a debug build.
+
+A phone that still has a pre-suffix debug build on it holds the *release's*
+applicationId, so that old install does block a release APK. Uninstall it once;
+nothing after this change can recreate the clash.
+
+To see the real reason behind any "App not installed", use `adb install -r`,
+which prints `INSTALL_FAILED_UPDATE_INCOMPATIBLE` rather than swallowing it.
+
 ## If the build says the APK is unsigned
 
 The workflow checks, and fails loudly, because Gradle will otherwise produce

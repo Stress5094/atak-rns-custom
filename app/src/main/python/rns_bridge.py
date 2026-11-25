@@ -1211,7 +1211,7 @@ _NODE_ID_WAS_FRESH = _node_id_fresh
 #
 # One node id per line, ignoring blanks and `#` comments:
 #
-#     adb shell run-as io.github.stress5094.customrnsbridge \
+#     adb shell run-as io.github.stress5094.customrnsbridge.debug \
 #         sh -c 'echo a1b2c3 > files/../.atakrns_deaf_to'
 #
 # See "Testing multi-hop on one desk" in the README.
@@ -1228,9 +1228,9 @@ _NODE_ID_WAS_FRESH = _node_id_fresh
 # it costs one stat per CoT document. Capped, so a forgotten file cannot fill
 # the phone.
 #
-#     adb shell run-as io.github.stress5094.customrnsbridge touch files/.atakrns_cot_dump
-#     adb shell run-as io.github.stress5094.customrnsbridge cat files/.atakrns_cot_dump
-#     adb shell run-as io.github.stress5094.customrnsbridge rm files/.atakrns_cot_dump
+#     adb shell run-as io.github.stress5094.customrnsbridge.debug touch files/.atakrns_cot_dump
+#     adb shell run-as io.github.stress5094.customrnsbridge.debug cat files/.atakrns_cot_dump
+#     adb shell run-as io.github.stress5094.customrnsbridge.debug rm files/.atakrns_cot_dump
 # ---------------------------------------------------------------------------
 
 _COT_DUMP_PATH = os.path.expanduser("~/.atakrns_cot_dump")

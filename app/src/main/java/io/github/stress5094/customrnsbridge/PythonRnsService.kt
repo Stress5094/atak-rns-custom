@@ -40,7 +40,7 @@ object PythonRnsService {
 
     // adb hook for the 2026-10-12 over-the-air profile comparison. DEBUG BUILDS
     // ONLY (checked below), because it lets any app on the phone key the radio.
-    //   adb shell am broadcast -a io.github.stress5094.customrnsbridge.FM_TEST \
+    //   adb shell am broadcast -a io.github.stress5094.customrnsbridge.debug.FM_TEST \
     //       --es cmd profile --es name twotone
     //   ... --es cmd train --es n 12 --es gap 9 --es label A
     //   ... --es cmd beacons --es on 0
@@ -49,7 +49,11 @@ object PythonRnsService {
     //   ... --es cmd rangetest --es on 1 (start)  /  --es on 0 (stop)
     // Results are in logcat under the [fm-test] prefix (python.stdout).
     private const val SETTINGS_TICK_MS = 10_000L
-    private const val FM_TEST_ACTION = "io.github.stress5094.customrnsbridge.FM_TEST"
+    // Derived, not literal: the debug build carries an applicationIdSuffix,
+    // and a hardcoded action would be caught by both installs at once -- two
+    // radios keyed by one broadcast, which is exactly the kind of silent wrong
+    // thing the bench tooling is written to prevent.
+    private val FM_TEST_ACTION = BuildConfig.APPLICATION_ID + ".FM_TEST"
     private var fmTestReceiver: BroadcastReceiver? = null
 
     private fun registerFmTestHook(context: Context) {

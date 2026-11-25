@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The debug build installs beside a release under its own applicationId, so the
+  launcher shows two identical icons unless they are named apart. Overriding
+  app_name from the debug source set leaves the release untouched.
+-->
+<resources>
+    <string name="app_name">ATAK Radio Bridge (dev)</string>
+</resources>
