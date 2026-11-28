@@ -60,6 +60,17 @@ vectors:
 	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_position_vectors.py
 	python3 -I tools/emit_header.py
 
+# Copies the built firmware into the app's assets, so a board can be flashed
+# with no signal, and records what was bundled. Validates the image first: an
+# app image by the flasher's own rules, with a matching appended digest, and
+# not the bootloader or the partition table.
+bundle-firmware:
+	python3 -I tools/bundle_firmware.py
+
+# Is what is bundled intact and self-consistent? Cheap; run it before a release.
+check-bundle:
+	python3 -I tools/bundle_firmware.py --check
+
 # Drives the libgpiod 2.x label lookup in the firmware's native/PinMap.cpp with
 # a fake libgpiod, so patches/0001 can be checked without root or a Pi. Needs
 # the native binary built first (cd ../microReticulum_Firmware && pio run -e native).
@@ -87,4 +98,5 @@ sync-app-python:
 	@echo "synced flasher -> $(APP_PY)/"
 	@echo "NOTE: anything left in that directory ships to the phone."
 
-.PHONY: all test vectors clean gpio-check sync-firmware sync-app-python
+.PHONY: all test vectors clean gpio-check bundle-firmware check-bundle \
+	sync-firmware sync-app-python

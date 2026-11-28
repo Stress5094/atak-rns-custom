@@ -319,11 +319,31 @@ project's own nav comment cites. Accepted because the tab does not exist unless
 it is deliberately enabled, so the ordinary five is what anyone sees who has
 not gone looking.
 
-**Where the image comes from is still open.** The tab reads a `.bin` from the
-app's external files directory (`Android/data/<pkg>/files/firmware/`, no
-storage permission needed) or from the system file picker. Bundling as an APK
-asset is still the only thing that works with no network, and still costs ~2 MB
-per board variant -- that decision is unmade, and the tab works without it.
+**Where the image comes from: DECIDED 2026-11-28, it is bundled.** The tab
+still reads a `.bin` from the app's external files directory
+(`Android/data/<pkg>/files/firmware/`, no storage permission needed) or from the
+system file picker, and a file put there deliberately still wins -- choosing to
+drop one in is a clearer statement of intent than the default. But the app now
+carries an image of its own, which is what makes the feature work in a field
+with no signal, and that was the entire point of flashing from a handset.
+
+`make bundle-firmware` copies the built image into `app/src/main/assets/firmware/`
+and writes `MANIFEST.txt` beside it. The image is validated BEFORE it is copied,
+by the flasher's own rules: a valid app image, an appended digest that matches
+its contents, and not the bootloader or the partition table. `make check-bundle`
+re-validates whatever is bundled, so a stale or truncated asset is a failed
+check rather than a brick in somebody's hand.
+
+Kotlin extracts it once into the cache, because the flasher reads a path and an
+asset is not one, and replaces a cached copy of the wrong size rather than
+trusting it. The content is validated again on the Python side before anything
+reaches a board, so the size check is the cheap guard and not the only one.
+
+**Measured cost, 2026-11-28:** the image is 1,983,760 bytes and the debug APK
+holds it at **1,459,819 bytes** -- assets are stored deflated, so quoting the
+file size overstates the cost by about a third. Its SHA-256 inside the built APK
+is byte-identical to the manifest's. The standing cost is the one that matters:
+a firmware release is now an app release.
 
 ## The hash frame must be sent more than once
 
