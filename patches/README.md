@@ -13,10 +13,21 @@ The inconsistency is upstream's: portduino's own `LinuxGPIOPin.h` already
 requires 2.x (`#define gpiod_line gpiod_line_request`), so 1.x was never an
 option for this build. Patch uses the 2.x chip-info API instead.
 
-UNVERIFIED AT RUNTIME: on this laptop `/dev/gpiochip0` is permission-denied, so
-`bind_linux_gpios()` returns at the `gpiod_chip_open` check before reaching the
-patched lines. The patch fixes compilation; the label lookup itself has not
-executed. It would on a Pi, or with the user added to a group owning gpiochip0.
+**VERIFIED 2026-11-28, with a caveat.** `tools/gpio_label_check.sh` interposes a
+fake libgpiod (`tools/gpiod_fake.c`) with `LD_PRELOAD`, which drives the real
+compiled code path with no root and no hardware. It checks that the chip is
+opened, the info object requested, the label read off it, the info freed BEFORE
+the chip is closed, that neither handle is mixed up, that the label survives to
+reach the log line, that a second different label also comes through (so the
+first was not a constant), and that the error path the patch added reports the
+failure and still closes the chip.
+
+What is still NOT verified is the system libgpiod's own behaviour: that it
+returns a sensible label for a real chip. `/dev/gpiochip0` here is root-owned at
+mode 600 with no group, so `bind_linux_gpios()` returns at the open call. Adding
+yourself to a group will not help -- there is no group on the node. That needs a
+udev rule or a machine whose GPIO device you can open, and the script says so
+when it reaches that case.
 
 Worth sending upstream.
 

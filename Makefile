@@ -59,6 +59,12 @@ vectors:
 	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_position_vectors.py
 	python3 -I tools/emit_header.py
 
+# Drives the libgpiod 2.x label lookup in the firmware's native/PinMap.cpp with
+# a fake libgpiod, so patches/0001 can be checked without root or a Pi. Needs
+# the native binary built first (cd ../microReticulum_Firmware && pio run -e native).
+gpio-check:
+	./tools/gpio_label_check.sh
+
 clean:
 	rm -rf $(BUILD)
 
@@ -80,4 +86,4 @@ sync-app-python:
 	@echo "synced flasher -> $(APP_PY)/"
 	@echo "NOTE: anything left in that directory ships to the phone."
 
-.PHONY: all test vectors clean sync-firmware sync-app-python
+.PHONY: all test vectors clean gpio-check sync-firmware sync-app-python
