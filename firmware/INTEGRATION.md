@@ -40,9 +40,17 @@ And two call sites in `RNode_Firmware.ino`:
   Verified on hardware through the provisioning metrics: `Frames With SNR` 2,
   `Frames Without SNR` 0, `Last RX SNR dB x10` 140 (14.0 dB), against 14.0-14.25 dB
   measured independently by `mesh_node.py` on the same frames.
-- **Key derived at every boot**, ~seconds. Cacheable to flash later; left
-  uncached so there is no stale-key failure mode while the radio path is
-  still being proven.
+- ~~**Key derived at every boot.**~~ **FIXED 2026-11-28.** The derived key is
+  cached in provisioning namespace 112, in a record carrying a tag for the
+  passphrase it was built for (`src/key_cache.h`). A changed passphrase, a
+  wiped store that has fallen back to the compile-time placeholder, and a
+  corrupt record are all misses that derive again, so the stale-key failure
+  mode that justified leaving it uncached is absent by construction rather than
+  by care. `Key From Cache` in namespace 111 says which path a boot took, and a
+  node still logs the derivation time whenever it pays the rounds.
+  **NOT MEASURED ON HARDWARE:** how much boot time this actually saves. The
+  200k rounds are "seconds on an ESP32-S3" per `src/kdf.h`, which is itself an
+  estimate; read the real figure off a node's own log line.
 - **The passphrase is a compile-time default.** Override with
   `-DMESHRELAY_PASSPHRASE='"..."'`. It must match every other node, and
   holding it is membership.

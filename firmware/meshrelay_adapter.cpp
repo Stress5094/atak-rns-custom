@@ -10,6 +10,7 @@
 #include "tx_policy.h"
 #include "gnss_duty.h"
 #include "gnss_sleep.h"
+#include "key_cache.h"
 #include <string.h>
 
 // The bridge's shared broadcast namespace. PLAIN is unauthenticated and
@@ -49,6 +50,10 @@ extern uint32_t lora_bitrate;
 #define PROV_MR_METRIC_RELAYED     4
 #define PROV_MR_METRIC_DUPES       5
 #define PROV_MR_METRIC_UNAUTH      6
+// 1-41 are taken in namespace 111; only ever add.
+#define PROV_MR_METRIC_CACHED     42
+#define PROV_NS_MESHRELAY_CACHE  112
+#define PROV_MR_CACHE_RECORD       1
 
 // Provisioned values, with the compile-time defaults as the fallback for a
 // node nobody has provisioned yet.
@@ -65,6 +70,14 @@ static int32_t g_cot_type = 1;        // TYPE_TABLE index: a-f-G-U-C (person)
 static int32_t g_report_s = 30;       // seconds between position reports
 static bool g_gnss_enabled = true;
 static char g_origin_hex[7] = "------";
+
+// The derived group key, cached so a boot does not pay 200k PBKDF2 rounds.
+// The provisioning subsystem loads this before meshrelay_setup() runs, and it
+// is believed only when its tag matches the passphrase in force, so there is
+// nothing to invalidate when the passphrase changes (src/key_cache.h).
+static uint8_t g_key_cache[meshrelay::KEY_CACHE_BYTES];
+static size_t g_key_cache_len = 0;
+static bool g_key_from_cache = false;
 
 // Evidence that the SNR plumbing is live. Without an observable counter the
 // change is unverifiable from outside, and a silently broken wire looks
@@ -869,6 +882,29 @@ void meshrelay_register_provisioning() {
           []() { return g_node_name; })
       .end();   // close "Mesh Relay"
 
+    // Not configuration: the derived group key, kept so a boot does not pay the
+    // KDF. In its own namespace so that storing it never marks the config
+    // namespace as needing a reboot. FF_SECRET keeps it out of GET_STATE.
+    // Writing it by hand achieves nothing -- a record whose tag does not match
+    // the passphrase in force is ignored -- and erasing it costs one slow boot.
+    Provisioner::instance()
+      .register_namespace("Mesh Relay Cache", PROV_NS_MESHRELAY_CACHE)
+        .field_bytes("Key Cache", PROV_MR_CACHE_RECORD, FF_SECRET,
+                     fbytes_t(), meshrelay::KEY_CACHE_BYTES,
+          [](const Value& v) {
+              const fbytes_t& b = v.as_bytes();
+              // Anything but an exact-length record is treated as absent; the
+              // record's own checks then never see a short buffer.
+              g_key_cache_len =
+                  (b.size() == meshrelay::KEY_CACHE_BYTES) ? b.size() : 0;
+              if (g_key_cache_len > 0) {
+                  memcpy(g_key_cache, b.data(), g_key_cache_len);
+              }
+              return true;
+          },
+          []() { return fbytes_t(g_key_cache, g_key_cache_len); })
+      .end();   // close "Mesh Relay Cache"
+
     // Read-only counterparts. The FINGERPRINT is the important one: it is how
     // an operator confirms two nodes hold the same key WITHOUT the key being
     // readable anywhere. Provisioning a shared secret by reading it off one
@@ -1011,6 +1047,10 @@ void meshrelay_register_provisioning() {
         // row and the quorum, or the threshold, is too low.
         .metric_int("Max Speed Votes", 41,
           []() { return (int)g_max_speed_votes; })
+        // Whether this boot used the cached key or paid the KDF. Without it
+        // there is no way from outside to tell that caching does anything.
+        .metric_bool("Key From Cache", PROV_MR_METRIC_CACHED,
+          []() { return g_key_from_cache; })
       .end();   // close "Mesh Relay Metrics"
 }
 
@@ -1144,6 +1184,22 @@ static void pair_test_loop(double now_s) {
 #endif  // MESHRELAY_PAIR_TEST
 
 
+// Persist the derived key so the next boot skips the KDF. Failing to store it
+// is not fatal: the node runs on the key it just derived and pays the rounds
+// again next boot, which is exactly the behaviour before the cache existed.
+static void meshrelay_store_key_cache(const uint8_t key[meshrelay::KEY_BYTES]) {
+    using namespace RNS::Provisioning;
+    meshrelay::key_cache_build(g_passphrase, key, g_key_cache);
+    g_key_cache_len = meshrelay::KEY_CACHE_BYTES;
+    auto& prov = Provisioner::instance();
+    if (!prov.field(PROV_NS_MESHRELAY_CACHE, PROV_MR_CACHE_RECORD,
+                    Value(fbytes_t(g_key_cache, meshrelay::KEY_CACHE_BYTES))) ||
+        !prov.commit(PROV_NS_MESHRELAY_CACHE)) {
+        INFO("[meshrelay] key cache not stored; the next boot re-derives");
+    }
+}
+
+
 void meshrelay_setup() {
     if (g_ready) return;
     if (!g_enabled) {
@@ -1152,15 +1208,24 @@ void meshrelay_setup() {
     }
 
     uint8_t key[meshrelay::KEY_BYTES];
-    const unsigned long t0 = millis();
-    // 200k PBKDF2 rounds: seconds on an ESP32-S3, paid once at boot and never
-    // on a per-frame path. Worth caching to flash if boot time starts to
-    // matter; deliberately not cached yet, so there is no stale-key failure
-    // mode to debug before the radio path is proven.
-    meshrelay::derive_key(g_passphrase, key);
-    meshrelay::key_fingerprint(key, g_fingerprint);
-    INFOF("[meshrelay] key derived in %lu ms, fingerprint %s",
-          millis() - t0, g_fingerprint);
+    // 200k PBKDF2 rounds is seconds on an ESP32-S3, paid at boot and never on a
+    // per-frame path. The cached record carries a tag for the passphrase it was
+    // built for, so a changed passphrase, a wiped store fallen back to the
+    // placeholder, and a corrupt record are all misses that derive again --
+    // which is what made caching safe to do at last (src/key_cache.h).
+    g_key_from_cache = meshrelay::key_cache_load(g_key_cache, g_key_cache_len,
+                                                 g_passphrase, key);
+    if (g_key_from_cache) {
+        meshrelay::key_fingerprint(key, g_fingerprint);
+        INFOF("[meshrelay] key from cache, fingerprint %s", g_fingerprint);
+    } else {
+        const unsigned long t0 = millis();
+        meshrelay::derive_key(g_passphrase, key);
+        meshrelay::key_fingerprint(key, g_fingerprint);
+        INFOF("[meshrelay] key derived in %lu ms, fingerprint %s",
+              millis() - t0, g_fingerprint);
+        meshrelay_store_key_cache(key);
+    }
 
     // The mesh origin must be STABLE across reboots: it is this node's flood
     // identity and what every peer's duplicate cache and neighbour digest are

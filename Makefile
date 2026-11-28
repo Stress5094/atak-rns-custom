@@ -10,7 +10,7 @@ CRYPTO_SRC := $(CRYPTO)/AES256.cpp $(CRYPTO)/AESCommon.cpp $(CRYPTO)/SHA256.cpp 
 SRC := src/aes_ccm.cpp src/kdf.cpp src/mesh_frame.cpp src/digest.cpp \
        src/seen_cache.cpp src/relay_policy.cpp src/relay_queue.cpp \
        src/beacon.cpp src/neighbour_table.cpp src/mesh_relay.cpp \
-       src/nmea.cpp src/cot_position.cpp src/tx_policy.cpp \
+       src/nmea.cpp src/cot_position.cpp src/tx_policy.cpp src/key_cache.cpp \
        src/gnss_duty.cpp src/gnss_sleep.cpp
 CXXFLAGS := -std=c++11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(CRYPTO) -Isrc
 
@@ -39,13 +39,17 @@ $(BUILD)/test_position: $(BUILD) tests/test_position.cpp tests/vectors.h $(SRC) 
 $(BUILD)/test_duty: $(BUILD) tests/test_duty.cpp $(SRC) src/*.h
 	$(CXX) $(CXXFLAGS) -o $@ tests/test_duty.cpp $(SRC) $(CRYPTO_SRC)
 
-test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty
+$(BUILD)/test_key_cache: $(BUILD) tests/test_key_cache.cpp $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_key_cache.cpp $(SRC) $(CRYPTO_SRC)
+
+test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty $(BUILD)/test_key_cache
 	./$(BUILD)/test_mesh
 	./$(BUILD)/test_relay
 	./$(BUILD)/test_beacon
 	./$(BUILD)/test_coord
 	./$(BUILD)/test_position
 	./$(BUILD)/test_duty
+	./$(BUILD)/test_key_cache
 
 vectors:
 	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_vectors.py

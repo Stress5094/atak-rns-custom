@@ -63,9 +63,26 @@ the real key. A node whose store is wiped then falls back to the placeholder
 and visibly drops off the network, instead of silently rejoining it on a key
 that can be read out.
 
-And namespace 111 ("Mesh Relay Metrics"), all read-only:
-Key Fingerprint, Node Origin, Neighbours, Relays Sent, Duplicates Dropped,
-Unauthenticated.
+And namespace 111 ("Mesh Relay Metrics"), all read-only: Key Fingerprint,
+Node Origin, Neighbours, Relays Sent, Duplicates Dropped, Unauthenticated, and
+**Key From Cache** -- true when this boot used the cached group key instead of
+paying the 200k KDF rounds.
+
+### 3. The key cache -> namespace 112, written by the node itself
+
+Namespace 112 ("Mesh Relay Cache") holds one SECRET bytes field, `Key Cache`:
+the derived group key together with a tag for the passphrase it came from
+(`src/key_cache.h`). The node writes it after a derivation and reads it at the
+next boot; nothing else should touch it.
+
+Writing it by hand achieves nothing, because a record whose tag does not match
+the passphrase in force is ignored. Erasing it costs exactly one slow boot.
+That is also what makes the cache safe: there is no sequence of provisioning
+operations that leaves a node running on a key its passphrase does not imply.
+
+It holds the key in the clear, which is **not** a new exposure -- the
+passphrase it is derived from is already stored in the clear, as the warning
+above spells out. Anyone who can read the one can read the other.
 
 **The fingerprint is how you verify provisioning worked.** The passphrase can
 be written but never read back, so there is no way to compare two nodes by
