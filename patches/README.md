@@ -34,3 +34,30 @@ the work area, which stays the single source of truth.
 immediately before `init_provisioning()` -- Provisioner::begin() is what loads
 persisted values back, so a namespace registered after it never sees its own
 stored config.)
+
+## Rebuilding the fork from scratch
+
+Everything the fork needs lives here, so `../microReticulum_Firmware` is
+re-clonable:
+
+    git clone https://github.com/attermann/microReticulum_Firmware.git
+    cd microReticulum_Firmware
+    git checkout -b meshrelay
+    git apply ../rtak-mesh-relay/patches/0001-pinmap-libgpiod-2.x.patch
+    git apply ../rtak-mesh-relay/patches/0002-meshrelay-build-and-hooks.patch
+
+Then add these three lines to `.git/info/exclude`, so the generated copies stay
+untracked:
+
+    /meshrelay/
+    /meshrelay_adapter.cpp
+    /meshrelay_adapter.h
+
+Finally, from this directory, `make sync-firmware`.
+
+The two integration edits are also committed on the fork's `meshrelay` branch
+(`master` is left tracking upstream). The generated copies are excluded there
+rather than committed: this directory is the single source of truth, and a
+second versioned copy is exactly what INTEGRATION.md warns against.
+`.git/info/exclude` does not survive a re-clone, which is why its lines are
+repeated above.
