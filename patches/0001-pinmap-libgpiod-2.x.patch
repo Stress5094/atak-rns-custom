@@ -1,0 +1,27 @@
+diff --git a/native/PinMap.cpp b/native/PinMap.cpp
+index dc95b11..4b1f0b9 100644
+--- a/native/PinMap.cpp
++++ b/native/PinMap.cpp
+@@ -84,7 +84,21 @@ void bind_linux_gpios() {
+             chipPath, std::strerror(errno));
+         return;
+     }
+-    const std::string chipLabel = gpiod_chip_label(probe);
++    // libgpiod 2.x: gpiod_chip_label() was removed; the label now comes off a
++    // separately-owned chip-info object. This file still used the 1.x call
++    // while portduino's own LinuxGPIOPin.h already requires 2.x (it does
++    // `#define gpiod_line gpiod_line_request`), so the native build could not
++    // link against any single libgpiod. 2.x is the consistent choice.
++    struct gpiod_chip_info* probeInfo = gpiod_chip_get_info(probe);
++    if (!probeInfo) {
++        std::fprintf(stderr,
++            "[pinmap] could not read chip info for %s: %s - GPIO binding skipped\n",
++            chipPath, std::strerror(errno));
++        gpiod_chip_close(probe);
++        return;
++    }
++    const std::string chipLabel = gpiod_chip_info_get_label(probeInfo);
++    gpiod_chip_info_free(probeInfo);
+     gpiod_chip_close(probe);
+ 
+     // Pattern adopted from meshtasticd (PortduinoGlue.cpp::initGPIOPin):

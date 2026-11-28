@@ -1,0 +1,76 @@
+{
+ "cases": [
+  {
+   "contains": {
+    "000000": false,
+    "123456": false,
+    "a1b2c3": false,
+    "d4e5f6": false,
+    "ffffff": false
+   },
+   "digest": "0000000000000000",
+   "node_ids": []
+  },
+  {
+   "contains": {
+    "000000": false,
+    "123456": false,
+    "a1b2c3": true,
+    "d4e5f6": false,
+    "ffffff": false
+   },
+   "digest": "0800000000000040",
+   "node_ids": [
+    "a1b2c3"
+   ]
+  },
+  {
+   "contains": {
+    "000000": false,
+    "123456": false,
+    "a1b2c3": true,
+    "d4e5f6": true,
+    "ffffff": false
+   },
+   "digest": "0802000004000040",
+   "node_ids": [
+    "a1b2c3",
+    "d4e5f6"
+   ]
+  },
+  {
+   "contains": {
+    "000000": false,
+    "123456": false,
+    "a1b2c3": false,
+    "d4e5f6": false,
+    "ffffff": false
+   },
+   "digest": "2178c8150586587e",
+   "node_ids": [
+    "000007",
+    "01020a",
+    "02040d",
+    "030610",
+    "040813",
+    "050a16",
+    "060c19",
+    "070e1c",
+    "08101f",
+    "091222",
+    "0a1425",
+    "0b1628",
+    "0c182b",
+    "0d1a2e",
+    "0e1c31",
+    "0f1e34"
+   ]
+  }
+ ],
+ "digest_bytes": 8,
+ "hashes": 2,
+ "unusable": {
+  "empty": false,
+  "wrong_size": false
+ }
+}

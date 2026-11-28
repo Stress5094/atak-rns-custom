@@ -1,0 +1,889 @@
+{
+ "aad_len": 7,
+ "cases": [
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c30000010079cd7f5e081eb98b",
+   "hops": 0,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c3000001000000000000",
+   "origin": "a1b2c3",
+   "seq": 1,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 1
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000200804cb61d78414e06cc5ea781632f06b2610df3dd1b5635346d",
+   "hops": 0,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c3000002000000000000",
+   "origin": "a1b2c3",
+   "seq": 2,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 2
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000300e8f171f3cbd6aa7417a6cfc0fa8f3ac99cca7a1a0f81a15fd2a2624ab4456f2019c1bd55e642d92f2e2a03796e",
+   "hops": 0,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c3000003000000000000",
+   "origin": "a1b2c3",
+   "seq": 3,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 3
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c3000004000801b43168",
+   "hops": 0,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c3000004000000000000",
+   "origin": "a1b2c3",
+   "seq": 4,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 4
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c3000005028a75ff5caf4c6f60",
+   "hops": 2,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c3000005000000000000",
+   "origin": "a1b2c3",
+   "seq": 5,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 5
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000602ce8d9931df4df2a6effe4333f57edf689a368dd37965a0ca44",
+   "hops": 2,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c3000006000000000000",
+   "origin": "a1b2c3",
+   "seq": 6,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 6
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000702026229bebeb49ad796e2461172a2844bf45a132aae53d61c6820881910ed3c6a8887fc93ec51d18c5c90ab09bd",
+   "hops": 2,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c3000007000000000000",
+   "origin": "a1b2c3",
+   "seq": 7,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 7
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c3000008021a3e6b947b",
+   "hops": 2,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c3000008000000000000",
+   "origin": "a1b2c3",
+   "seq": 8,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 8
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000903c49cfe26e5b4cbee",
+   "hops": 3,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c3000009000000000000",
+   "origin": "a1b2c3",
+   "seq": 9,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 9
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000a0304e2a4445e6b2ac6299bc1333f6b24a95e7bee71705451b896",
+   "hops": 3,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c300000a000000000000",
+   "origin": "a1b2c3",
+   "seq": 10,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 10
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000b03b5a5c545feaecd7ec8da5fb6e281e3e261ad85dece5fe6b4e7a64b1e17eb5fb5f52f40676f33567702ef12f2d6",
+   "hops": 3,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c300000b000000000000",
+   "origin": "a1b2c3",
+   "seq": 11,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 11
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6a1b2c300000c034b5976ea75",
+   "hops": 3,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c300000c000000000000",
+   "origin": "a1b2c3",
+   "seq": 12,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 12
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c307000d00e9ae06fcf50bd255",
+   "hops": 0,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c307000d000000000000",
+   "origin": "a1b2c3",
+   "seq": 13,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 13
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c307000e00db56f02f99025c0f714923613d66edfba3b8a3cdea7f6d2a96",
+   "hops": 0,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c307000e000000000000",
+   "origin": "a1b2c3",
+   "seq": 14,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 14
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c307000f007ac70e58fedf1df10244c273116ecd2d3e9c635d22c649dfe30c4df00a8aafb2d2588057f266a8aeeb5cf0162b",
+   "hops": 0,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c307000f000000000000",
+   "origin": "a1b2c3",
+   "seq": 15,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 15
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c3070010007fd6f27795",
+   "hops": 0,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c3070010000000000000",
+   "origin": "a1b2c3",
+   "seq": 16,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 0,
+    "origin": "a1b2c3",
+    "seq": 16
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c3070011027647024bca190fb5",
+   "hops": 2,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c3070011000000000000",
+   "origin": "a1b2c3",
+   "seq": 17,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 17
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c3070012021e0574b8bbc8c67bbc840af0b6d86739335385a8a0a5bf1029",
+   "hops": 2,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c3070012000000000000",
+   "origin": "a1b2c3",
+   "seq": 18,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 18
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c307001302d2d1f7d33f4f2d2a0fc4ebbd739b4433ae29cd4fd7086b0485b1a651837d188d6bd637c18876289b79b79b0533",
+   "hops": 2,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c3070013000000000000",
+   "origin": "a1b2c3",
+   "seq": 19,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 19
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c30700140235c1dcb260",
+   "hops": 2,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c3070014000000000000",
+   "origin": "a1b2c3",
+   "seq": 20,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 2,
+    "origin": "a1b2c3",
+    "seq": 20
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c30700150351acc5c9fb200abb",
+   "hops": 3,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "a1b2c3070015000000000000",
+   "origin": "a1b2c3",
+   "seq": 21,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 21
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c307001603e77e798ce2f0d441da6b354b2648f312ff144f1ecee64b5fa4",
+   "hops": 3,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "a1b2c3070016000000000000",
+   "origin": "a1b2c3",
+   "seq": 22,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 22
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c30700170313794f6c28c369d8a0af43fe9946ecfff3b9db53e2894e4c0c38f8278261413ab6d02f11a4ac67b4176ddda649",
+   "hops": 3,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "a1b2c3070017000000000000",
+   "origin": "a1b2c3",
+   "seq": 23,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 23
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f6a1b2c3070018034b6916ca30",
+   "hops": 3,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "a1b2c3070018000000000000",
+   "origin": "a1b2c3",
+   "seq": 24,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 3,
+    "origin": "a1b2c3",
+    "seq": 24
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6000001000019004951fd9171eae714",
+   "hops": 0,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "000001000019000000000000",
+   "origin": "000001",
+   "seq": 25,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 25
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001a00f323153892a0f66b0050d49f21f43706d52beeeb3ccc27e541",
+   "hops": 0,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "00000100001a000000000000",
+   "origin": "000001",
+   "seq": 26,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 26
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001b003652aeae8be806f40b58a0fbad68ef3be07b781fee9f12f21bccdf5268a86a032e383f93bf0ce667e376bd4939",
+   "hops": 0,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "00000100001b000000000000",
+   "origin": "000001",
+   "seq": 27,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 27
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001c00e00a2aa14d",
+   "hops": 0,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "00000100001c000000000000",
+   "origin": "000001",
+   "seq": 28,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 28
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001d02ced7346adcda99e5",
+   "hops": 2,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "00000100001d000000000000",
+   "origin": "000001",
+   "seq": 29,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 29
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001e026eb2b1d11306a95e7c6512d7ab4005b4a55c0fd3ec4d218e81",
+   "hops": 2,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "00000100001e000000000000",
+   "origin": "000001",
+   "seq": 30,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 30
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100001f02b15cf0db9e9ea4284f801438aa789bdf62a1e82f705d8a85eb2b4e3e080371ebd7e1ac72e36f56243168ccf064",
+   "hops": 2,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "00000100001f000000000000",
+   "origin": "000001",
+   "seq": 31,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 31
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6000001000020029116cbcd6f",
+   "hops": 2,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "000001000020000000000000",
+   "origin": "000001",
+   "seq": 32,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 32
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100002103eb9d4217d93c93db",
+   "hops": 3,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "000001000021000000000000",
+   "origin": "000001",
+   "seq": 33,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f3010203",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 33
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f6000001000022031afe9f46263b94650440845d64fdf34645a2082e2ba820ef54",
+   "hops": 3,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "000001000022000000000000",
+   "origin": "000001",
+   "seq": 34,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 34
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100002303fd61f13b7c8e9d358f242d3fb9a114669e42c5562173aa60de95707284785864622482edbff9753991c10d0df6",
+   "hops": 3,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "000001000023000000000000",
+   "origin": "000001",
+   "seq": 35,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 35
+   }
+  },
+  {
+   "epoch": 0,
+   "frame": "f600000100002403519bef16aa",
+   "hops": 3,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "000001000024000000000000",
+   "origin": "000001",
+   "seq": 36,
+   "unwrapped": {
+    "epoch": 0,
+    "frame": "f0",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 36
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f60000010700250088683a81ec3d540a",
+   "hops": 0,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "000001070025000000000000",
+   "origin": "000001",
+   "seq": 37,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 37
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002600c93837b79f09dea2acdaff8905f8a0c9e9c11b320530f4e8cc",
+   "hops": 0,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "000001070026000000000000",
+   "origin": "000001",
+   "seq": 38,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 38
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002700168d78bfdadc1f2e142358d92d16f074e894dd0a6129e3fb46e970177013731f1766998392aae6622c3b899e33",
+   "hops": 0,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "000001070027000000000000",
+   "origin": "000001",
+   "seq": 39,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 39
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002800655f3198cb",
+   "hops": 0,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "000001070028000000000000",
+   "origin": "000001",
+   "seq": 40,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 0,
+    "origin": "000001",
+    "seq": 40
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f60000010700290214e159f94c5491a7",
+   "hops": 2,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "000001070029000000000000",
+   "origin": "000001",
+   "seq": 41,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 41
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002a02d9313c1c8395459548e170d5632613a2b5eb0914ab9864d226",
+   "hops": 2,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "00000107002a000000000000",
+   "origin": "000001",
+   "seq": 42,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 42
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002b02719b386e87b191e354deb08bfa165fcaa847101d331cbc82f3564547539b8c8310a65e0544d565efb6e3bc31c3",
+   "hops": 2,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "00000107002b000000000000",
+   "origin": "000001",
+   "seq": 43,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 43
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002c021a5e581e83",
+   "hops": 2,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "00000107002c000000000000",
+   "origin": "000001",
+   "seq": 44,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 2,
+    "origin": "000001",
+    "seq": 44
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002d035ea0b386a0cc789f",
+   "hops": 3,
+   "inner": "f3010203",
+   "kind": 3,
+   "label": "beacon-ish",
+   "nonce": "00000107002d000000000000",
+   "origin": "000001",
+   "seq": 45,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f3010203",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 45
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002e033a9fcfd2a440789c291d829c114cde506b79395c23901ee369",
+   "hops": 3,
+   "inner": "f0000102030405060708090a0b0c0d0e0f10111213",
+   "kind": 0,
+   "label": "position-ish",
+   "nonce": "00000107002e000000000000",
+   "origin": "000001",
+   "seq": 46,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0000102030405060708090a0b0c0d0e0f10111213",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 46
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f600000107002f031880e1de43fac6833edff53ffd4a7019a8aa6aa869baff3678d5b6dff0fe90ae157f9b40111722ef456bca02d1",
+   "hops": 3,
+   "inner": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "kind": 1,
+   "label": "oneshot-ish",
+   "nonce": "00000107002f000000000000",
+   "origin": "000001",
+   "seq": 47,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 47
+   }
+  },
+  {
+   "epoch": 7,
+   "frame": "f60000010700300379a3df81e8",
+   "hops": 3,
+   "inner": "f0",
+   "kind": 0,
+   "label": "single-byte",
+   "nonce": "000001070030000000000000",
+   "origin": "000001",
+   "seq": 48,
+   "unwrapped": {
+    "epoch": 7,
+    "frame": "f0",
+    "hops": 3,
+    "origin": "000001",
+    "seq": 48
+   }
+  }
+ ],
+ "ctrl_mesh": 246,
+ "header_len": 8,
+ "hops_outside_aad": {
+  "accepts": true,
+  "frame": "f6a1b2c301232901eff597e9de4d03",
+  "hops_read": 1
+ },
+ "key": "547d66c9c8d537470603af0e9c25e8d8429c226d94e1103ecbf2028f139500bd",
+ "max_hops": 7,
+ "overhead": 12,
+ "passphrase": "bench-phase1-vectors",
+ "protocol_version": 15,
+ "rejects": {
+  "good_accepts": true,
+  "tampered_origin": true,
+  "tampered_tag": true,
+  "truncated": true,
+  "wrong_key": true
+ },
+ "tag_len": 4
+}

@@ -1,0 +1,79 @@
+# Host test build. No PlatformIO, no Arduino, no system crypto: the same
+# rweather Crypto sources the firmware already depends on, compiled natively.
+# Paths are anchored to this Makefile, not to a fixed home directory, so moving the
+# rtak-tracker folder does not break the build. Override FW to point elsewhere.
+HERE := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+FW ?= $(HERE)/../microReticulum_Firmware
+CRYPTO := $(FW)/.pio/libdeps/heltec_wifi_lora_32_V4/Crypto
+CRYPTO_SRC := $(CRYPTO)/AES256.cpp $(CRYPTO)/AESCommon.cpp $(CRYPTO)/SHA256.cpp \
+              $(CRYPTO)/Crypto.cpp $(CRYPTO)/BlockCipher.cpp $(CRYPTO)/Hash.cpp
+SRC := src/aes_ccm.cpp src/kdf.cpp src/mesh_frame.cpp src/digest.cpp \
+       src/seen_cache.cpp src/relay_policy.cpp src/relay_queue.cpp \
+       src/beacon.cpp src/neighbour_table.cpp src/mesh_relay.cpp \
+       src/nmea.cpp src/cot_position.cpp src/tx_policy.cpp \
+       src/gnss_duty.cpp src/gnss_sleep.cpp
+CXXFLAGS := -std=c++11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(CRYPTO) -Isrc
+
+BUILD := build
+
+all: test
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/test_mesh: $(BUILD) tests/test_mesh.cpp tests/vectors.h $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_mesh.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_relay: $(BUILD) tests/test_relay.cpp tests/vectors.h $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_relay.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_beacon: $(BUILD) tests/test_beacon.cpp tests/vectors.h $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_beacon.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_coord: $(BUILD) tests/test_coord.cpp tests/vectors.h $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_coord.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_position: $(BUILD) tests/test_position.cpp tests/vectors.h $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_position.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_duty: $(BUILD) tests/test_duty.cpp $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_duty.cpp $(SRC) $(CRYPTO_SRC)
+
+test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty
+	./$(BUILD)/test_mesh
+	./$(BUILD)/test_relay
+	./$(BUILD)/test_beacon
+	./$(BUILD)/test_coord
+	./$(BUILD)/test_position
+	./$(BUILD)/test_duty
+
+vectors:
+	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_vectors.py
+	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_relay_vectors.py
+	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_beacon_vectors.py
+	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_coord_vectors.py
+	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_position_vectors.py
+	python3 -I tools/emit_header.py
+
+clean:
+	rm -rf $(BUILD)
+
+# The work area is the single source of truth. Never edit the copies.
+sync-firmware:
+	mkdir -p $(FW)/meshrelay
+	cp src/*.h src/*.cpp $(FW)/meshrelay/
+	cp firmware/meshrelay_adapter.h firmware/meshrelay_adapter.cpp $(FW)/
+	@echo "synced module -> $(FW)/meshrelay/ and adapter -> $(FW)/"
+
+APP_PY ?= $(HERE)/../../rtak-bridge/rtak/app/src/main/python
+
+# The phone runs the SAME flasher the laptop does. Chaquopy only ships what is
+# under app/src/main/python, so these are copies -- this directory is the
+# source of truth, and a phone-only divergence in a ROM bootloader protocol is
+# exactly the bug nobody would find until a board was bricked in a field.
+sync-app-python:
+	cp tools/esp_flash.py tools/fw_update.py $(APP_PY)/
+	@echo "synced flasher -> $(APP_PY)/"
+	@echo "NOTE: anything left in that directory ships to the phone."
+
+.PHONY: all test vectors clean sync-firmware sync-app-python

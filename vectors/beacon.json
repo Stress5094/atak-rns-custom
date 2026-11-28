@@ -1,0 +1,860 @@
+{
+ "beacon_fix_len": 12,
+ "cases": [
+  {
+   "args": {
+    "seq": 0
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": null,
+    "position": "",
+    "seq": 0
+   },
+   "frame": "f300000000000000",
+   "label": "bare"
+  },
+  {
+   "args": {
+    "seq": 4294967295
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": null,
+    "position": "",
+    "seq": 4294967295
+   },
+   "frame": "f3ffffffff000000",
+   "label": "seq max"
+  },
+  {
+   "args": {
+    "name": "Heltec LoRa32 v4",
+    "seq": 7
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": "Heltec LoRa32 v4",
+    "position": "",
+    "seq": 7
+   },
+   "frame": "f300000007001048656c746563204c6f5261333220763400",
+   "label": "name only"
+  },
+  {
+   "args": {
+    "callsign": "TRACKER-1",
+    "name": "Heltec LoRa32 v4",
+    "seq": 42
+   },
+   "decoded": {
+    "callsign": "TRACKER-1",
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": "Heltec LoRa32 v4",
+    "position": "",
+    "seq": 42
+   },
+   "frame": "f30000002a09545241434b45522d311048656c746563204c6f5261333220763400",
+   "label": "callsign+name"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "seq": 9
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": null,
+    "heard_count": 0,
+    "name": null,
+    "position": "",
+    "seq": 9
+   },
+   "frame": "f3000000090000080802000004000040",
+   "label": "digest only"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "name": "RTAK-TRACKER",
+    "seq": 1234
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": null,
+    "heard_count": 0,
+    "name": "RTAK-TRACKER",
+    "position": "",
+    "seq": 1234
+   },
+   "frame": "f3000004d2000c5254414b2d545241434b4552080802000004000040",
+   "label": "name+digest (what a tracker sends)"
+  },
+  {
+   "args": {
+    "digest": "2178c8150586587e",
+    "name": "N",
+    "seq": 5
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "2178c8150586587e",
+    "fix": null,
+    "heard_count": 0,
+    "name": "N",
+    "position": "",
+    "seq": 5
+   },
+   "frame": "f30000000500014e082178c8150586587e",
+   "label": "digest of 16 neighbours"
+  },
+  {
+   "args": {
+    "name": "H\u00e9ltec \u00fcnit",
+    "seq": 3
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": "H\u00e9ltec \u00fcnit",
+    "position": "",
+    "seq": 3
+   },
+   "frame": "f300000003000d48c3a96c74656320c3bc6e697400",
+   "label": "utf8 name"
+  },
+  {
+   "args": {
+    "callsign": "",
+    "name": "",
+    "seq": 4
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "",
+    "fix": null,
+    "heard_count": 0,
+    "name": null,
+    "position": "",
+    "seq": 4
+   },
+   "frame": "f300000004000000",
+   "label": "empty strings read back as None"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "heard": [
+     "1122",
+     "3344"
+    ],
+    "name": "N",
+    "seq": 11
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": null,
+    "heard_count": 2,
+    "name": "N",
+    "position": "",
+    "seq": 11
+   },
+   "frame": "f30000000b00014e0808020000040000400411223344",
+   "label": "heard present"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "name": "N",
+    "position": "f0000102030405060708090a0b0c0d0e0f1011",
+    "seq": 12
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": null,
+    "heard_count": 0,
+    "name": "N",
+    "position": "f0000102030405060708090a0b0c0d0e0f1011",
+    "seq": 12
+   },
+   "frame": "f30000000c00014e0808020000040000400013f0000102030405060708090a0b0c0d0e0f1011",
+   "label": "position forces the heard slot"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "fix": "20429580fe6afb96692173c0",
+    "name": "N",
+    "seq": 13
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": {
+     "lat": 54.123456,
+     "lon": -2.654321,
+     "time": 1763800000
+    },
+    "heard_count": 0,
+    "name": "N",
+    "position": "",
+    "seq": 13
+   },
+   "frame": "f30000000d00014e08080200000400004000000c20429580fe6afb96692173c0",
+   "label": "fix forces both earlier slots"
+  },
+  {
+   "args": {
+    "digest": "0802000004000040",
+    "fix": "20429580fe6afb96692173c0",
+    "heard": [
+     "1122",
+     "3344"
+    ],
+    "name": "N",
+    "position": "f0000102030405060708090a0b0c0d0e0f1011",
+    "seq": 14
+   },
+   "decoded": {
+    "callsign": null,
+    "digest": "0802000004000040",
+    "fix": {
+     "lat": 54.123456,
+     "lon": -2.654321,
+     "time": 1763800000
+    },
+    "heard_count": 2,
+    "name": "N",
+    "position": "f0000102030405060708090a0b0c0d0e0f1011",
+    "seq": 14
+   },
+   "frame": "f30000000e00014e080802000004000040041122334413f0000102030405060708090a0b0c0d0e0f10110c20429580fe6afb96692173c0",
+   "label": "heard+position+fix"
+  }
+ ],
+ "ctrl_beacon": 243,
+ "full_frame": "f300000063024353024e4d080802000004000040041122334413f0000102030405060708090a0b0c0d0e0f10110c20429580fe6afb96692173c0",
+ "heard_tag_len": 2,
+ "truncations": [
+  {
+   "error": "CotDecodeError",
+   "len": 1,
+   "ok": false
+  },
+  {
+   "error": "CotDecodeError",
+   "len": 2,
+   "ok": false
+  },
+  {
+   "error": "CotDecodeError",
+   "len": 3,
+   "ok": false
+  },
+  {
+   "error": "CotDecodeError",
+   "len": 4,
+   "ok": false
+  },
+  {
+   "callsign": null,
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 5,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": null,
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 6,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": null,
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 7,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 8,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 9,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 10,
+   "name": null,
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 11,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 12,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 13,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 14,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 15,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 16,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 17,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 18,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 19,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 20,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 21,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 22,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 23,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 0,
+   "len": 24,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 25,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 26,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 27,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 28,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 29,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 30,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 31,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 32,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 33,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 34,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 35,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 36,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 37,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 38,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 39,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 40,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 41,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 42,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 43,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 44,
+   "name": "NM",
+   "ok": true,
+   "position": "",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 45,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 46,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 47,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 48,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 49,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 50,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 51,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 52,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 53,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 54,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 55,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 56,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  },
+  {
+   "callsign": "CS",
+   "digest": "0802000004000040",
+   "has_fix": false,
+   "heard_count": 2,
+   "len": 57,
+   "name": "NM",
+   "ok": true,
+   "position": "f0000102030405060708090a0b0c0d0e0f1011",
+   "seq": 99
+  }
+ ]
+}
