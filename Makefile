@@ -50,6 +50,7 @@ test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_
 	./$(BUILD)/test_position
 	./$(BUILD)/test_duty
 	./$(BUILD)/test_key_cache
+	python3 -I tools/test_esp_flash.py
 
 vectors:
 	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_vectors.py

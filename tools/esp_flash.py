@@ -138,6 +138,36 @@ def esp_image_sha256(image):
     return appended
 
 
+# esp_image_header_t.chip_id, offset 12..13, values ESP_CHIP_ID_* from
+# esp_app_format.h. The offset was read off the real 2026-11-22 build rather
+# than recalled: that image reports 0x0009, the S3, which is what PlatformIO
+# built it for. Note the BOOTLOADER carries the same chip id, so this does not
+# replace fw_update.is_app_image() -- it answers a different question.
+ESP_IMAGE_CHIP_ID_OFFSET = 12
+IMAGE_CHIP_ID = {
+    0x0000: "ESP32",
+    0x0002: "ESP32-S2",
+    0x0005: "ESP32-C3",
+    0x0009: "ESP32-S3",
+    0x000C: "ESP32-C2",
+    0x000D: "ESP32-C6",
+    0x0010: "ESP32-H2",
+}
+
+
+def image_chip(image):
+    """The chip an application image was built for: (name or None, raw id).
+
+    None means the header's chip id is not one this table knows, which is a
+    refusal rather than a shrug -- see the use in commission().
+    """
+    if len(image) < ESP_IMAGE_HEADER_SIZE:
+        raise ValueError("ESP application image is shorter than its header")
+    cid = struct.unpack("<H", image[ESP_IMAGE_CHIP_ID_OFFSET:
+                                    ESP_IMAGE_CHIP_ID_OFFSET + 2])[0]
+    return IMAGE_CHIP_ID.get(cid), cid
+
+
 KISS_FEND, KISS_FESC, KISS_TFEND, KISS_TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 CMD_FIRMWARE_HASH = 0x58
 
@@ -609,7 +639,22 @@ def commission(a, log=None, progress=None, port_factory=None):
             emit("error: unrecognised chip (magic 0x%08x); refusing to "
                  "write" % magic)
             return 2
-        fl.log("synced; chip %s" % name)
+        # An unknown chip was refused above, but a KNOWN WRONG one was not:
+        # CHIP_MAGIC holds five parts, so until this check an S3 image would be
+        # written onto a C3, an S2 or an ESP32 without complaint. Heltec sells
+        # boards on several of them. The image says which part it is for, so
+        # compare rather than assume -- the comment on CHIP_MAGIC has always
+        # claimed this was covered, and it was only half covered.
+        want, want_id = image_chip(app[0])
+        if want is None:
+            emit("error: the image is built for chip id 0x%04x, which this "
+                 "tool does not know; refusing to write" % want_id)
+            return 2
+        if want != name:
+            emit("error: the image is built for %s but this board is %s; "
+                 "refusing to write" % (want, name))
+            return 2
+        fl.log("synced; chip %s, and the image is built for it" % name)
         fl.attach_flash()
         fl.set_flash_params()
         for off, path, img in specs:

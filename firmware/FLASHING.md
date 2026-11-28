@@ -88,10 +88,15 @@ same reason.
    it costs ~2 MB per board variant and ties a firmware release to an app
    release. The alternative is a download, which fails exactly when it is
    needed.
-4. **Refuse the wrong board.** `chip_name()` returns "unknown" for a magic it
-   does not recognise rather than assuming compatibility, because writing an
-   S3 image to another part bricks it in a way a field operator cannot
-   recover. The UI must stop there.
+4. **Refuse the wrong board.** ~~`chip_name()` returns "unknown" for a magic it
+   does not recognise rather than assuming compatibility.~~ **HALF OF THIS WAS
+   MISSING, fixed 2026-11-28.** An unknown magic was refused, but `CHIP_MAGIC`
+   knows five parts, so a recognised WRONG one was not: an S3 image went onto a
+   C3, an S2 or an ESP32 without a word, and Heltec sells boards on several of
+   them. `commission()` now reads the chip the image was built for out of its
+   own header (`esp_image_header_t.chip_id`, offset 12, confirmed as 0x0009 on
+   the real build) and refuses a mismatch, naming both parts. Writing nothing
+   is checked by tools/test_esp_flash.py, not just the return code.
 
 ## Flashing from a laptop: a browser UI
 
@@ -135,6 +140,40 @@ board -- which is the brick this whole tool exists to avoid. The UI shows a
 
 `tools/fw_update.py --methods` prints the same capability table as a terminal
 command, and `--selftest` on all three tools runs without a board attached.
+
+## The refusals are tested, and that is new
+
+`--selftest` covers SLIP, the checksum and the hash frame. It does not cover the
+refusals, which are the part that matters in a field with no laptop, and
+`commission()` as a whole had never run without a board at all.
+
+`tools/test_esp_flash.py` (run by `make test`) drives the real `commission()`
+against a fake ROM bootloader that speaks the actual protocol -- SLIP framing,
+the command header, the status bytes after the response data, compressed writes
+decompressed into a flash map. 62 checks. The ones worth knowing about:
+
+* An unrecognised chip, and a recognised chip the image is not for, each refuse
+  with **nothing written to flash and no hash sent** -- asserted against the
+  fake's flash map, not inferred from a return code.
+* A bootloader-sized valid image passes the digest check and is still refused as
+  an app image, so the two guards are shown to be independent rather than
+  assumed to be.
+* An image whose appended digest does not match its bytes is refused before the
+  port is opened. That is the failure that boots a board with its radio off
+  while every other diagnostic reads healthy.
+* The hash frame is sent five times, every copy identical, and carries the
+  image's own digest.
+* `hard_reset()` releases DTR before touching RTS, with every DTR change before
+  any RTS change. Getting that backwards is what put a board back in download
+  mode and cost an hour on 2026-11-23.
+* The detect table and the image table spell chip names identically. They are
+  keyed on different numbers and compared by name, so a spelling drift would
+  refuse every flash onto that part with a message that reads like nonsense.
+
+Checked by mutation: dropping the new wrong-chip refusal fails 6 checks,
+dropping the bootloader name list fails 4, dropping the unknown-magic branch
+fails 1 (the new check catches most of that case too, which is why it is only
+one).
 
 ## Update methods: USB is the default, and that is a decision
 
@@ -236,10 +275,15 @@ Still to do:
    costs ~2 MB per board variant and ties a firmware release to an app
    release. The alternative is a download, which fails exactly when it is
    needed.
-3. **Refuse the wrong board.** `chip_name()` returns "unknown" for a magic it
-   does not recognise rather than assuming compatibility, because writing an S3
-   image to another part bricks it in a way a field operator cannot recover.
-   The UI must stop there.
+3. **Refuse the wrong board.** ~~`chip_name()` returns "unknown" for a magic it
+   does not recognise rather than assuming compatibility.~~ **HALF OF THIS WAS
+   MISSING, fixed 2026-11-28.** An unknown magic was refused, but `CHIP_MAGIC`
+   knows five parts, so a recognised WRONG one was not: an S3 image went onto a
+   C3, an S2 or an ESP32 without a word, and Heltec sells boards on several of
+   them. `commission()` now reads the chip the image was built for out of its
+   own header (`esp_image_header_t.chip_id`, offset 12, confirmed as 0x0009 on
+   the real build) and refuses a mismatch, naming both parts. Writing nothing
+   is checked by tools/test_esp_flash.py, not just the return code.
 4. ~~**UI and progress.**~~ **DONE.** A Flash tab, off by default behind
    Advanced settings, with a progress bar driven by the real block count, a
    log pane carrying the same words the CLI prints, a confirmation naming the
