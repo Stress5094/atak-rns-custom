@@ -336,7 +336,34 @@ static uint8_t g_speed_votes = 0;
 static uint32_t g_speed_vote_epoch = 0;
 static uint8_t g_max_speed_votes = 0;   // how close noise ever came
 
+// The GNSS receiver hangs off UART1. Portduino's HardwareSerial is abstract and
+// takes no port number, so [env:native] gets a stub that is permanently silent
+// and every call site below compiles unchanged. A desktop node has no receiver
+// wired to it, so nothing is lost -- while the GNSS state machines themselves
+// (NmeaParser, GnssDuty, TxPolicy) are pure and keep building here, which is
+// where they are easiest to debug.
+//
+// Keeping this environment compiling is not cosmetic: making `pio run -e native`
+// build is the entire purpose of patches/0001, and that patch cannot be
+// exercised if the build dies in this file first.
+//
+// A Linux build that DOES have a receiver (a Pi with one on /dev/ttyS0) wants a
+// real shim over a POSIX serial port here, not a fleshed-out stub -- the point
+// of this one is that it is obviously inert.
+#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 static HardwareSerial g_gnss_uart(1);
+#else
+class MeshrelayNoUart {
+  public:
+    void begin(unsigned long, unsigned long = 0, int = -1, int = -1) {}
+    void end() {}
+    int available() { return 0; }
+    int read() { return -1; }
+    void flush() {}
+    int printf(const char *, ...) { return 0; }
+};
+static MeshrelayNoUart g_gnss_uart;
+#endif
 static meshrelay::NmeaParser g_nmea;
 static meshrelay::TxPolicy g_tx;
 static meshrelay::GnssDuty g_duty;
