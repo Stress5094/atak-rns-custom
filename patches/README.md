@@ -46,6 +46,22 @@ immediately before `init_provisioning()` -- Provisioner::begin() is what loads
 persisted values back, so a namespace registered after it never sees its own
 stored config.)
 
+## 0003-build-path-privacy.patch
+
+The framework's assertions embed `__FILE__`, which put **39 copies of this
+machine's home directory into the firmware image** -- and a text-based privacy
+sweep never found them, because grep skips binaries. `-ffile-prefix-map` maps
+PlatformIO's core directory to `/piocore`, so a path becomes
+`/piocore/packages/framework-arduinoespressif32/cores/esp32/HWCDC.cpp`: still
+readable in a crash log, with no username in it.
+
+Verified 2026-11-28 after a clean rebuild: 0 occurrences of `/home/`, 39 of
+`/piocore`, image 624 bytes smaller. One mapping is enough, because `core_dir`
+contains `packages_dir`; mapping both left the narrower one doing nothing.
+
+It needs a CLEAN rebuild to take effect -- the flag only affects objects
+compiled after it, and the framework archive is built once and cached.
+
 ## Rebuilding the fork from scratch
 
 Everything the fork needs lives here, so `../microReticulum_Firmware` is
@@ -56,6 +72,7 @@ re-clonable:
     git checkout -b meshrelay
     git apply ../rtak-mesh-relay/patches/0001-pinmap-libgpiod-2.x.patch
     git apply ../rtak-mesh-relay/patches/0002-meshrelay-build-and-hooks.patch
+    git apply ../rtak-mesh-relay/patches/0003-build-path-privacy.patch
 
 Then add these three lines to `.git/info/exclude`, so the generated copies stay
 untracked:
