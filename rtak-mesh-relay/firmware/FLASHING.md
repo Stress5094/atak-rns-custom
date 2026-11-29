@@ -300,12 +300,9 @@ transfer the device accepted. The two things to confirm on hardware are that
 the S3 honours SET_CONTROL_LINE_STATE at all, and that the interface number
 chosen by `findControlInterfaceNumber()` is the one it wants.
 
-Note for anyone building here: `local.properties` pointed at
-`/home/user/AI-Projects/android-sdk`, a path from another machine, so gradle
-failed with "SDK location not found" before compiling anything. The SDK on this
-machine is at `/home/user/AI-Projects/android-sdk` (compileSdk 34 available,
-plus the NDK). That file is machine-local and should not be copied between
-machines.
+Note for anyone building here: `local.properties` must point at your own
+Android SDK. It is machine-local and should not be copied between machines;
+gradle fails with "SDK location not found" until it is right.
 
 Still to do:
 

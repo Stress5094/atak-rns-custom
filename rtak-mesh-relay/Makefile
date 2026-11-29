@@ -52,13 +52,18 @@ test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_
 	./$(BUILD)/test_key_cache
 	python3 -I tools/test_esp_flash.py
 
+# The generators need Reticulum's own package. Override PY if it lives in a
+# virtualenv rather than the default interpreter:
+#     make vectors PY=/path/to/venv/bin/python
+PY ?= python3
+
 vectors:
-	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_vectors.py
-	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_relay_vectors.py
-	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_beacon_vectors.py
-	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_coord_vectors.py
-	/home/user/.local/share/pipx/venvs/rns/bin/python -I tools/gen_position_vectors.py
-	python3 -I tools/emit_header.py
+	$(PY) -I tools/gen_vectors.py
+	$(PY) -I tools/gen_relay_vectors.py
+	$(PY) -I tools/gen_beacon_vectors.py
+	$(PY) -I tools/gen_coord_vectors.py
+	$(PY) -I tools/gen_position_vectors.py
+	$(PY) -I tools/emit_header.py
 
 # Copies the built firmware into the app's assets, so a board can be flashed
 # with no signal, and records what was bundled. Validates the image first: an
