@@ -1,0 +1,27 @@
+#
+# User access to SIMULATED GPIO chips only, for tools/gpio_label_check.sh.
+#
+# Install into /etc/udev/rules.d and reload:
+#       sudo cp tools/99-gpio-sim.rules /etc/udev/rules.d/
+#       sudo udevadm control --reload-rules
+#
+# Why this is scoped so tightly. patches/0001 replaced libgpiod 1.x's
+# gpiod_chip_label() with the 2.x chip-info pair, and the last thing not proven
+# about it is whether the SYSTEM library returns a sensible label for a REAL
+# chip -- the fake in tools/gpiod_fake.c cannot answer that. Any openable
+# gpiochip settles it.
+#
+# The obvious candidate is the wrong one. /dev/gpiochip0 on this bench laptop is
+# the machine's own AMD platform controller (parent AMDI0030:00) -- motherboard
+# pins, including things like the touchpad rail. Opening that to a user account
+# so a test can read a string is a bad trade. A gpio-sim chip is a real chip as
+# far as libgpiod is concerned, with a label we choose, and is wired to nothing.
+#
+# DEVPATH is what keeps this narrow: a simulated chip lives under
+# /devices/platform/gpio-sim.N/, so this rule cannot match the real controller
+# however many gpiochips appear. GROUP is uucp because the bench account is
+# already in it (the serial devices use it), so no re-login is needed, and 0660
+# rather than 0666 because there is no reason for every account on the machine
+# to have it.
+#
+SUBSYSTEM=="gpio", KERNEL=="gpiochip[0-9]*", DEVPATH=="*gpio-sim*", GROUP="uucp", MODE="0660"
