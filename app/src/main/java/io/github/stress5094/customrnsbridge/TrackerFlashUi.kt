@@ -363,11 +363,13 @@ class TrackerFlashUi(private val act: MainActivity) {
 
         pickButton = Ui.outlined(act, "Choose image").apply {
             setOnClickListener { act.pickFirmwareImage() }
+            isEnabled = false        // refresh() enables it when the tab opens
         }
         box.addView(pickButton)
 
         flashButton = Ui.danger(act, "Flash board").apply {
             setOnClickListener { confirmAndFlash() }
+            isEnabled = false
         }
         box.addView(flashButton)
 
@@ -401,7 +403,10 @@ class TrackerFlashUi(private val act: MainActivity) {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
         })
-        refresh()
+        // Not refresh() here: pageVisible(true) does it on the first tap, and
+        // refresh() can unpack the bundled 2 MB image. Doing that during
+        // start-up would charge every launch for a feature that is off by
+        // default and hidden behind Advanced.
         return box
     }
 
