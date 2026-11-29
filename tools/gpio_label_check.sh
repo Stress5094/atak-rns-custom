@@ -109,17 +109,44 @@ reject "it does NOT bind anything"       "[pinmap] bound Linux GPIOs"
 # a field node.
 reject "and does not hit portduino's assert" "LinuxGPIOPin.cpp:249"
 
-printf '%s\n' "-- no interposition: the device as this machine actually is"
-( cd "$TMP" && exec > out 2>&1; timeout 20 "$BIN" || true )
-if grep -qF "[pinmap] bound Linux GPIOs" "$TMP/out"; then
-	echo "   ok    this machine CAN open the GPIO device, so the real library ran"
-elif grep -qF "[pinmap] could not open /dev/gpiochip0" "$TMP/out"; then
-	echo "   ok    refused as expected; the real library is still unexercised here"
-	echo "         (that is the one thing this script cannot do for you: it needs"
-	echo "          a udev rule, or a machine whose GPIO device you can open)"
+# The one thing the fake cannot answer: does the SYSTEM library return a
+# sensible label for a REAL chip? Any openable gpiochip settles it, and a
+# SIMULATED one is the right kind to open -- the only real chip on a laptop is
+# usually its own platform controller, i.e. motherboard pins. Bring one up with
+# tools/gpio_sim_setup.sh.
+sim_node=""; sim_label=""
+for c in /dev/gpiochip[0-9]*; do
+	[ -r "$c" ] || continue
+	p=$(udevadm info -q path -n "$c" 2>/dev/null || true)
+	case "$p" in *gpio-sim*) ;; *) continue ;; esac
+	for bank in /sys/kernel/config/gpio-sim/*/bank*; do
+		[ -r "$bank/chip_name" ] || continue
+		[ "$(cat "$bank/chip_name")" = "$(basename "$c")" ] || continue
+		sim_node="$c"; sim_label=$(cat "$bank/label" 2>/dev/null || true)
+	done
+	[ -n "$sim_node" ] && break
+done
+
+printf '%s\n' "-- no interposition: the REAL library, on a real chip"
+if [ -n "$sim_node" ] && [ -n "$sim_label" ]; then
+	sed "s|^gpio_chip = .*|gpio_chip = $sim_node|" "$TMP/rnoded.conf" > "$TMP/c2" \
+		&& mv "$TMP/c2" "$TMP/rnoded.conf"
+	( cd "$TMP" && exec > out 2>&1; timeout 20 "$BIN" || true )
+	want "the system library read the simulated chip's own label" \
+		"[pinmap] bound Linux GPIOs on $sim_node (label=$sim_label)"
+	reject "and no fake was involved" "[fake]"
 else
-	echo "   FAIL  neither outcome; see $TMP/out"
-	fails=$((fails + 1))
+	( cd "$TMP" && exec > out 2>&1; timeout 20 "$BIN" || true )
+	if grep -qF "[pinmap] bound Linux GPIOs" "$TMP/out"; then
+		echo "   ok    this machine CAN open the GPIO device, so the real library ran"
+	elif grep -qF "[pinmap] could not open" "$TMP/out"; then
+		echo "   ok    refused as expected; the real library is NOT exercised here"
+		echo "         bring up a simulated chip to finish this off:"
+		echo "           sudo ./tools/gpio_sim_setup.sh up"
+	else
+		echo "   FAIL  neither outcome; see $TMP/out"
+		fails=$((fails + 1))
+	fi
 fi
 
 echo

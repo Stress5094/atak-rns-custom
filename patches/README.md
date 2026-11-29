@@ -22,12 +22,24 @@ reach the log line, that a second different label also comes through (so the
 first was not a constant), and that the error path the patch added reports the
 failure and still closes the chip.
 
-What is still NOT verified is the system libgpiod's own behaviour: that it
-returns a sensible label for a real chip. `/dev/gpiochip0` here is root-owned at
-mode 600 with no group, so `bind_linux_gpios()` returns at the open call. Adding
-yourself to a group will not help -- there is no group on the node. That needs a
-udev rule or a machine whose GPIO device you can open, and the script says so
-when it reaches that case.
+**Also verified against the real library, 2026-11-28.** The remaining doubt was
+whether the SYSTEM libgpiod returns a sensible label for a real chip, which a
+fake cannot answer. It does:
+
+    [pinmap] bound Linux GPIOs on /dev/gpiochip1 (label=pinctrl-rtak-sim)
+
+That is the real library, no interposition, reading a chip created by
+`tools/gpio_sim_setup.sh` -- a gpio-sim chip, which is real as far as libgpiod
+is concerned and wired to nothing. The label came out of configfs, so our code
+could not have supplied it, and the check asserts it exactly along with the
+absence of any `[fake]` line.
+
+A SIMULATED chip on purpose. The only real gpiochip on this bench laptop is its
+own AMD platform controller (`AMDI0030:00`), i.e. motherboard pins; it stayed
+root-only mode 600 throughout, and `tools/99-gpio-sim.rules` cannot match it
+because the rule narrows on a `gpio-sim` DEVPATH. `make gpio-check` falls back
+to saying the real library is unexercised, and how to fix that, when no
+simulated chip is up.
 
 Worth sending upstream.
 
