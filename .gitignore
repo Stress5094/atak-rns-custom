@@ -1,0 +1,13 @@
+# PlatformIO and native build output
+microReticulum_Firmware/.pio/
+microReticulum_Firmware/build/
+rtak-mesh-relay/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local editor and OS files
+.DS_Store
+*~
