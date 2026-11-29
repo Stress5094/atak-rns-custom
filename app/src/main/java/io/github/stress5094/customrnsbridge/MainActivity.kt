@@ -161,6 +161,22 @@ class MainActivity : AppCompatActivity() {
     private val qrScan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
         r.contents?.let { shareUi.onScanned(it) }
     }
+    // Firmware image picker for the Flash tab. Registered here for the same
+    // reason qrScan is: a launcher registered after onCreate throws.
+    private val firmwarePick = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> flashUi.onImagePicked(uri) }
+
+    /** Opened from the Flash tab's "Choose image". */
+    fun pickFirmwareImage() {
+        // Not "application/octet-stream" alone: plenty of file providers
+        // report a .bin as something else, and a picker that hides the file
+        // the operator is looking at is worse than one that shows too much.
+        firmwarePick.launch(arrayOf("*/*"))
+    }
+
+    private val flashUi: TrackerFlashUi by lazy { TrackerFlashUi(this) }
+
     private val shareUi: SettingsShareUi by lazy {
         SettingsShareUi(this, handler) {
             qrScan.launch(com.journeyapps.barcodescanner.ScanOptions()
@@ -217,6 +233,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var meshNote: TextView
     private lateinit var coveragePage: View
     private lateinit var sharePage: View
+    // Built always, shown only when Advanced settings turns tracker flashing
+    // on: building it lazily would mean the first tap on a newly enabled tab
+    // opened nothing.
+    private lateinit var flashPage: View
     private lateinit var coverageMap: CoverageMapView
     private lateinit var coverageStatus: TextView
     private lateinit var coveragePicker: Spinner
@@ -447,6 +467,7 @@ class MainActivity : AppCompatActivity() {
         meshPage = buildMeshPage().apply { visibility = View.GONE }
         coveragePage = buildCoveragePage().apply { visibility = View.GONE }
         sharePage = shareUi.buildPage().apply { visibility = View.GONE }
+        flashPage = flashUi.buildPage().apply { visibility = View.GONE }
 
         // Mesh and Coverage share the Network tab, each as a sub-tab.
         networkTabs = com.google.android.material.tabs.TabLayout(this).apply {
@@ -471,6 +492,7 @@ class MainActivity : AppCompatActivity() {
             addView(meshPage)
             addView(coveragePage)
             addView(sharePage)
+            addView(flashPage)
         }
 
         // The WHOLE page scrolls, not just the node list. Scrolling only the
@@ -509,10 +531,17 @@ class MainActivity : AppCompatActivity() {
             listOf(Triple(0, "Status", R.drawable.ic_nav_status),
                    Triple(2, "Network", R.drawable.ic_nav_mesh),
                    Triple(4, "Share", R.drawable.ic_nav_share),
-                   Triple(1, "Advanced", R.drawable.ic_nav_debug)).forEachIndexed { order, (id, label, icon) ->
+                   Triple(1, "Advanced", R.drawable.ic_nav_debug),
+                   Triple(5, "Flash", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
                 menu.add(android.view.Menu.NONE, id, order, label).setIcon(icon)
             }
             menu.findItem(4).isVisible = RadioLink.shareTabEnabled(this@MainActivity)
+            // Tracker flashing is off by default and lives behind Advanced
+            // settings. It overwrites the firmware of whatever is plugged in,
+            // so somebody looking for the map must not reach it by accident.
+            menu.findItem(5).isVisible =
+                RadioLink.advancedEnabled(this@MainActivity) &&
+                    TrackerFlashUi.enabled(this@MainActivity)
             setOnItemSelectedListener { item ->
                 val target = if (item.itemId == 2) networkSub else item.itemId
                 if (target != currentTab) showTab(target)
@@ -530,6 +559,7 @@ class MainActivity : AppCompatActivity() {
         meshPage.visibility = if (index == 2) View.VISIBLE else View.GONE
         coveragePage.visibility = if (index == 3) View.VISIBLE else View.GONE
         sharePage.visibility = if (index == 4) View.VISIBLE else View.GONE
+        flashPage.visibility = if (index == 5) View.VISIBLE else View.GONE
         val network = index == 2 || index == 3
         networkTabs.visibility = if (network) View.VISIBLE else View.GONE
         if (network) {
@@ -544,6 +574,7 @@ class MainActivity : AppCompatActivity() {
         val navId = if (network) 2 else index
         if (::nav.isInitialized && nav.selectedItemId != navId) nav.selectedItemId = navId
         shareUi.pageVisible(index == 4)
+        flashUi.pageVisible(index == 5)
         // Straight away rather than on the next 2 s tick, so the tab does not
         // open blank. A no-op before onCreate finishes -- the first resume
         // posts the refresh anyway.
@@ -1727,14 +1758,28 @@ class MainActivity : AppCompatActivity() {
         // and in Radio link the WiFi mesh, custom FM, the no-PTT cable and
         // receive-only test mode. It only hides them; values already set stay.
         box.addView(sectionLabel("Advanced features"))
-        box.addView(sectionCaption("Shows link forcing, status detail and the Share tab here, " +
-            "and the WiFi mesh and FM tone settings in Radio link"))
+        box.addView(sectionCaption("Shows link forcing, status detail, the Share tab and " +
+            "tracker flashing here, and the WiFi mesh and FM tone settings in Radio link"))
+        // The Flash tab is an extra destination, so it is shown only while
+        // both this switch and "Tracker flashing" below are on. Rebuilt at
+        // runtime because the tab bar already exists by the time either is
+        // tapped.
+        fun renderFlashTab() {
+            if (!::nav.isInitialized) return
+            val on = RadioLink.advancedEnabled(this@MainActivity) &&
+                TrackerFlashUi.enabled(this@MainActivity)
+            nav.menu.findItem(5).isVisible = on
+            // Turning it off while standing on the tab would otherwise leave
+            // the page showing with no way back to it.
+            if (!on && currentTab == 5) showTab(1)
+        }
         box.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = "Show advanced features"
             isChecked = RadioLink.advancedEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 RadioLink.setAdvancedEnabled(this@MainActivity, on)
                 advancedBox.visibility = if (on) View.VISIBLE else View.GONE
+                renderFlashTab()
             }
         })
         advancedBox = LinearLayout(this).apply {
@@ -1769,6 +1814,35 @@ class MainActivity : AppCompatActivity() {
             setTextColor(COLOR_IDLE)
             setPadding(0, 0, 0, dp(8))
         })
+        // Tracker flashing: off inside Advanced, and off by default even
+        // there. It overwrites the firmware of whatever is plugged in, so it
+        // is deliberately two taps away from anyone looking for the map.
+        advancedBox.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "Tracker flashing"
+            isChecked = TrackerFlashUi.enabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                TrackerFlashUi.setEnabled(this@MainActivity, on)
+                renderFlashTab()
+            }
+        })
+        advancedBox.addView(TextView(this).apply {
+            text = "Adds a Flash tab for writing firmware to a tracker board " +
+                "over USB. It overwrites whatever is on the board, and an " +
+                "interrupted write leaves the board unbootable until it is " +
+                "flashed again. Off unless you need it."
+            textSize = 12f
+            setTextColor(COLOR_IDLE)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val flashDir = TrackerFlashUi.imageDir(this)
+        if (flashDir != null) {
+            advancedBox.addView(TextView(this).apply {
+                text = "Firmware images can be dropped in:\n${flashDir.absolutePath}"
+                textSize = 11f
+                setTextColor(COLOR_IDLE)
+                setPadding(0, 0, 0, dp(8))
+            })
+        }
         // Auto-erase (security): wipe every setting and key on a timer, for a
         // phone that may be lost or captured.
         advancedBox.addView(sectionLabel("Auto-erase"))

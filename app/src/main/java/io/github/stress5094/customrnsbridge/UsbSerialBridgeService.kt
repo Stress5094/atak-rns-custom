@@ -56,6 +56,61 @@ class UsbSerialBridgeService : RadioBridgeService() {
          * the app or is already being looked after. */
         @Volatile var running = false
             private set
+
+        /**
+         * Set while something else in this app needs the USB device this
+         * service would otherwise hold open.
+         *
+         * A tracker board IS a legitimate RNode. MEASURED on the OnePlus,
+         * 2026-11-28: plugged in for flashing, it came up here as a radio at
+         * 915 MHz / 250 kHz / SF8 / 22 dBm, "configured and powered up". And
+         * its USB ids are identical in firmware mode, in tracker mode and in
+         * the ROM bootloader (measured 2026-11-23), so nothing in the
+         * descriptor says which role the operator wants right now.
+         *
+         * So the two roles are arbitrated explicitly rather than guessed: the
+         * flasher says it is taking the device, and this service stands off
+         * until told otherwise. Filtering tracker ids out of the radio search
+         * was the obvious alternative and is wrong -- it would stop a board
+         * running RNode firmware being used as a radio at all, which is what
+         * this very board was until 22 November.
+         */
+        @Volatile var suspended = false
+            private set
+
+        /** The live service, so a suspend can close the port it already holds. */
+        @Volatile private var live: UsbSerialBridgeService? = null
+
+        /**
+         * Close the radio port and stop reopening it. Idempotent, and safe to
+         * call when the service is not running at all.
+         */
+        fun suspendFor(reason: String) {
+            suspended = true
+            awaitingPermissionFor = null
+            Log.i(TAG, "standing off the USB device: $reason")
+            live?.let { svc ->
+                // The retry loop has to be stopped as well as the port closed,
+                // or it reopens the device a few seconds later, in the middle
+                // of whatever took it.
+                svc.handler.removeCallbacksAndMessages(null)
+                try {
+                    svc.closeLink()
+                } catch (e: Exception) {
+                    Log.w(TAG, "closing the port while standing off: ${e.message}")
+                }
+            }
+        }
+
+        /** Let the radio link come back, and try to open it now. */
+        fun resumeAfterSuspend() {
+            if (!suspended) return
+            suspended = false
+            Log.i(TAG, "radio link no longer stood off")
+            // Not firstAttempt: a prompt here would land on whatever screen the
+            // operator moved to after the thing that borrowed the device.
+            live?.openLink(firstAttempt = false)
+        }
     }
 
     override val tag = TAG
@@ -118,6 +173,7 @@ class UsbSerialBridgeService : RadioBridgeService() {
 
     override fun prepareLink() {
         running = true
+        live = this
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         val filter = IntentFilter(ACTION_USB_PERMISSION).apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -131,8 +187,13 @@ class UsbSerialBridgeService : RadioBridgeService() {
         )
     }
 
-    override fun openLink(firstAttempt: Boolean) =
+    override fun openLink(firstAttempt: Boolean) {
+        // Something else holds the device on purpose. Returning quietly also
+        // keeps the retry loop from putting a permission prompt on screen
+        // during a flash, which would interrupt the write it is prompting for.
+        if (suspended) return
         findAndRequestRNode(promptForPermission = firstAttempt)
+    }
 
     override fun isLinkOpen() = serialPort != null
 
@@ -159,6 +220,7 @@ class UsbSerialBridgeService : RadioBridgeService() {
 
     override fun releaseLink() {
         running = false
+        live = null
         awaitingPermissionFor = null
         handler.removeCallbacksAndMessages(null)
         ioManager?.stop()
@@ -197,7 +259,7 @@ class UsbSerialBridgeService : RadioBridgeService() {
                 this, 0, Intent(ACTION_USB_PERMISSION),
                 PendingIntent.FLAG_MUTABLE
             )
-            awaitingPermissionFor = driver.device.productName ?: "the radio"
+            awaitingPermissionFor = Ui.usbName(driver.device.productName, "the radio")
             Log.i(TAG, "Asking for permission to use ${driver.device.productName}")
             usbManager.requestPermission(driver.device, permissionIntent)
         } else {

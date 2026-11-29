@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A microcontroller: body plus pins. Drawn here rather than lifted from
+     Material Symbols so the path data is verifiable by eye; the navigation
+     bar tints it like the others. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M8,8 L16,8 L16,16 L8,16 Z" />
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M10.5,8 L10.5,4.5 M13.5,8 L13.5,4.5 M10.5,16 L10.5,19.5 M13.5,16 L13.5,19.5 M8,10.5 L4.5,10.5 M8,13.5 L4.5,13.5 M16,10.5 L19.5,10.5 M16,13.5 L19.5,13.5" />
+</vector>

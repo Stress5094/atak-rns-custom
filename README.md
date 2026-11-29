@@ -7,6 +7,12 @@ drawings, routes) over a small LoRa radio instead of Wi-Fi or cellular. FM
 handhelds can serve as a backup radio. ATAK itself is not modified: the app
 runs next to it and looks to ATAK like an ordinary TAK server on the phone.
 
+An optional **Flash** tab writes firmware to a bare tracker board over USB,
+with an image carried inside the app. It is off by default, two taps down in
+*Advanced → Show advanced features → Tracker flashing*, because it overwrites
+whatever board is plugged in. See the
+[user guide](docs/USER-GUIDE.md#tracker-flashing).
+
 ```
 ATAK <-> this app <-> radio <-> [air] <-> radio <-> this app <-> ATAK
 ```

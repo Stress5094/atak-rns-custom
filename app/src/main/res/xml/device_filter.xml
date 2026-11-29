@@ -28,6 +28,20 @@
     <usb-device vendor-id="9114" product-id="32809" />
     <usb-device vendor-id="10374" product-id="5736" />
 
+    <!-- Espressif's USB Serial/JTAG, 0x303A/0x1001 = 12346/4097: the ESP32-S3
+         tracker boards, for tracker flashing (see firmware/FLASHING.md in the
+         tracker work area). MEASURED on 2026-11-23: this board reports the
+         SAME vendor/product id in normal firmware mode AND in the ROM
+         bootloader, because the firmware uses the hardware USB Serial/JTAG
+         peripheral rather than a TinyUSB CDC; udevadm reports
+         "USB JTAG/serial debug unit" either way. That matters a great deal
+         here: a flash drops the board into the bootloader and back out,
+         re-enumerating twice, and the note above explains what happens next
+         if this app has no standing permission. Listing it is what lets
+         Android offer "always open with this app", so a flash is not
+         interrupted twice by a prompt nobody is there to tap. -->
+    <usb-device vendor-id="12346" product-id="4097" />
+
     <!-- Digirig Lite: a C-Media CM108-family USB audio codec (0x0D8C /
          0x0012, decimal 3468 / 18) whose HID interface also drives PTT via
          a GPIO pin. Used by the FM transport's CM108 keying (Cm108Ptt.kt),

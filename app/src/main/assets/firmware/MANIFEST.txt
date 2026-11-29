@@ -1,0 +1,14 @@
+# Written by the laptop's firmware bundler -- do not edit by hand.
+# `sha256` is of this whole file and is what the app checks after extracting it
+# from its assets. `appended_sha256` is the digest the image carries in its own
+# last 32 bytes, which is what the board is told so it will trust the image;
+# the flasher reads that from the image itself and does NOT take it from here,
+# so there is nothing to drift.
+file=rnode_firmware_heltec32v4pa.bin
+bytes=1983136
+sha256=abcc457f35c8b14d6481ecb1ce42bbbb1d78b9e8a7c6c6df0295ccda6a1ab2e5
+appended_sha256=a082ab50e81c75044426ac16ba4209eabf13981333cef5b2226040ed9b344345
+chip=ESP32-S3
+chip_id=0x0009
+board=heltec_wifi_lora_32_V4
+bundled=2026-11-28T14:50:42-0700

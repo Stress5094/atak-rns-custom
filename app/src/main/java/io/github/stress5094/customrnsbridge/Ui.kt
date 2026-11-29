@@ -26,6 +26,34 @@ import com.google.android.material.color.MaterialColors
  * without each screen checking.
  */
 object Ui {
+    /**
+     * A USB-supplied name, safe to put on screen.
+     *
+     * MEASURED on the OnePlus, 2026-11-28: the Espressif USB-Serial/JTAG
+     * peripheral on the tracker boards reports NUL-TERMINATED string
+     * descriptors -- manufacturer "Espressif\u0000", product
+     * "USB JTAG/serial debug unit\u0000". dumpsys renders the 0x00 as
+     * nothing, so it reads as a harmless trailing space, and it goes
+     * unnoticed until something tries to serialise it: 0x00 is not a legal
+     * XML character, so `uiautomator dump` dies in
+     * KXmlSerializer.writeEscaped on ANY screen showing that name. That took
+     * out both the system's USB permission dialog and this app's Flash tab,
+     * which is to say it took out the project's own way of driving the UI --
+     * text dumps -- for exactly the feature being tested.
+     *
+     * Nothing can be done about the system dialog from here. What can be done
+     * is to stop putting raw descriptor bytes on our own screens: strip every
+     * control character, collapse the whitespace that hid the problem, and
+     * fall back to a readable placeholder rather than an empty label.
+     */
+    fun usbName(raw: String?, fallback: String = "USB device"): String {
+        val cleaned = (raw ?: "")
+            .filter { it.code >= 0x20 && it.code != 0x7F }
+            .trim()
+            .replace(Regex("\\s+"), " ")
+        return cleaned.ifEmpty { fallback }
+    }
+
     fun attr(c: Context, attr: Int, fallback: Int = 0xFF000000.toInt()) =
         MaterialColors.getColor(c, attr, fallback)
 

@@ -186,7 +186,8 @@ ATAK's own mesh networking already uses 8087.
 The app has three tabs: **Status, Network, Advanced**. Network has two sub-tabs
 at the top, **Mesh** and **Coverage**, and reopens on the one you used last. A
 fourth tab, **Share**, appears when you turn on *Advanced → Show advanced
-features → Show the Share tab*.
+features → Show the Share tab*. A fifth, **Flash**, appears only when tracker
+flashing is turned on there as well.
 
 ### Status
 
@@ -259,6 +260,8 @@ Bench and field-test tools.
     policy counters).
     Warnings always show, including which way to turn the volume knob.
   - **Auto-erase:** see [below](#auto-erase).
+  - **Tracker flashing:** see [below](#tracker-flashing). Off by default, and
+    only visible once *Show advanced features* is on.
   - **Link:** **Auto** lets the app choose. **Force LoRa / Force FM / Force
     WiFi** pins one link after you confirm. Health is still measured
     underneath, so going back to *Auto* resumes cleanly. A `*` marks the
@@ -333,6 +336,32 @@ lost, not a phone in the hands of someone who knows what to stop.
 
 A wipe disarms the feature, because the file holding the countdown is erased
 along with everything else.
+
+#### Tracker flashing
+
+Writes firmware to a bare tracker board over USB. Off by default and hidden
+behind *Advanced → Show advanced features → Tracker flashing*, because it
+overwrites the firmware of whatever board is plugged in.
+
+- **Which image:** the app carries one for the Heltec Tracker board, so a board
+  can be set up with no network. A `.bin` dropped into
+  `Android/data/<app>/files/firmware/` wins over the built-in image, and
+  **Choose image** reads one from the system file picker.
+- **What it writes:** the application image at `0x10000`, then the new image's
+  own hash. The hash step is not optional: a board flashed without it boots,
+  answers on every interface, and never transmits because its radio was never
+  started.
+- **Do not unplug the board** while it runs. A write takes about two minutes,
+  and an interrupted write leaves the board unbootable until it is flashed
+  again. The Flash tab keeps the screen awake and shows progress in steps of 64
+  blocks.
+- **Recovery:** this is the only method that can rescue a board that will not
+  start, because it drives the chip's ROM bootloader and does not need the
+  running firmware. The bootloader and partition table are not rewritten by
+  this tab; a board missing those needs a full flash from a laptop.
+
+The tab is deliberately two taps away and off on a fresh install. On a normal
+field phone it should stay off.
 
 ### Network → Mesh
 

@@ -56,6 +56,32 @@ this repository but is present in every build. `fm_modem.py` loads it at
 runtime for the FM/FSK-LDPC link. Anyone redistributing a built APK must also
 make the corresponding codec2 source available under the LGPL.
 
+## esptool ESP32-S3 flasher stub
+
+The app carries esptool's ESP32-S3 RAM flasher stub, extracted unmodified from
+esptool 4.11.0 (`esptool/targets/stub_flasher/1/esp32s3.json`) and embedded as
+`app/src/main/python/esp_stub.py`. It is uploaded to the board's RAM at flash
+time; the app's own code is separate.
+
+esptool is Copyright (c) 2014-2025 Fredrik Ahlberg, Angus Gratton, Espressif
+Systems (Shanghai) CO LTD, and other contributors, and is distributed under
+**GPL-2.0-or-later**. Source: <https://github.com/espressif/esptool>. A binary
+release that includes this stub must carry the GPL text and this notice, and
+make the corresponding source available.
+
+## Bundled tracker firmware
+
+`app/src/main/assets/firmware/rnode_firmware_heltec32v4pa.bin` is a build of
+the mesh-relay firmware for the Heltec WiFi LoRa 32 V4. It is derived from
+[microReticulum_Firmware](https://github.com/attermann/microReticulum_Firmware),
+itself a fork of RNode_Firmware by Mark Qvist, both under **GPL-3.0**. The
+image is distributed under the same licence.
+
+The relay additions in this build are maintained outside this repository, so a
+binary distribution of this image needs the corresponding source made
+available alongside it. Upstream source: the link above and
+<https://github.com/markqvist/Reticulum>.
+
 ## Android libraries
 
 | Component | Copyright | Licence |

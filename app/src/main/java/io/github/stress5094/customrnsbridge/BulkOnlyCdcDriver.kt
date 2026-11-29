@@ -18,7 +18,28 @@ class BulkOnlyCdcDriver(private val device: UsbDevice) : UsbSerialDriver {
         val dataIf = findDataInterface()
         val bulkIn = findEndpoint(dataIf, UsbConstants.USB_ENDPOINT_XFER_BULK, true)
         val bulkOut = findEndpoint(dataIf, UsbConstants.USB_ENDPOINT_XFER_BULK, false)
-        ports = listOf(BulkOnlyCdcPort(this, device, dataIf, bulkIn, bulkOut))
+        ports = listOf(
+            BulkOnlyCdcPort(this, device, dataIf, bulkIn, bulkOut,
+                            findControlInterfaceNumber(dataIf))
+        )
+    }
+
+    /**
+     * Which interface SET_CONTROL_LINE_STATE should be addressed to.
+     *
+     * CDC puts DTR/RTS on the COMMUNICATIONS interface, not the data one, so
+     * this is usually interface 0 with the bulk endpoints on interface 1. We
+     * look for the communications interface and fall back to the data
+     * interface's own number, which some composite devices accept.
+     */
+    private fun findControlInterfaceNumber(dataIf: UsbInterface): Int {
+        for (i in 0 until device.interfaceCount) {
+            val intf = device.getInterface(i)
+            if (intf.interfaceClass == UsbConstants.USB_CLASS_COMM) {
+                return intf.id
+            }
+        }
+        return dataIf.id
     }
 
     override fun getDevice() = device
@@ -55,7 +76,8 @@ class BulkOnlyCdcDriver(private val device: UsbDevice) : UsbSerialDriver {
         private val device: UsbDevice,
         private val dataInterface: UsbInterface,
         private val bulkIn: UsbEndpoint,
-        private val bulkOut: UsbEndpoint
+        private val bulkOut: UsbEndpoint,
+        private val controlInterfaceNumber: Int
     ) : UsbSerialPort {
         private var connection: UsbDeviceConnection? = null
 
@@ -151,22 +173,86 @@ class BulkOnlyCdcDriver(private val device: UsbDevice) : UsbSerialDriver {
             // so we silently ignore these.
         }
 
+        // DTR and RTS, which on an ESP32 are GPIO0 and EN.
+        //
+        // THESE USED TO BE EMPTY NO-OPS, and that silently made flashing from
+        // the phone impossible: the reset sequences are the only thing that
+        // puts the chip into its ROM download mode and the only thing that
+        // takes it out again. A port that accepts setDTR/setRTS and does
+        // nothing produces a board that looks bricked -- it sits in the ROM
+        // bootloader answering SLIP, which shares 0xC0 framing with KISS, so
+        // every diagnostic misreads it (a chip-magic reply comes back out of
+        // rnodeconf as "Radio reporting frequency is 319.029257 MHz").
+        //
+        // The old comment here claimed the S3's USB Serial/JTAG has "no CDC
+        // control endpoint". It has no configurable BAUD RATE -- setParameters
+        // above is still rightly a no-op -- but it does present a CDC
+        // communications interface and does honour SET_CONTROL_LINE_STATE.
+        // That is how esptool resets it.
+        private var dtrState = false
+        private var rtsState = false
+
+        /**
+         * One control transfer carries BOTH bits, so the state of each has to
+         * be remembered and resent together. Setting one by itself would
+         * clear the other -- and clearing DTR at the wrong moment is the
+         * difference between booting the new firmware and dropping back into
+         * the bootloader.
+         */
+        private fun writeControlLineState() {
+            val conn = connection ?: throw IOException("Not open")
+            var value = 0
+            if (dtrState) value = value or 0x01
+            if (rtsState) value = value or 0x02
+            val n = conn.controlTransfer(
+                0x21,   // host-to-device | class request | recipient: interface
+                0x22,   // SET_CONTROL_LINE_STATE
+                value,
+                controlInterfaceNumber,
+                null, 0,
+                CONTROL_TIMEOUT_MS
+            )
+            if (n < 0) {
+                throw IOException(
+                    "SET_CONTROL_LINE_STATE failed (rc=$n, interface=" +
+                    "$controlInterfaceNumber, dtr=$dtrState, rts=$rtsState). " +
+                    "Without DTR/RTS this device cannot be put into or taken " +
+                    "out of download mode."
+                )
+            }
+        }
+
         override fun getCD() = false
         override fun getCTS() = false
         override fun getDSR() = false
-        override fun getDTR() = false
-        override fun setDTR(value: Boolean) {}
+        override fun getDTR() = dtrState
+        override fun setDTR(value: Boolean) {
+            dtrState = value
+            writeControlLineState()
+        }
         override fun getRI() = false
-        override fun getRTS() = false
-        override fun setRTS(value: Boolean) {}
-        override fun getControlLines(): EnumSet<UsbSerialPort.ControlLine> = EnumSet.noneOf(UsbSerialPort.ControlLine::class.java)
-        override fun getSupportedControlLines(): EnumSet<UsbSerialPort.ControlLine> = EnumSet.noneOf(UsbSerialPort.ControlLine::class.java)
+        override fun getRTS() = rtsState
+        override fun setRTS(value: Boolean) {
+            rtsState = value
+            writeControlLineState()
+        }
+        override fun getControlLines(): EnumSet<UsbSerialPort.ControlLine> {
+            val set = EnumSet.noneOf(UsbSerialPort.ControlLine::class.java)
+            if (dtrState) set.add(ControlLine.DTR)
+            if (rtsState) set.add(ControlLine.RTS)
+            return set
+        }
+        override fun getSupportedControlLines(): EnumSet<UsbSerialPort.ControlLine> =
+            EnumSet.of(ControlLine.DTR, ControlLine.RTS)
         override fun purgeHwBuffers(purgeWriteBuffers: Boolean, purgeReadBuffers: Boolean) {}
         override fun setBreak(value: Boolean) {}
         override fun isOpen() = connection != null
     }
 
     companion object {
+        /** Control transfers are tiny; this is a stall timeout, not a budget. */
+        private const val CONTROL_TIMEOUT_MS = 2000
+
         /** Espressif's USB vendor id: the ESP32-S3's built-in USB Serial/JTAG, the
          * one device this driver exists for. */
         const val ESPRESSIF_VID = 0x303A
