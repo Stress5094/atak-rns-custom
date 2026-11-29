@@ -489,7 +489,20 @@ def new_passphrase(words=6):
 
 
 def cmd_info(dev, args):
-    r = dev.call(GET_INFO) or {}
+    r = dev.call(GET_INFO)
+    # A node that is still coming up answers GET_INFO with something that
+    # decodes as a LIST rather than a map. Seen 2026-11-28 seconds after a
+    # reset: `r.get(1)` then raised AttributeError and buried a traceback over
+    # the one command that matters here. This is the command esp_flash tells
+    # you to run to prove a board trusts its firmware, so "not ready yet" has
+    # to read as "not ready yet" and not as a crash.
+    if not isinstance(r, dict):
+        print("the node did not answer with an info map (got %s)."
+              % type(r).__name__)
+        print("It is probably still booting. A board needs the boot plus "
+              "however long its USB CDC takes to come back; give it ~30 s "
+              "before concluding anything.")
+        return 1
     print("firmware        : %s" % r.get(1))
     print("schema version  : %s" % r.get(2))
     print("needs reboot    : %s" % r.get(3))
