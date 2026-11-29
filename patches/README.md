@@ -62,6 +62,18 @@ contains `packages_dir`; mapping both left the narrower one doing nothing.
 It needs a CLEAN rebuild to take effect -- the flag only affects objects
 compiled after it, and the framework archive is built once and cached.
 
+## 0004-pinmap-degrade-not-abort.patch
+
+`bind_linux_gpios()` catches exceptions so an unbindable pin is left as a
+Portduino sim. portduino's `getLine()` ends in `assert(0)` when no chip matches
+the label, which ABORTS rather than throwing, so that catch could never run for
+the commonest failure -- a typo in `gpio_chip` would kill a field node instead
+of starting it with simulated pins. The patch pre-flights the label against
+`/dev/gpiochip*` and degrades instead.
+
+Checked by `make gpio-check`, which has a case making the probe and the scan
+disagree; removing the pre-flight fails exactly three of its checks.
+
 ## Rebuilding the fork from scratch
 
 Everything the fork needs lives here, so `../microReticulum_Firmware` is
@@ -73,6 +85,7 @@ re-clonable:
     git apply ../rtak-mesh-relay/patches/0001-pinmap-libgpiod-2.x.patch
     git apply ../rtak-mesh-relay/patches/0002-meshrelay-build-and-hooks.patch
     git apply ../rtak-mesh-relay/patches/0003-build-path-privacy.patch
+    git apply ../rtak-mesh-relay/patches/0004-pinmap-degrade-not-abort.patch
 
 Then add these three lines to `.git/info/exclude`, so the generated copies stay
 untracked:

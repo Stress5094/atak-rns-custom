@@ -17,6 +17,10 @@
  *
  * FAKE_LABEL=<text>   the label to hand back (default pinctrl-fake-2711)
  * FAKE_INFO_NULL=1    make gpiod_chip_get_info fail, to exercise the error path
+ * FAKE_SCAN_MISMATCH=1  hand back a DIFFERENT label from the second call on, so
+ *                     the probe and the chip scan disagree -- which is the one
+ *                     condition that makes portduino's getLine() abort, and so
+ *                     the condition bind_linux_gpios() now pre-flights
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +31,7 @@ struct gpiod_chip_info { char label[64]; };
 
 static struct gpiod_chip g_chip = { 0x6368 };
 static struct gpiod_chip_info g_info;
+static int g_info_calls = 0;
 
 struct gpiod_chip *gpiod_chip_open(const char *path) {
 	fprintf(stderr, "[fake] gpiod_chip_open(\"%s\") -> chip\n", path ? path : "(null)");
@@ -40,7 +45,15 @@ struct gpiod_chip_info *gpiod_chip_get_info(struct gpiod_chip *c) {
 		return NULL;
 	}
 	const char *l = getenv("FAKE_LABEL");
-	snprintf(g_info.label, sizeof(g_info.label), "%s", l ? l : "pinctrl-fake-2711");
+	const int nth = g_info_calls++;
+	if (getenv("FAKE_SCAN_MISMATCH") && nth > 0) {
+		/* The probe (the first call) got the real label; every chip the scan
+		 * then opens claims a different one, so nothing matches. */
+		snprintf(g_info.label, sizeof(g_info.label), "some-other-chip");
+	} else {
+		snprintf(g_info.label, sizeof(g_info.label), "%s",
+		         l ? l : "pinctrl-fake-2711");
+	}
 	fprintf(stderr, "[fake] gpiod_chip_get_info -> info\n");
 	return &g_info;
 }

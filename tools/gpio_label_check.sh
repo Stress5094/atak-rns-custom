@@ -99,6 +99,16 @@ want "it says so"                 "[pinmap] could not read chip info for /dev/gp
 want "and still closes the chip"  "[fake] gpiod_chip_close(ours)"
 reject "it does not bind anything" "[pinmap] bound Linux GPIOs"
 
+run "a label no chip advertises degrades instead of aborting" FAKE_SCAN_MISMATCH=1
+want "it says the label resolved nowhere" "[pinmap] no GPIO chip advertises label"
+want "and says pins stay simulated"      "pins stay as Portduino sims"
+reject "it does NOT bind anything"       "[pinmap] bound Linux GPIOs"
+# The point of the whole case: portduino's getLine() ends in assert(0) for this
+# condition, which aborts the process and makes the try/catch around the bind
+# unreachable. Pre-flighting the label is what keeps a config typo from killing
+# a field node.
+reject "and does not hit portduino's assert" "LinuxGPIOPin.cpp:249"
+
 printf '%s\n' "-- no interposition: the device as this machine actually is"
 ( cd "$TMP" && exec > out 2>&1; timeout 20 "$BIN" || true )
 if grep -qF "[pinmap] bound Linux GPIOs" "$TMP/out"; then
