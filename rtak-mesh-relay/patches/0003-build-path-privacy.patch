@@ -1,0 +1,20 @@
+diff --git a/platformio.ini b/platformio.ini
+index b593b15..0fae959 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -70,6 +70,15 @@ build_flags =
+ 	; no Reticulum interfaces (UDPInterface can be added later).
+ 	-DLORA_TRANSPORT
+ 	-Imeshrelay
++	; Keep this machine's absolute build paths out of the image. The framework's
++	; assertions embed __FILE__, which put 39 copies of a local home directory
++	; into the 2026-11-28 build -- invisible to this project's privacy sweep,
++	; because a text grep skips binaries. Mapped rather than deleted, so a path
++	; in a crash log is still readable: a path becomes
++	; /piocore/packages/framework-arduinoespressif32/cores/esp32/HWCDC.cpp.
++	; One mapping is enough -- core_dir contains packages_dir, and mapping both
++	; left the narrower one doing nothing. Needs GCC 8+; 8.4.0 here.
++	-ffile-prefix-map=${platformio.core_dir}=/piocore
+ 	-DRNS_LOG_LEVEL=RNS_LOG_LEVEL_TRACE ; Set maximum supported log verbosity to TRACE
+ 	-DRNS_LOW_MEMORY_REBOOT             ; Automatically reboot device if memory consumption exceeds 98%
+ 	;-DRNS_DEBUG_HEAP                    ; Enable heap debug logs

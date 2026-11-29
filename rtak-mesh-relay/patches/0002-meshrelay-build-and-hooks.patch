@@ -1,0 +1,67 @@
+diff --git a/RNode_Firmware.ino b/RNode_Firmware.ino
+index b1d4cb6..587f8fd 100644
+--- a/RNode_Firmware.ino
++++ b/RNode_Firmware.ino
+@@ -19,6 +19,7 @@
+ #include "Provisioning.h"
+ #if defined(LORA_TRANSPORT)
+ #include "LoRaInterface.h"
++#include "meshrelay_adapter.h"
+ #endif
+ #if defined(UDP_TRANSPORT)
+ #include "UDPInterface.h"
+@@ -1056,6 +1057,10 @@ void setup() {
+       // eeprom_conf_load() runs or a Provisioning SetState arrives.
+       // CBA NOTE: All app-default-values must be set *before* calling init_provisioning so that they take effect for fresh installs
+       HEAD("Initializing Provisioning subsystem...", RNS::LOG_TRACE);
++      // Before init_provisioning(), because Provisioner::begin() is what
++      // loads persisted values back and calls the setters -- a namespace
++      // registered after that would never see its own stored config.
++      meshrelay_register_provisioning();
+       init_provisioning();
+       auto& prov = RNS::Provisioning::Provisioner::instance();
+ #endif
+@@ -1093,6 +1098,12 @@ printf("[init] op_mode: %U\n", op_mode);
+       }
+       reticulum.start();
+ 
++      // Phase 1 mesh relay: registers the atakrns.cot.broadcast PLAIN
++      // destination and derives the group key. After start() because the
++      // destination needs a live Reticulum, and after device_uid_init()
++      // (setup(), above) because the node origin comes off the device UID.
++      meshrelay_setup();
++
+       // Set loop callback only after the Reticulum instance is started
+       // (to avoid looping without a completely initialized instance)
+       RNS::Utilities::OS::set_loop_callback(&loop);
+@@ -2668,6 +2679,9 @@ void loop() {
+   if (reticulum) {
+     try {
+       reticulum.loop();
++      // Drains at most one scheduled relay or one due beacon per iteration,
++      // so a burst cannot monopolise the radio.
++      meshrelay_loop();
+     }
+     catch (const std::bad_alloc&) {
+       ERROR("RNS loop failed: bad_alloc - out of memory");
+diff --git a/platformio.ini b/platformio.ini
+index eab0b00..b593b15 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -69,6 +69,7 @@ build_flags =
+ 	; removes it via build_unflags so the macOS dev binary launches with
+ 	; no Reticulum interfaces (UDPInterface can be added later).
+ 	-DLORA_TRANSPORT
++	-Imeshrelay
+ 	-DRNS_LOG_LEVEL=RNS_LOG_LEVEL_TRACE ; Set maximum supported log verbosity to TRACE
+ 	-DRNS_LOW_MEMORY_REBOOT             ; Automatically reboot device if memory consumption exceeds 98%
+ 	;-DRNS_DEBUG_HEAP                    ; Enable heap debug logs
+@@ -100,7 +101,7 @@ lib_deps =
+ ; with the Arduino-ESP32 framework's EEPROM global on embedded builds.
+ ;build_src_filter = +<*> -<variants/> -<native/>
+ ; Only include cpp/ino files (currenty no subdirectories)
+-build_src_filter = -<*> +<*.ino> +<*.cpp>
++build_src_filter = -<*> +<*.ino> +<*.cpp> +<meshrelay/*.cpp>
+ extra_scripts = pre:extra_script.py
+ 
+ ; For embedded environments (ESP32 and NRF52)

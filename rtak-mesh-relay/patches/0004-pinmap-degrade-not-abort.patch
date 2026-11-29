@@ -1,0 +1,58 @@
+diff --git a/native/PinMap.cpp b/native/PinMap.cpp
+index 4b1f0b9..0f768ab 100644
+--- a/native/PinMap.cpp
++++ b/native/PinMap.cpp
+@@ -17,6 +17,8 @@
+ #include <PortduinoGPIO.h>
+ #include <linux/gpio/LinuxGPIOPin.h>
+ #include <gpiod.h>
++#include <dirent.h>
++#include <cstring>
+ #include <string>
+ #endif
+ 
+@@ -101,6 +103,44 @@ void bind_linux_gpios() {
+     gpiod_chip_info_free(probeInfo);
+     gpiod_chip_close(probe);
+ 
++    // portduino's LinuxGPIOPin::getLine() ends in `assert(0); // FIXME throw`
++    // when no chip matches the label it is given
++    // (framework-portduino .../linux/gpio/LinuxGPIOPin.cpp:249). An assert
++    // ABORTS the process, so the try/catch below -- which exists precisely so
++    // an unbindable pin is left as a Portduino sim rather than taking the node
++    // down -- can never run for that case. A typo in `gpio_chip` would kill a
++    // field node instead of starting it with simulated pins. Observed aborting
++    // twice on 2026-11-28 while building tools/gpio_label_check.sh.
++    //
++    // So check the one condition that triggers it before handing anything over.
++    // This duplicates portduino's lookup on purpose: the alternative is
++    // patching portduino, and the duplication is six lines against an abort in
++    // the field.
++    bool labelFound = false;
++    if (DIR* dir = opendir("/dev")) {
++        while (struct dirent* e = readdir(dir)) {
++            if (std::strncmp(e->d_name, "gpiochip", 8) != 0) continue;
++            std::string path = std::string("/dev/") + e->d_name;
++            struct gpiod_chip* c = gpiod_chip_open(path.c_str());
++            if (!c) continue;
++            if (struct gpiod_chip_info* ci = gpiod_chip_get_info(c)) {
++                const char* l = gpiod_chip_info_get_label(ci);
++                if (l && chipLabel == l) labelFound = true;
++                gpiod_chip_info_free(ci);
++            }
++            gpiod_chip_close(c);
++            if (labelFound) break;
++        }
++        closedir(dir);
++    }
++    if (!labelFound) {
++        std::fprintf(stderr,
++            "[pinmap] no GPIO chip advertises label \"%s\" (from %s) - GPIO "
++            "binding skipped, pins stay as Portduino sims\n",
++            chipLabel.c_str(), chipPath);
++        return;
++    }
++
+     // Pattern adopted from meshtasticd (PortduinoGlue.cpp::initGPIOPin):
+     // construct the pin, mark it silent BEFORE binding, then hand to
+     // gpioBind. Portduino's base GPIOPin::writePin/refreshState/setPinMode
