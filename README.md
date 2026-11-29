@@ -85,7 +85,7 @@ that doesn't match. See [Troubleshooting](docs/USER-GUIDE.md#12-troubleshooting)
 
 ## Tests
 
-`app/src/main/python/run_tests.sh` runs the desktop suite: 2,271 tests, and a
+`app/src/main/python/run_tests.sh` runs the desktop suite: 2,469 tests, and a
 skipped test counts as a failure. It needs Python 3.9 and codec2 1.2.0
 (`libcodec2-dev` on Debian/Ubuntu, `codec2` on Arch). CI runs the suite and
 builds the APK on every push.
@@ -94,7 +94,10 @@ builds the APK on every push.
 
 The code is [MIT licensed](LICENSE). The built app bundles Reticulum, whose
 licence adds two conditions: no use in systems designed to harm people, and no
-use as AI training data. See [third-party notices](THIRD-PARTY-NOTICES.md).
+use as AI training data. See [third-party notices](THIRD-PARTY-NOTICES.md),
+including the
+[written offer](THIRD-PARTY-NOTICES.md#written-offer-for-corresponding-source)
+for the GPL-licensed firmware and flasher-stub source.
 
 Not affiliated with the TAK Product Center or the ATAK project. ATAK is
 neither bundled nor modified.

@@ -65,9 +65,10 @@ time; the app's own code is separate.
 
 esptool is Copyright (c) 2014-2025 Fredrik Ahlberg, Angus Gratton, Espressif
 Systems (Shanghai) CO LTD, and other contributors, and is distributed under
-**GPL-2.0-or-later**. Source: <https://github.com/espressif/esptool>. A binary
-release that includes this stub must carry the GPL text and this notice, and
-make the corresponding source available.
+**GPL-2.0-or-later**. The full text is in
+[`licenses/GPL-2.0.txt`](licenses/GPL-2.0.txt). Upstream source:
+<https://github.com/espressif/esptool>. The written offer below covers the
+source for the stub as it ships in this app.
 
 ## Bundled tracker firmware
 
@@ -77,10 +78,40 @@ the mesh-relay firmware for the Heltec WiFi LoRa 32 V4. It is derived from
 itself a fork of RNode_Firmware by Mark Qvist, both under **GPL-3.0**. The
 image is distributed under the same licence.
 
-The relay additions in this build are maintained outside this repository, so a
-binary distribution of this image needs the corresponding source made
-available alongside it. Upstream source: the link above and
+The full licence text is in [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt).
+The relay additions are maintained in the private `Stress5094/RTAK-Tracker`
+repository; the written offer below is how that source is made available to
+recipients of the binary. Upstream source: the link above and
 <https://github.com/markqvist/Reticulum>.
+
+## Written offer for corresponding source
+
+This offer covers the GPL-licensed object code distributed with this app:
+
+- the tracker firmware image
+  `app/src/main/assets/firmware/rnode_firmware_heltec32v4pa.bin`, under
+  **GPL-3.0**; and
+- the esptool ESP32-S3 flasher stub
+  `app/src/main/python/esp_stub.py`, under **GPL-2.0-or-later**.
+
+For at least three years from **2026-11-29**, the date this binary was first
+distributed, Stress5094 offers to give any third party, for a charge no more
+than the cost of physically performing source distribution, a complete
+machine-readable copy of the Corresponding Source for those components.
+
+To request it, open an issue at
+<https://github.com/Stress5094/atak-rns-custom/issues> titled
+**"GPL source request"**, or contact the repository owner through GitHub.
+Say which component you need. The source will be supplied as a Git repository
+or a source archive; if a physical medium is requested, the charge will be the
+actual cost of the media and postage.
+
+The firmware source is currently kept in the private `Stress5094/RTAK-Tracker`
+repository. This written offer is how it is made available to recipients of
+the binary while that repository is private.
+
+The esptool source is unmodified upstream 4.11.0 and is also available at
+<https://github.com/espressif/esptool>.
 
 ## Android libraries
 
