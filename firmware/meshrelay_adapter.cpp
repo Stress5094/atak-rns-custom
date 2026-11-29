@@ -916,7 +916,15 @@ void meshrelay_register_provisioning() {
     // the passphrase in force is ignored -- and erasing it costs one slow boot.
     Provisioner::instance()
       .register_namespace("Mesh Relay Cache", PROV_NS_MESHRELAY_CACHE)
-        .field_bytes("Key Cache", PROV_MR_CACHE_RECORD, FF_SECRET,
+        // FF_REBOOT_REQUIRED is not about needing a reboot: it is what makes
+        // Codec::persist_value() save ns.working() -- the value just
+        // committed -- instead of ns.effective(), which asks the live getter.
+        // Without it the record was never written, measured over two boots.
+        // It is also the right semantics: a cache must be loaded at boot and
+        // never applied live, and the passphrase field next door is declared
+        // the same way for the same reason.
+        .field_bytes("Key Cache", PROV_MR_CACHE_RECORD,
+                     FF_SECRET | FF_REBOOT_REQUIRED,
                      fbytes_t(), meshrelay::KEY_CACHE_BYTES,
           [](const Value& v) {
               const fbytes_t& b = v.as_bytes();
