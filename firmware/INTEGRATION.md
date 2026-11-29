@@ -40,17 +40,39 @@ And two call sites in `RNode_Firmware.ino`:
   Verified on hardware through the provisioning metrics: `Frames With SNR` 2,
   `Frames Without SNR` 0, `Last RX SNR dB x10` 140 (14.0 dB), against 14.0-14.25 dB
   measured independently by `mesh_node.py` on the same frames.
-- ~~**Key derived at every boot.**~~ **FIXED 2026-11-28.** The derived key is
-  cached in provisioning namespace 112, in a record carrying a tag for the
-  passphrase it was built for (`src/key_cache.h`). A changed passphrase, a
-  wiped store that has fallen back to the compile-time placeholder, and a
-  corrupt record are all misses that derive again, so the stale-key failure
-  mode that justified leaving it uncached is absent by construction rather than
-  by care. `Key From Cache` in namespace 111 says which path a boot took, and a
-  node still logs the derivation time whenever it pays the rounds.
-  **NOT MEASURED ON HARDWARE:** how much boot time this actually saves. The
-  200k rounds are "seconds on an ESP32-S3" per `src/kdf.h`, which is itself an
-  estimate; read the real figure off a node's own log line.
+- **Key derived at every boot, and it costs 21.97 SECONDS.** Measured on the
+  board 2026-11-28, repeatably: `[meshrelay] key derived in 21966 ms`. `kdf.h`
+  estimated "seconds on an ESP32-S3"; the real figure is twenty-two of them, so
+  this matters far more than the estimate suggested.
+
+  **The cache written for it does NOT work on hardware.** `src/key_cache.h` and
+  its 54 host checks are sound (mutation-tested), and the adapter stores a
+  record in provisioning namespace 112 that reports success:
+
+      BOOT A: key cache at setup: 0 bytes held
+              key derived in 21966 ms, fingerprint dcd5
+              key cache store: drafted=1 committed=1 (76 bytes)
+      BOOT B: key cache at setup: 0 bytes held      <-- nothing came back
+              key derived in 21966 ms, fingerprint dcd5
+
+  Both boots derive, and `Key From Cache` in namespace 111 reads False after a
+  reboot confirmed by `GNSS Sentences` dropping 384 -> 14. The field's SETTER IS
+  NEVER CALLED at startup: its log line is absent from both boots, so the record
+  is not being handed back.
+
+  Ruled out by reading the provisioning library: FF_SECRET excludes a field from
+  GET_STATE only, not from storage; `Field::validate` accepts 76 bytes against a
+  76-byte `max_len`; `Provisioner::field()` does set a draft and `commit()` does
+  call `Storage::save_namespace`; and `Value::operator==` compares Bytes
+  properly, so `apply_loaded_to_runtime`'s "runtime already has this" shortcut
+  should not fire. Note that `commit()` returns the result of SAVING the
+  namespace and ignores whether the field was promoted, so `committed=1` is not
+  by itself evidence the record is in the file.
+
+  What is NOT yet established is whether the file is written and not read, or
+  never written. The next step is to look at `Codec::pack_namespace_working`
+  and `Storage::load_namespace` for the Bytes path, or to drop FF_SECRET
+  temporarily so the stored value can be read back over provisioning.
 - **The passphrase is a compile-time default.** Override with
   `-DMESHRELAY_PASSPHRASE='"..."'`. It must match every other node, and
   holding it is membership.

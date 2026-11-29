@@ -927,6 +927,8 @@ void meshrelay_register_provisioning() {
               if (g_key_cache_len > 0) {
                   memcpy(g_key_cache, b.data(), g_key_cache_len);
               }
+              INFOF("[meshrelay] key cache setter: %u bytes offered, %u kept",
+                    (unsigned)b.size(), (unsigned)g_key_cache_len);
               return true;
           },
           []() { return fbytes_t(g_key_cache, g_key_cache_len); })
@@ -1219,11 +1221,15 @@ static void meshrelay_store_key_cache(const uint8_t key[meshrelay::KEY_BYTES]) {
     meshrelay::key_cache_build(g_passphrase, key, g_key_cache);
     g_key_cache_len = meshrelay::KEY_CACHE_BYTES;
     auto& prov = Provisioner::instance();
-    if (!prov.field(PROV_NS_MESHRELAY_CACHE, PROV_MR_CACHE_RECORD,
-                    Value(fbytes_t(g_key_cache, meshrelay::KEY_CACHE_BYTES))) ||
-        !prov.commit(PROV_NS_MESHRELAY_CACHE)) {
-        INFO("[meshrelay] key cache not stored; the next boot re-derives");
-    }
+    const bool drafted = prov.field(PROV_NS_MESHRELAY_CACHE, PROV_MR_CACHE_RECORD,
+                                    Value(fbytes_t(g_key_cache,
+                                                   meshrelay::KEY_CACHE_BYTES)));
+    const bool committed = drafted && prov.commit(PROV_NS_MESHRELAY_CACHE);
+    // Both are logged, not just the failure: commit() reports the result of
+    // SAVING the namespace and ignores whether the field was promoted, so
+    // "true" here does not by itself mean the record will come back.
+    INFOF("[meshrelay] key cache store: drafted=%d committed=%d (%u bytes)",
+          (int)drafted, (int)committed, (unsigned)meshrelay::KEY_CACHE_BYTES);
 }
 
 
@@ -1240,6 +1246,8 @@ void meshrelay_setup() {
     // built for, so a changed passphrase, a wiped store fallen back to the
     // placeholder, and a corrupt record are all misses that derive again --
     // which is what made caching safe to do at last (src/key_cache.h).
+    INFOF("[meshrelay] key cache at setup: %u bytes held",
+          (unsigned)g_key_cache_len);
     g_key_from_cache = meshrelay::key_cache_load(g_key_cache, g_key_cache_len,
                                                  g_passphrase, key);
     if (g_key_from_cache) {
