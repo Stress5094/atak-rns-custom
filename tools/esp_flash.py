@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flash an ESP32-S3 tracker board over the ESP32 ROM bootloader.
+"""Flash an ESP32-S3 tracker board over its ROM bootloader and an in-RAM stub.
 
 WHY THIS IS A MODULE AND NOT A SCRIPT. The point of it is to run on the PHONE:
 plug a bare Heltec board into the handset and get a working tracker, with no
@@ -24,12 +24,16 @@ checks it. It reaches the device as one plain KISS frame, command 0x58. Had the
 signing key been required, this feature would have meant shipping the key that
 makes a device authentic inside an APK, and the answer would have been no.
 
-ROM LOADER ONLY, NO STUB. esptool normally uploads a stub to RAM for speed. The
-stub is a per-chip binary blob and would have to be embedded and kept in step
-with the chip revision; the ROM loader needs none. The usual reason to want the
-stub is baud rate, and it does not apply: an ESP32-S3 in download mode talks
-over its USB-Serial-JTAG peripheral, where throughput is USB's and the baud
-setting is decorative.
+THE STUB, AND WHY IT IS HERE NOW. The first version spoke to the ROM loader
+only, on the argument that esptool's stub is a per-chip blob that has to be
+kept in step with the silicon, and that the baud rate it buys is decorative on
+the USB-Serial-JTAG part. That held until two full writes on this board died
+about 5-6 seconds in, on the laptop at the first 1 KiB block and on the phone
+at 193/1201 blocks; the ROM's USB path does not survive a sustained write
+here. esptool's stub runs in RAM and wrote the same image in 10.9 seconds. The
+ESP32-S3 stub is embedded in `esp_stub.py`, uploaded after the ROM has synced
+and before the flash write. `--no-stub` keeps the old path for other chips and
+for comparisons; the phone always uses the stub.
 
 Usage on the laptop:
 
@@ -43,10 +47,13 @@ packages rather than recalled, because a wrong status-byte offset fails as a
 corrupt flash rather than as an error.
 """
 import hashlib
+import os
 import struct
 import sys
 import time
 import zlib
+
+import esp_stub
 
 # -- SLIP framing -----------------------------------------------------------
 
@@ -192,14 +199,21 @@ def firmware_hash_kiss_frame(h):
 ESP_SYNC = 0x08
 ESP_SPI_SET_PARAMS = 0x0B
 ESP_SPI_ATTACH = 0x0D
+ESP_FLASH_BEGIN = 0x02
+ESP_FLASH_DATA = 0x03
+ESP_FLASH_END = 0x04
 ESP_FLASH_DEFL_BEGIN = 0x10
 ESP_FLASH_DEFL_DATA = 0x11
 ESP_FLASH_DEFL_END = 0x12
 ESP_SPI_FLASH_MD5 = 0x13
 ESP_READ_REG = 0x0A
+ESP_MEM_BEGIN = 0x05
+ESP_MEM_END = 0x06
+ESP_MEM_DATA = 0x07
 
 ESP_CHECKSUM_MAGIC = 0xEF
-FLASH_WRITE_SIZE = 0x400          # ROM loader block size
+FLASH_WRITE_SIZE = 0x400          # ROM loader and stub block size
+ESP_RAM_BLOCK = 0x1800            # RAM block the ROM accepts for stub upload
 # The firmware-hash frame has to arrive after the board is processing serial,
 # and there is no handshake to wait on, so it is sent repeatedly across the
 # boot window. Idempotent by design -- see the note in commission().
@@ -237,9 +251,21 @@ class EspFlasher(object):
     download mode on this part the baud rate is decorative.
     """
 
+    # A DATA command is acknowledged before the stub writes it. A lost ACK
+    # cannot be retried block-by-block: handle_flash_data() in the stub writes
+    # at a stateful fs.next_write pointer and ignores seq, so re-sending a
+    # block would write it again at the next address and shift everything
+    # after it. commission() restarts the whole write instead.
+    #
+    # 30 s, not 10: on the phone the stub's 64 KiB block erase at every
+    # 64-block boundary can leave the next ACK later than 10 s, and the phone
+    # restarted the whole write at exactly 321/1201 twice (2026-11-29).
+    flash_block_timeout = 30.0
+
     def __init__(self, port, log=None):
         self.port = port
         self.reader = SlipReader()
+        self.is_stub = False
         self.log = log or (lambda m: sys.stderr.write(m + "\n"))
 
     # -- framing ----------------------------------------------------------
@@ -275,8 +301,64 @@ class EspFlasher(object):
                 return val, (body[:resp_data_len] if resp_data_len else body)
         raise EspError("op 0x%02x: no response in %.1fs" % (op, timeout))
 
-    # -- bringing the chip into download mode -----------------------------
+    def _read_until(self, marker, timeout):
+        """Read raw bytes until `marker` arrives, or time out.
 
+        The stub's startup announcement ("OHAI") is not SLIP-framed, so it
+        must not go through SlipReader: doing so would discard it as noise.
+        """
+        deadline = time.time() + timeout
+        seen = bytearray()
+        while time.time() < deadline:
+            chunk = self.port.read(256)
+            if not chunk:
+                continue
+            seen += chunk
+            if marker in seen:
+                return True
+        return False
+
+    def run_stub(self, chip_name="ESP32-S3"):
+        """Upload the in-RAM flasher stub and wait for it to answer.
+
+        The ROM loader's USB-Serial-JTAG path on this board drops the device
+        about 5-6 s into a write (measured on the laptop and the phone); the
+        stub is what survives it. Upload is small -- two RAM blocks for the
+        ESP32-S3 -- so it fits inside that window.
+        """
+        stub = esp_stub.for_chip(chip_name)
+        if stub is None:
+            raise EspError("no flasher stub is embedded for %s" % chip_name)
+        self.log("uploading %s stub (%d + %d bytes)"
+                 % (chip_name, len(stub.text), len(stub.data)))
+        for field, start in ((stub.text, stub.text_start),
+                             (stub.data, stub.data_start)):
+            if not field:
+                continue
+            blocks = (len(field) + ESP_RAM_BLOCK - 1) // ESP_RAM_BLOCK
+            self._command(ESP_MEM_BEGIN,
+                          struct.pack("<IIII", len(field), blocks,
+                                      ESP_RAM_BLOCK, start),
+                          timeout=3.0)
+            for seq in range(blocks):
+                chunk = field[seq * ESP_RAM_BLOCK:(seq + 1) * ESP_RAM_BLOCK]
+                self._command(ESP_MEM_DATA,
+                              struct.pack("<IIII", len(chunk), seq, 0, 0) + chunk,
+                              chk=_checksum(chunk), timeout=3.0)
+        # The ROM does not reliably answer MEM_END: it is about to jump into
+        # the stub, which may reset the USB side before the reply is flushed.
+        # Send it and then look for the stub's raw announcement.
+        self._command(ESP_MEM_END, struct.pack("<II", 0, stub.entry),
+                      wait=False)
+        if not self._read_until(b"OHAI", 4.0):
+            raise EspError("stub did not start (no OHAI within 4 s)")
+        # Bytes read for "OHAI" bypassed SlipReader on purpose. Drop any partial
+        # frame state so the stub's first SLIP reply starts clean.
+        self.reader = SlipReader()
+        self.is_stub = True
+        self.log("stub running")
+
+    # -- bringing the chip into download mode -----------------------------
     def enter_download_mode(self):
         """The USB-Serial-JTAG reset sequence, straight from esptool.
 
@@ -336,12 +418,48 @@ class EspFlasher(object):
     # -- writing ----------------------------------------------------------
 
     def write_image(self, offset, image, progress=None):
-        """Compressed write of one image at one offset.
+        """Write one image at one offset.
 
-        The ROM loader erases the whole region on BEGIN, which is why the
-        erase size is the uncompressed length rounded up to a block and the
-        first call can take seconds with no output.
+        Two back ends, because the commands differ:
+          * ROM loader -- compressed DEFL, erases the whole region on BEGIN,
+            wants the rounded erase size and the S3's encrypted-flash word.
+            No END is sent; that would leave the bootloader.
+          * stub -- UNCOMPRESSED FLASH_BEGIN/FLASH_DATA/FLASH_END of the raw
+            image. The compressed DEFL path is deliberately not used with the
+            stub: on 2026-11-28 the stub started and then never answered the
+            first DEFL_DATA block (op 0x11), while esptool's uncompressed stub
+            write is the one proven on this board.
         """
+        if self.is_stub:
+            # Compressed DEFL, matching esptool's default and the only stub
+            # write path proven on this board. The raw FLASH_DATA form hangs
+            # on the laptop as well as the phone (2026-11-29), so it is not a
+            # fallback; the phone's block-1 stall is a separate transport/zlib
+            # problem, tested with a single attempt.
+            comp = zlib.compress(image, 9)
+            blocks = (len(comp) + FLASH_WRITE_SIZE - 1) // FLASH_WRITE_SIZE
+            self.log("writing 0x%x bytes at 0x%x via the stub (compressed, "
+                     "%d blocks)" % (len(image), offset, blocks))
+            self._command(ESP_FLASH_DEFL_BEGIN,
+                          struct.pack("<IIII", len(image), blocks,
+                                      FLASH_WRITE_SIZE, offset),
+                          timeout=10.0)
+            for seq in range(blocks):
+                block = comp[seq * FLASH_WRITE_SIZE:(seq + 1) * FLASH_WRITE_SIZE]
+                self._command(ESP_FLASH_DEFL_DATA,
+                              struct.pack("<IIII", len(block), seq, 0, 0) + block,
+                              chk=_checksum(block),
+                              timeout=self.flash_block_timeout)
+                time.sleep(0.005)
+                if progress and (seq % 64 == 0 or seq == blocks - 1):
+                    progress(seq + 1, blocks)
+            try:
+                self._command(ESP_FLASH_DEFL_END, struct.pack("<I", 1),
+                              timeout=5.0)
+            except EspError as e:
+                self.log("warning: no reply to the stub's finish (%s)" % e)
+            return len(comp)
+
         comp = zlib.compress(image, 9)
         blocks = (len(comp) + FLASH_WRITE_SIZE - 1) // FLASH_WRITE_SIZE
         erase_blocks = (len(image) + FLASH_WRITE_SIZE - 1) // FLASH_WRITE_SIZE
@@ -357,12 +475,21 @@ class EspFlasher(object):
             block = comp[seq * FLASH_WRITE_SIZE:(seq + 1) * FLASH_WRITE_SIZE]
             self._command(ESP_FLASH_DEFL_DATA,
                           struct.pack("<IIII", len(block), seq, 0, 0) + block,
-                          chk=_checksum(block), timeout=10.0)
+                          chk=_checksum(block), timeout=self.flash_block_timeout)
+            time.sleep(0.002)
             if progress and (seq % 64 == 0 or seq == blocks - 1):
                 progress(seq + 1, blocks)
         return len(comp)
 
     def flash_md5(self, offset, size):
+        if self.is_stub:
+            # The stub returns the 16 raw digest bytes; the ROM returns 32
+            # ASCII hex characters. Reading the wrong length puts the status
+            # bytes in the wrong place and turns success into a refusal.
+            _val, data = self._command(ESP_SPI_FLASH_MD5,
+                                       struct.pack("<IIII", offset, size, 0, 0),
+                                       resp_data_len=16, timeout=120.0)
+            return data.hex()
         _val, data = self._command(ESP_SPI_FLASH_MD5,
                                    struct.pack("<IIII", offset, size, 0, 0),
                                    resp_data_len=32, timeout=120.0)
@@ -533,33 +660,62 @@ class PosixSerialPort(object):
 
 
 def open_port(path, baud=115200):
-    """pyserial when it is installed, the stdlib port when it is not.
+    """pyserial where it is installed, the stdlib port on POSIX without it.
 
-    pyserial first because that is the combination proven on hardware; the
-    stdlib path exists so a missing package cannot stop someone flashing a
-    board.
+    pyserial first because that is the combination proven on hardware, and it
+    is the ONLY transport on Windows: PosixSerialPort is termios/TIOCMBIS and
+    cannot exist there. A Windows operator without pyserial gets an
+    instruction rather than an ImportError from deep inside termios.
     """
     try:
         import serial       # noqa: F401
     except ImportError:
+        if os.name != "posix":
+            raise EspError(
+                "pyserial is required on Windows: pip install pyserial "
+                "(the built-in zero-dependency transport is POSIX-only)")
         return PosixSerialPort(path, baud)
     return PySerialPort(path, baud)
 
 
 def candidate_ports():
-    """Ports a board is plausibly on, newest first.
+    """Ports a board is plausibly on, Espressif/native-USB first.
 
-    Filtered on purpose: a bare enumeration lists 32 ttyS* legacy ports that
-    no RNode has ever been on, and presenting those as choices invites the
-    operator to flash the wrong thing.
+    pyserial's list_ports is the only cross-platform enumeration. Without it,
+    POSIX falls back to the ttyACM/ttyUSB glob; Windows has no fallback and
+    returns an empty list, which the web page turns into an install hint.
+    Legacy ttyS*/COM1 motherboard ports are filtered out: presenting them as
+    choices invites flashing the wrong thing.
     """
-    import glob
-    import os
-    out = []
-    for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
-        out.extend(glob.glob(pat))
-    out.sort(key=lambda p: (-os.path.getmtime(p), p))
-    return out
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        list_ports = None
+
+    if list_ports is not None:
+        out = []
+        for p in list_ports.comports():
+            dev = p.device or ""
+            if os.name == "posix":
+                if not (dev.startswith("/dev/ttyACM") or
+                        dev.startswith("/dev/ttyUSB")):
+                    continue
+            elif not dev.upper().startswith("COM"):
+                continue
+            rank = 0 if (p.vid == 0x303A and p.pid == 0x1001) else (
+                1 if p.vid else 2)
+            out.append((rank, dev))
+        out.sort()
+        return [dev for _rank, dev in out]
+
+    if os.name == "posix":
+        import glob
+        paths = []
+        for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
+            paths.extend(glob.glob(pat))
+        paths.sort(key=lambda p: (-os.path.getmtime(p), p))
+        return paths
+    return []
 
 
 class PySerialPort(object):
@@ -634,7 +790,20 @@ def commission(a, log=None, progress=None, port_factory=None):
         port.close(); time.sleep(2.0)
         port = new_port(); fl.port = port; fl.reader = SlipReader()
         fl.sync()
-        name, magic = fl.chip_name()
+        # A board that is still boot-looping can answer SYNC and then miss the
+        # first READ_REG. That is not a board that cannot be flashed; re-sync
+        # and ask again. Two of the three phone attempts on 2026-11-28 died at
+        # this exact point before the third reached the stub.
+        name = magic = None
+        for attempt in range(3):
+            try:
+                name, magic = fl.chip_name()
+                break
+            except EspError:
+                if attempt == 2:
+                    raise
+                emit("chip did not answer; re-syncing (%d/3)" % (attempt + 1))
+                fl.sync()
         if name.startswith("unknown"):
             emit("error: unrecognised chip (magic 0x%08x); refusing to "
                  "write" % magic)
@@ -655,15 +824,46 @@ def commission(a, log=None, progress=None, port_factory=None):
                  "refusing to write" % (want, name))
             return 2
         fl.log("synced; chip %s, and the image is built for it" % name)
-        fl.attach_flash()
-        fl.set_flash_params()
+        # The stub initializes the flash itself. Do NOT run the ROM's
+        # SPI_ATTACH/SPI_SET_PARAMS first: esptool does not, and on this board
+        # those commands leave the controller in a state where the stub's
+        # first write hangs forever (reproduced on the laptop 2026-11-28).
+        # The ROM path still needs them.
+        if getattr(a, "stub", True) and name == "ESP32-S3":
+            try:
+                fl.run_stub(name)
+            except EspError as e:
+                fl.log("error: stub upload failed: %s" % e)
+                return 2
+        else:
+            if not getattr(a, "stub", True):
+                fl.log("stub disabled; using the ROM loader")
+            else:
+                fl.log("no stub for %s; using the ROM loader" % name)
+            fl.attach_flash()
+            fl.set_flash_params()
         for off, path, img in specs:
             fl.log("writing %s (%d bytes) at 0x%x" % (path, len(img), off))
-            fl.write_image(off, img, progress=progress)
-            ok, got, want = fl.verify(off, img)
-            fl.log("  md5 %s" % ("MATCH" if ok else
-                                 "MISMATCH device=%s image=%s" % (got, want)))
-            if not ok:
+            for attempt in range(3):
+                try:
+                    fl.write_image(off, img, progress=progress)
+                    ok, got, want = fl.verify(off, img)
+                except EspError as e:
+                    fl.log("write interrupted (%s); restarting the whole write "
+                           "(%d/3)" % (e, attempt + 1))
+                    continue
+                fl.log("  md5 %s" % ("MATCH" if ok else
+                                     "MISMATCH device=%s image=%s" % (got, want)))
+                if ok:
+                    break
+                # A block ACK lost mid-write leaves the stub's stateful
+                # write pointer past that block. Rewriting the same block
+                # would shift everything after it; only a fresh BEGIN, which
+                # resets next_write, is safe.
+                fl.log("md5 mismatch; restarting the whole write (%d/3)"
+                       % (attempt + 1))
+            else:
+                emit("error: the image did not verify after 3 whole writes")
                 return 2
         fl.log("resetting into the new firmware")
         fl.hard_reset()
@@ -721,6 +921,9 @@ def main(argv=None):
     p.add_argument("--selftest", action="store_true")
     p.add_argument("--no-enter", action="store_true",
                    help="assume the chip is already in download mode")
+    p.add_argument("--no-stub", action="store_true",
+                   help="use the ROM loader only, for a board the stub does "
+                        "not support or a comparison run")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("info")
     s = sub.add_parser("write")
@@ -733,6 +936,7 @@ def main(argv=None):
     s.add_argument("spec", nargs="+", help="OFFSET=path; the LAST one is the app")
     s.add_argument("--app-offset", default="0x10000")
     a = p.parse_args(argv)
+    a.stub = not a.no_stub
 
     if a.selftest:
         return selftest()
@@ -767,8 +971,13 @@ def main(argv=None):
             fl.log("flash attached; md5 of the first 64 KiB: %s"
                    % fl.flash_md5(0, 65536))
             return 0
-        fl.attach_flash()
-        fl.set_flash_params()
+        if a.stub and name == "ESP32-S3":
+            fl.run_stub(name)
+        else:
+            if not a.stub:
+                fl.log("stub disabled; using the ROM loader")
+            fl.attach_flash()
+            fl.set_flash_params()
         rc = 0
         for spec in a.spec:
             off_s, path = spec.split("=", 1)

@@ -26,6 +26,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import esp_flash                                                   # noqa: E402
+import esp_stub                                                    # noqa: E402
 import fw_update                                                   # noqa: E402
 
 checks = 0
@@ -76,10 +77,17 @@ class FakeRom(object):
 
     S3_MAGIC = 0x00000009
 
-    def __init__(self, magic=S3_MAGIC, answer_sync=True, md5_override=None):
+    def __init__(self, magic=S3_MAGIC, answer_sync=True, md5_override=None,
+                 stub_answers=True, drop_data_once=False):
         self.magic = magic
         self.answer_sync = answer_sync
         self.md5_override = md5_override
+        self.stub_answers = stub_answers
+        self.drop_data_once = drop_data_once
+        self.stub_running = False
+        self.mem = {}              # RAM offset -> bytes the ROM was given
+        self._mem_off = None
+        self.stub_begin_params = None
         self.flash = {}            # offset -> bytes actually written
         self.kiss_frames = []      # non-ROM frames, i.e. the hash sends
         self.lines = []            # ('dtr'|'rts', bool) in order
@@ -131,10 +139,54 @@ class FakeRom(object):
                 self._reply(op)
         elif op == E.ESP_READ_REG:
             self._reply(op, value=self.magic)
+        elif op == E.ESP_MEM_BEGIN:
+            _size, _blocks, _bs, off = struct.unpack("<IIII", data[:16])
+            self._mem_off = off
+            self.mem.setdefault(off, bytearray())
+            self._reply(op)
+        elif op == E.ESP_MEM_DATA:
+            ln, _seq, _z0, _z1 = struct.unpack("<IIII", data[:16])
+            self.mem.setdefault(self._mem_off, bytearray()).extend(
+                data[16:16 + ln])
+            self._reply(op)
+        elif op == E.ESP_MEM_END:
+            self.stub_running = True
+            if self.stub_answers:
+                # The stub's announcement is raw, not a SLIP reply. The real
+                # ROM does not reliably answer MEM_END either.
+                self._out += b"OHAI"
         elif op in (E.ESP_SPI_ATTACH, E.ESP_SPI_SET_PARAMS):
             self._reply(op)
+        elif op == E.ESP_FLASH_BEGIN:
+            erase_size, blocks, bs, offset = struct.unpack("<IIII", data[:16])
+            self.stub_begin_params = (erase_size, blocks, bs, offset)
+            self._cur = {"offset": offset, "out": bytearray()}
+            self.flash[offset] = b""
+            self._reply(op)
+        elif op == E.ESP_FLASH_DATA:
+            ln, seq, _z0, _z1 = struct.unpack("<IIII", data[:16])
+            c = self._cur
+            # A retried block carries the same seq and overwrites the same
+            # bytes, exactly as the real stub writes at offset + seq*block.
+            pos = seq * 1024
+            end = pos + ln
+            if len(c["out"]) < end:
+                c["out"].extend(b"\x00" * (end - len(c["out"])))
+            c["out"][pos:end] = data[16:16 + ln]
+            self.flash[c["offset"]] = bytes(c["out"])
+            if self.drop_data_once:
+                self.drop_data_once = False   # a lost reply, not a lost write
+                return
+            self._reply(op)
+        elif op == E.ESP_FLASH_END:
+            self._reply(op)
         elif op == E.ESP_FLASH_DEFL_BEGIN:
-            _erase, _blocks, _bs, offset, _enc = struct.unpack("<IIIII", data[:20])
+            if self.stub_running:
+                size, blocks, bs, offset = struct.unpack("<IIII", data[:16])
+                self.stub_begin_params = (size, blocks, bs, offset)
+            else:
+                _erase, _blocks, _bs, offset, _enc = struct.unpack(
+                    "<IIIII", data[:20])
             self._cur = {"offset": offset, "dec": zlib.decompressobj(),
                          "out": bytearray()}
             self.flash[offset] = b""
@@ -145,23 +197,34 @@ class FakeRom(object):
             c = self._cur
             c["out"] += c["dec"].decompress(bytes(block))
             self.flash[c["offset"]] = bytes(c["out"])
+            if self.drop_data_once:
+                self.drop_data_once = False   # a lost reply, not a lost write
+                return
             self._reply(op)
         elif op == E.ESP_FLASH_DEFL_END:
             self._reply(op)
         elif op == E.ESP_SPI_FLASH_MD5:
             offset, size, _z0, _z1 = struct.unpack("<IIII", data[:16])
-            got = self.md5_override or hashlib.md5(
-                self.flash.get(offset, b"")[:size]).hexdigest()
-            self._reply(op, data=got.encode("ascii"))
+            if self.md5_override is not None:
+                got = self.md5_override
+                if isinstance(got, str):
+                    got = got.encode("ascii")
+            else:
+                digest = hashlib.md5(self.flash.get(offset, b"")[:size]).digest()
+                # ROM returns 32 hex characters; the stub returns the 16 raw
+                # bytes. Reading the wrong length shifts the status bytes.
+                got = digest if self.stub_running else digest.hex().encode("ascii")
+            self._reply(op, data=got)
         else:
             self._reply(op, status=b"\x01\x05")   # unknown op: a real failure
 
 
 class Args(object):
-    def __init__(self, spec, app_offset="0x10000", port="fake"):
+    def __init__(self, spec, app_offset="0x10000", port="fake", stub=False):
         self.port = port
         self.spec = spec
         self.app_offset = app_offset
+        self.stub = stub
 
 
 def write_temp(d, name, data):
@@ -285,6 +348,84 @@ def test_commission_happy_path():
     ok(rom.opens == 2 + esp_flash.HASH_SEND_ATTEMPTS,
        "the port is re-acquired for every stage, because the board "
        "re-enumerates", "opened %d times" % rom.opens)
+
+
+def test_commission_uses_the_stub():
+    print("the stub is uploaded to RAM and its flash parameters are used")
+    d = tempfile.mkdtemp()
+    img = app_image()
+    path = write_temp(d, "rnode_firmware_heltec32v4pa.bin", img)
+    rom = FakeRom()
+    logs = []
+    rc = esp_flash.commission(Args(["0x10000=" + path], stub=True),
+                              log=logs.append, port_factory=rom.factory())
+    ok(rc == 0, "returns 0", "got %r: %s" % (rc, "; ".join(logs[-2:])))
+    stub = esp_stub.ESP32S3
+    ok(bytes(rom.mem.get(stub.text_start, b"")) == stub.text,
+       "the stub text reached RAM at its load address")
+    ok(bytes(rom.mem.get(stub.data_start, b"")) == stub.data,
+       "and the stub data reached RAM at its load address")
+    ok(rom.stub_running, "the stub was started")
+    ok(rom.stub_begin_params is not None,
+       "the stub's flash BEGIN was sent")
+    if rom.stub_begin_params:
+        unc, blocks, bs, _off = rom.stub_begin_params
+        want_blocks = (len(zlib.compress(img, 9)) + 1023) // 1024
+        ok(unc == len(img),
+           "with the uncompressed image length in BEGIN",
+           str(rom.stub_begin_params))
+        ok(blocks == want_blocks,
+           "and one block per compressed 1 KiB chunk",
+           str(rom.stub_begin_params))
+        ok(bs == 1024, "and a 1 KiB block size", str(rom.stub_begin_params))
+    ok(rom.flash.get(0x10000) == img,
+       "the image reached flash byte for byte through the stub")
+    ok(any("stub running" in m for m in logs), "the trace says the stub ran")
+    ok(len(rom.kiss_frames) == esp_flash.HASH_SEND_ATTEMPTS,
+       "and the hash is still sent after the reset",
+       "sent %d" % len(rom.kiss_frames))
+
+
+def test_commission_refuses_a_stub_that_never_starts():
+    print("a stub that does not answer OHAI stops the flash")
+    d = tempfile.mkdtemp()
+    path = write_temp(d, "app.bin", app_image())
+    rom = FakeRom(stub_answers=False)
+    logs = []
+    rc = esp_flash.commission(Args(["0x10000=" + path], stub=True),
+                              log=logs.append, port_factory=rom.factory())
+    ok(rc == 2, "returns 2", "got %r" % rc)
+    ok(rom.stub_running, "the ROM was told to run it")
+    ok(rom.flash == {}, "but no flash write was attempted",
+       "flash holds %r" % list(rom.flash))
+    ok(rom.kiss_frames == [], "and no hash was sent")
+    ok(any("stub upload failed" in m for m in logs),
+       "and the error names the stub", "; ".join(logs[-1:]))
+
+
+def test_commission_restarts_on_a_lost_block_reply():
+    print("a lost block reply restarts the whole write, not the one block")
+    d = tempfile.mkdtemp()
+    img = app_image()
+    path = write_temp(d, "app.bin", img)
+    rom = FakeRom(drop_data_once=True)
+    logs = []
+    old = esp_flash.EspFlasher.flash_block_timeout
+    esp_flash.EspFlasher.flash_block_timeout = 0.2
+    try:
+        rc = esp_flash.commission(Args(["0x10000=" + path], stub=True),
+                                  log=logs.append,
+                                  port_factory=rom.factory())
+    finally:
+        esp_flash.EspFlasher.flash_block_timeout = old
+    ok(rc == 0, "returns 0 after a fresh write", "got %r: %s"
+       % (rc, "; ".join(logs[-2:])))
+    ok(rom.flash.get(0x10000) == img,
+       "and the image is complete, because the write was restarted",
+       "wrote %d of %d bytes"
+       % (len(rom.flash.get(0x10000, b"")), len(img)))
+    ok(any("write interrupted" in m for m in logs),
+       "the trace shows the lost reply and the restart")
 
 
 def test_commission_refuses_an_unknown_chip():
@@ -446,6 +587,9 @@ def main():
     test_image_validation()
     test_app_image_guard()
     test_commission_happy_path()
+    test_commission_uses_the_stub()
+    test_commission_refuses_a_stub_that_never_starts()
+    test_commission_restarts_on_a_lost_block_reply()
     test_commission_refuses_an_unknown_chip()
     test_commission_refuses_a_known_but_wrong_chip()
     test_the_two_chip_tables_agree()

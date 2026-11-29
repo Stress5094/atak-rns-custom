@@ -3,10 +3,17 @@
 
 WHY A BROWSER AND NOT A NATIVE WINDOW. On this machine the system interpreter
 has GTK bindings but no pyserial, and a venv had pyserial but no GTK; tkinter
-could not load at all (libtk8.6.so absent). A browser UI needs no toolkit, so
-the only thing left to satisfy was the serial port -- and that is now stdlib
-too (esp_flash.PosixSerialPort). This runs on a bare `python3` with nothing
-installed.
+could not load at all (libtk8.6.so absent). A browser UI needs no toolkit.
+
+LINUX AND WINDOWS. The server, the page and the protocol are the same on both.
+On Linux the serial transport can be the stdlib `PosixSerialPort`, so a bare
+`python3` works. On Windows there is no termios, so the transport is pyserial:
+
+    pip install pyserial
+    python tools\flash_web.py
+
+The page then lists COM ports, with the Espressif native-USB board first. DTR
+and RTS go through pyserial's `dtr`/`rts`, which are the same control lines.
 
 IT BINDS TO 127.0.0.1 AND THAT IS NOT NEGOTIABLE. This page overwrites the
 firmware of whatever board is plugged in. It must not be reachable from the
@@ -38,12 +45,30 @@ import fw_update                                            # noqa: E402
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8713
 
-# Where a freshly built image shows up. Listed server-side and chosen by INDEX
-# from the browser, so the page can never ask for an arbitrary path.
-IMAGE_GLOBS = (
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                 "microReticulum_Firmware", ".pio", "build", "*", "*.bin"),
-)
+# Where a freshly built image shows up, plus the image bundled in the app so a
+# checkout with no PlatformIO build still has something to flash. Listed
+# server-side and chosen by INDEX from the browser, so the page can never ask
+# for an arbitrary path. A frozen PyInstaller build looks beside the exe and in
+# its bundled data directory too.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _image_globs():
+    globs = [
+        os.path.join(_HERE, "..", "..", "microReticulum_Firmware", ".pio",
+                     "build", "*", "*.bin"),
+        os.path.join(_HERE, "..", "..", "..", "rtak-bridge", "rtak", "app",
+                     "src", "main", "assets", "firmware", "*.bin"),
+    ]
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(sys.executable)
+        meipass = getattr(sys, "_MEIPASS", base)
+        globs = [os.path.join(base, "firmware", "*.bin"),
+                 os.path.join(meipass, "firmware", "*.bin")] + globs
+    return tuple(globs)
+
+
+IMAGE_GLOBS = _image_globs()
 
 TOKEN = secrets.token_urlsafe(24)
 
@@ -100,11 +125,30 @@ class State(object):
 STATE = State()
 
 
+def port_hint():
+    """Why the port list may be empty, in words the page can show."""
+    try:
+        import serial       # noqa: F401
+        return ""
+    except ImportError:
+        if os.name == "nt":
+            return ("Windows has no built-in serial transport: run "
+                    "pip install pyserial, then reload this page.")
+        return ""
+
+
 def images():
     import glob
     out = []
+    seen = set()
     for pat in IMAGE_GLOBS:
-        out.extend(p for p in glob.glob(pat) if fw_update.is_app_image(p))
+        for p in glob.glob(pat):
+            p = os.path.normpath(p)
+            if p in seen:
+                continue
+            seen.add(p)
+            if fw_update.is_app_image(p):
+                out.append(p)
     out.sort(key=lambda p: -os.path.getmtime(p))
     return out
 
@@ -211,8 +255,9 @@ function fill(sel, items, empty) {
 
 async function boot() {
   const r = await fetch("/api/env").then(r => r.json());
-  fill($("port"), r.ports, "no board found — plug one in and reload");
-  fill($("image"), r.images.map(p => p.split("/").slice(-3).join("/")),
+  fill($("port"), r.ports,
+       r.port_hint || "no board found — plug one in and reload");
+  fill($("image"), r.images.map(p => p.split(/[\\/]/).slice(-3).join("/")),
        "no built image found");
   const tb = $("methods").querySelector("tbody");
   tb.innerHTML = "";
@@ -290,6 +335,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             n = os.path.getsize(imgs[0]) if imgs else None
             return self._send(200, {
                 "ports": esp_flash.candidate_ports(),
+                "port_hint": port_hint(),
                 "images": imgs,
                 "methods": [list(r) for r in fw_update.describe_methods(n)],
             })
@@ -350,9 +396,22 @@ def main(argv=None):
         return selftest()
 
     url = "http://%s:%d/" % (HOST, a.port)
-    srv = Server((HOST, a.port), Handler)
+    try:
+        srv = Server((HOST, a.port), Handler)
+    except OSError as e:
+        # A double-clicked exe has no terminal to read an error from, and a
+        # second copy is a normal mistake. Fall back to a free port and open
+        # the URL that actually works.
+        sys.stderr.write("port %d unavailable (%s); using a free port\n"
+                         % (a.port, e))
+        srv = Server((HOST, 0), Handler)
+    port = srv.server_address[1]
+    url = "http://%s:%d/" % (HOST, port)
     sys.stderr.write("tracker flasher on %s  (localhost only)\n" % url)
     sys.stderr.write("ports: %s\n" % (esp_flash.candidate_ports() or "none"))
+    hint = port_hint()
+    if hint:
+        sys.stderr.write(hint + "\n")
     if not a.no_browser:
         threading.Thread(target=lambda: webbrowser.open(url),
                          daemon=True).start()
@@ -386,10 +445,14 @@ def selftest():
 
     env = json.loads(urllib.request.urlopen(base + "/api/env").read())
     ok("ports" in env and "images" in env, "env lists ports and images")
-    ok(all(p.startswith("/dev/tty") for p in env["ports"]),
-       "only tty devices are offered")
-    ok(not any("ttyS" in p for p in env["ports"]),
-       "legacy ttyS ports are filtered out, not offered as choices")
+    def serial_name(p):
+        return (p.upper().startswith("COM") if os.name == "nt"
+                else p.startswith("/dev/tty"))
+    ok(all(serial_name(p) for p in env["ports"]),
+       "only serial devices are offered")
+    if os.name != "nt":
+        ok(not any("ttyS" in p for p in env["ports"]),
+           "legacy ttyS ports are filtered out, not offered as choices")
     ok(env["images"], "at least one app image is offered")
     ok(not any(os.path.basename(p) in fw_update.NOT_APP_IMAGES
                for p in env["images"]),

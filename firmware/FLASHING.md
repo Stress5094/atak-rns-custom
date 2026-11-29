@@ -41,12 +41,30 @@ the reset sequences. Confirmed on the v4:
     synced; chip ESP32-S3 (magic 0x00000009)
     flash attached; md5 of the first 64 KiB: 36c4538e7893641d65f7d5e2f5a0ec77
 
-**ROM loader only, no stub.** esptool normally uploads a stub to RAM for speed.
-The stub is a per-chip binary blob that would have to be embedded and kept in
-step with the silicon; the ROM needs none. The usual reason to want it is baud
-rate, and that does not apply here -- an ESP32-S3 in download mode talks over
-its USB-Serial-JTAG peripheral, where throughput is USB's and the baud setting
-is decorative.
+**A stub is now uploaded, and the reason is measured.** The first version was
+ROM-only, on the argument that the stub is a per-chip blob and the baud rate it
+buys is decorative on the USB-Serial-JTAG part. That changed on 28 November:
+two full writes died about 5-6 seconds in -- the laptop at the first 1 KiB
+block, the phone at **193/1201 blocks** -- and the board dropped off USB each
+time. esptool's stub wrote the same image in **10.9 seconds**. The ESP32-S3
+stub is embedded in `tools/esp_stub.py` (esptool 4.11.0, GPL-2.0-or-later) and uploaded
+after sync; `--no-stub` keeps the old path for other chips and comparisons.
+The stub writes **compressed** `FLASH_DEFL_*` blocks, exactly as esptool does.
+Two things learned on 2026-11-28 the hard way:
+
+* **Do not run the ROM's `SPI_ATTACH`/`SPI_SET_PARAMS` before uploading the
+  stub.** esptool does not, and on this board those commands leave the flash
+  controller in a state where the stub's first write hangs forever — the
+  laptop reproduced it with the project's tool after esptool had flashed the
+  same image successfully.
+* **A lost block ACK must restart the whole write, not resend the block.**
+  `handle_flash_data()` in the stub writes at a stateful `fs.next_write`
+  pointer and ignores `seq`; re-sending a block writes it again at the next
+  address and shifts everything after it. That produced a complete-looking
+  write whose MD5 did not match. A fresh `FLASH_BEGIN` resets the pointer.
+
+The stub's MD5 reply is 16 raw bytes rather than 32 hex characters;
+`write_image()` and `flash_md5()` branch on that.
 
 **Nothing in the module imports pyserial or knows what a /dev path is.** The
 caller injects a transport with `read/write/set_dtr/set_rts`. On the laptop that
@@ -108,15 +126,28 @@ runs, with `log` and `progress` callbacks threaded through -- so the words in
 the browser are the words in a terminal transcript and a bug report can be
 matched against either.
 
-**Zero dependencies.** It runs on a bare `python3`: the server is
-`http.server`, and the serial port is `esp_flash.PosixSerialPort`, stdlib
-termios and `TIOCMBIS`/`TIOCMBIC` for DTR/RTS. `open_port()` still prefers
-pyserial when it is installed, because that is the combination proven on
-hardware. This was not gold-plating: on this machine the system interpreter
-has GTK bindings but no pyserial, a venv had pyserial but no GTK, and tkinter
-could not load at all (`libtk8.6.so` absent). A browser needs no toolkit, and
-removing the last dependency means nobody has to build an environment before
-they can flash a board.
+**Linux runs on a bare `python3`; Windows needs pyserial.** The server is
+stdlib `http.server` on both. On Linux the serial side can also be stdlib --
+`esp_flash.PosixSerialPort`, termios and `TIOCMBIS`/`TIOCMBIC` for DTR/RTS --
+so nothing has to be installed. Windows has no termios, so it uses pyserial,
+which is the transport proven on hardware anyway:
+
+    pip install pyserial
+    python tools\flash_web.py
+
+The page then lists **COM ports**, Espressif native-USB first, and offers the
+image bundled in the app beside any PlatformIO build. The page, the token and
+the protocol are identical on both; only the transport changes. `open_port()`
+prefers pyserial wherever it is installed, so the laptop's proven path is the
+same on either OS.
+
+The write is not instant: the browser UI reports progress every 64 blocks, so
+the bar moves in steps and a full write plus the five hash sends can take a few
+minutes. That is normal, not a hang — do not press Flash again while it runs.
+This was not gold-plating: on this machine the system interpreter has GTK
+bindings but no pyserial, a venv had pyserial but no GTK, and tkinter could not
+load at all (`libtk8.6.so` absent). A browser needs no toolkit, and the Windows
+path only needs the one package that is already required for a real port.
 
 **It binds to 127.0.0.1 and there is no option to change that.** The page
 overwrites firmware; it has no business being reachable from the network. A
@@ -141,6 +172,28 @@ board -- which is the brick this whole tool exists to avoid. The UI shows a
 `tools/fw_update.py --methods` prints the same capability table as a terminal
 command, and `--selftest` on all three tools runs without a board attached.
 
+### Windows: one-click launcher and standalone exe
+
+On a Windows machine with Python 3, double-click `tools\TrackerFlasher.cmd`.
+It installs pyserial into the user site-packages if it is missing, then starts
+the page and opens the browser.
+
+For a machine with **no Python**, build the standalone exe **on Windows**:
+
+    tools\build_windows_exe.cmd
+    # or: powershell -ExecutionPolicy Bypass -File tools\build_windows_exe.ps1
+
+It produces `tools\dist\TrackerFlasher.exe` with
+`rnode_firmware_heltec32v4pa.bin` inside it. The exe needs no Python install and
+no repo checkout: double-click it and the page opens. Pass
+`-Image C:\path\to\rnode_firmware_heltec32v4pa.bin` if the default layout has no
+built image.
+
+**PyInstaller does not cross-compile.** This Linux machine cannot produce that
+exe; the scripts must be run on Windows. It has not been built or tested here,
+and Windows SmartScreen may warn because it is unsigned (More info -> Run
+anyway). The launcher needs Python; the exe does not.
+
 ## The refusals are tested, and that is new
 
 `--selftest` covers SLIP, the checksum and the hash frame. It does not cover the
@@ -150,7 +203,8 @@ refusals, which are the part that matters in a field with no laptop, and
 `tools/test_esp_flash.py` (run by `make test`) drives the real `commission()`
 against a fake ROM bootloader that speaks the actual protocol -- SLIP framing,
 the command header, the status bytes after the response data, compressed writes
-decompressed into a flash map. 62 checks. The ones worth knowing about:
+decompressed into a flash map, and the in-RAM stub upload. 78 checks. The ones
+worth knowing about:
 
 * An unrecognised chip, and a recognised chip the image is not for, each refuse
   with **nothing written to flash and no hash sent** -- asserted against the
@@ -158,6 +212,9 @@ decompressed into a flash map. 62 checks. The ones worth knowing about:
 * A bootloader-sized valid image passes the digest check and is still refused as
   an app image, so the two guards are shown to be independent rather than
   assumed to be.
+* The stub upload is checked at its load addresses, the stub's own flash BEGIN
+  is checked for 1 KiB raw blocks, and a stub that never says `OHAI` stops
+  before any flash write.
 * An image whose appended digest does not match its bytes is refused before the
   port is opened. That is the failure that boots a board with its radio off
   while every other diagnostic reads healthy.

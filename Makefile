@@ -94,7 +94,7 @@ APP_PY ?= $(HERE)/../../rtak-bridge/rtak/app/src/main/python
 # source of truth, and a phone-only divergence in a ROM bootloader protocol is
 # exactly the bug nobody would find until a board was bricked in a field.
 sync-app-python:
-	cp tools/esp_flash.py tools/fw_update.py $(APP_PY)/
+	cp tools/esp_flash.py tools/esp_stub.py tools/fw_update.py $(APP_PY)/
 	@echo "synced flasher -> $(APP_PY)/"
 	@echo "NOTE: anything left in that directory ships to the phone."
 
