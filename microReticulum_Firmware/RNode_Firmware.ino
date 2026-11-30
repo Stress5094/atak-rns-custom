@@ -1041,7 +1041,7 @@ void setup() {
       // Provisioning default
       reticulum.probe_destination_enabled(true);
       // Provisioning default
-      reticulum.remote_management_enabled(true);
+      reticulum.remote_management_enabled(false);
 
 #ifdef URTN_STATS_PAGES
       // Provisioning default
