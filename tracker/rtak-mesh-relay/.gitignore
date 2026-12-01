@@ -1,0 +1,5 @@
+# Host test binaries
+build/
+# Python bytecode from the vector generators and tools
+__pycache__/
+*.pyc

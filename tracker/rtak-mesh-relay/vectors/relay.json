@@ -1,0 +1,2687 @@
+{
+ "bitrate": 3125.0,
+ "budget": [
+  {
+   "label": "fresh",
+   "refused": 0,
+   "spent": 0.0,
+   "tokens": 2.0
+  },
+  {
+   "label": "charge 0.5",
+   "ok": true,
+   "refused": 0,
+   "spent": 0.5,
+   "tokens": 1.5
+  },
+  {
+   "label": "charge 1.6 (over)",
+   "ok": false,
+   "refused": 1,
+   "spent": 0.5,
+   "tokens": 1.5
+  },
+  {
+   "label": "after 30s refill",
+   "refused": 1,
+   "spent": 0.5,
+   "tokens": 2.0
+  },
+  {
+   "label": "after 600s idle (capped)",
+   "refused": 1,
+   "spent": 0.5,
+   "tokens": 2.0
+  },
+  {
+   "given": 0.0,
+   "label": "refund 0.25",
+   "refused": 1,
+   "spent": 0.5,
+   "tokens": 2.0
+  }
+ ],
+ "budget_params": {
+  "burst_s": 2.0,
+  "per_minute_s": 1.5
+ },
+ "budget_s_per_min": 1.5,
+ "burst_s": 2.0,
+ "decide": [
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 0,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "hop limit",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 1,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 2,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 3,
+   "packet_len": 73,
+   "reason": "beacon",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 1,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": null
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 0.5,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": -5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.5,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 5.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 10.0
+  },
+  {
+   "covered": false,
+   "delay_s": 2.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": null
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -20.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": -5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 0.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 5.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 10.0
+  },
+  {
+   "covered": true,
+   "delay_s": 0.0,
+   "hops": 3,
+   "kind": 5,
+   "packet_len": 73,
+   "reason": "no new coverage",
+   "relay": false,
+   "snr": 20.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 28,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 73,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 200,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  },
+  {
+   "covered": false,
+   "delay_s": 1.0,
+   "hops": 2,
+   "kind": 0,
+   "packet_len": 480,
+   "reason": "extends coverage",
+   "relay": true,
+   "snr": 0.0
+  }
+ ],
+ "fragments": [
+  {
+   "delay_s": 1.0,
+   "reason": "extends coverage",
+   "relay": true,
+   "step": "first fragment"
+  },
+  {
+   "delay_s": 1.0,
+   "reason": "relaying fragment",
+   "relay": true,
+   "step": "second fragment, same msg_id"
+  },
+  {
+   "delay_s": 0.0,
+   "reason": "over budget",
+   "relay": false,
+   "step": "over-budget first"
+  },
+  {
+   "delay_s": 0.0,
+   "reason": "message already refused",
+   "relay": false,
+   "step": "over-budget repeat"
+  }
+ ],
+ "hops_beacon": 0,
+ "hops_oneshot": 3,
+ "hops_position": 2,
+ "msg_ttl_s": 60.0,
+ "seen_ttl_s": null,
+ "snr_ceiling": 10.0,
+ "snr_floor": -10.0,
+ "tie_jitter_s": 0.25,
+ "window_s": 2.0
+}

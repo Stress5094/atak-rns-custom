@@ -1,0 +1,50 @@
+{
+ "cases": [
+  {
+   "fingerprint": "8f38",
+   "key": "547d66c9c8d537470603af0e9c25e8d8429c226d94e1103ecbf2028f139500bd",
+   "passphrase": "bench-phase1-vectors",
+   "rounds": 200000
+  },
+  {
+   "fingerprint": "d413",
+   "key": "8a558e6440d79a7e00d59d07add417ed2dbbcb25c13fb2e304a296ef84d1d088",
+   "passphrase": "a",
+   "rounds": 200000
+  },
+  {
+   "fingerprint": "49bc",
+   "key": "bdb54d288fc48c0277e9866d6e97b1c78d8d5400d90264889c4dfea4ec78e5fe",
+   "passphrase": "correct horse battery staple",
+   "rounds": 200000
+  },
+  {
+   "fingerprint": "db99",
+   "key": "136ab8ce69ce184f02de652d72904e7cc8dc5a40b6ba4355be265c4978194739",
+   "passphrase": "\u00fcmlaut-\u00e9",
+   "rounds": 200000
+  },
+  {
+   "fingerprint": "8026",
+   "key": "33f0cf7d6f68eea8f7b0c5f32b3d342bcd4e93ee543d79d4b5282f707ef28c1b",
+   "passphrase": "short",
+   "rounds": 1
+  },
+  {
+   "fingerprint": "097d",
+   "key": "a90a58cb36e427943ca54072f0a95f71be238531238b4aece7eee7f3ac411ec2",
+   "passphrase": "short",
+   "rounds": 2
+  },
+  {
+   "fingerprint": "6480",
+   "key": "08545dab386f4bf818b2546ff62b9223b0684a7aee4863ae98c59c075e429f6e",
+   "passphrase": "bench",
+   "rounds": 1000
+  }
+ ],
+ "kdf": "pbkdf2-hmac-sha256",
+ "key_bytes": 32,
+ "rounds": 200000,
+ "salt": "atakrns-mesh-v1"
+}
