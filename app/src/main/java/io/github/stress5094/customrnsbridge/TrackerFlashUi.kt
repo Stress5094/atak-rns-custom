@@ -181,6 +181,7 @@ class TrackerFlashUi(private val act: MainActivity) {
 
     private var chosen: File? = null
     private var busy = false
+    private var hasMeshKey = false
     private val lines = ArrayList<String>()
 
     // -- discovery ---------------------------------------------------------
@@ -542,7 +543,7 @@ class TrackerFlashUi(private val act: MainActivity) {
         }
         flashButton.isEnabled = !busy && devs.isNotEmpty() && c != null
         pickButton.isEnabled = !busy
-        provisionButton.isEnabled = !busy && devs.isNotEmpty()
+        provisionButton.isEnabled = !busy && devs.isNotEmpty() && hasMeshKey
         provisionNewButton.isEnabled =
             !busy && devs.isNotEmpty() && newKeyInput.text.isNotBlank()
     }
@@ -658,7 +659,7 @@ class TrackerFlashUi(private val act: MainActivity) {
                         .callAttr("generate_passphrase").toString()
                     main.post {
                         newKeyInput.setText(phrase)
-                        provisionNewButton.isEnabled = !busy
+                        provisionNewButton.isEnabled = !busy && boards().isNotEmpty()
                     }
                     append("generated a new six-word passphrase — copy it to the other phones")
                 }
@@ -678,9 +679,11 @@ class TrackerFlashUi(private val act: MainActivity) {
                     .getModule("tracker_provision")
                     .callAttr("current_key_fingerprint").toString()
                 main.post {
+                    hasMeshKey = fp.isNotEmpty()
                     meshKeyLine.text = if (fp.isEmpty())
                         "No mesh key yet \u2014 set one in Network settings first"
                     else "Mesh key  $fp  \u2014 every phone shows this; the tracker will join it"
+                    provisionButton.isEnabled = !busy && boards().isNotEmpty() && hasMeshKey
                 }
             } catch (e: Exception) {
                 append("error: ${e.javaClass.simpleName}: ${e.message}")

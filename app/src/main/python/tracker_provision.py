@@ -95,9 +95,21 @@ def provision(factory, passphrase, node_name=None, log=None):
 
 
 def _provision_with(factory, passphrase, node_name, emit):
-    dev = _provision.Device(_factory_adapter(factory))
+    dev = None
     try:
+        dev = _provision.Device(_factory_adapter(factory))
         return _provision.provision_mesh(dev, passphrase, node_name=node_name,
                                          emit=emit)
+    except _provision.ProvisionError as e:
+        # The same wording the CLI prints, so a phone log and a terminal
+        # transcript can be matched line for line.
+        if emit:
+            emit("error: %s" % e)
+        return 2
+    except Exception as e:                       # a crash is still an outcome
+        if emit:
+            emit("error: %s: %s" % (type(e).__name__, e))
+        return 1
     finally:
-        dev.close()
+        if dev is not None:
+            dev.close()
