@@ -41,6 +41,7 @@ import webbrowser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import esp_flash                                            # noqa: E402
 import fw_update                                            # noqa: E402
+import provision                                            # noqa: E402
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8713
@@ -57,6 +58,10 @@ def _image_globs():
     globs = [
         os.path.join(_HERE, "..", "..", "microReticulum_Firmware", ".pio",
                      "build", "*", "*.bin"),
+        # Merged layout: the app's bundled firmware under <repo>/app/...
+        os.path.join(_HERE, "..", "..", "..", "app",
+                     "src", "main", "assets", "firmware", "*.bin"),
+        # Pre-merge layout: the app as a sibling clone under rtak-bridge/.
         os.path.join(_HERE, "..", "..", "..", "rtak-bridge", "rtak-public", "app",
                      "src", "main", "assets", "firmware", "*.bin"),
     ]
@@ -110,6 +115,12 @@ class State(object):
                     ("resetting", "resetting"),
                     ("sending firmware hash", "sending firmware hash"),
                     ("commissioned", "done"),
+                    ("staging ", "staging settings"),
+                    ("committed", "committed"),
+                    ("rebooting", "rebooting"),
+                    ("mismatch --", "PROVISION MISMATCH"),
+                    ("match --", "provisioned (key matched)"),
+                    ("did not report a fingerprint", "provisioned (fingerprint pending)"),
                     ("error:", "failed")):
                 if needle in lowered:
                     self.status = phase
@@ -176,6 +187,41 @@ def flash_worker(port, image):
         STATE.status = "done" if rc == 0 else "failed"
 
 
+def provision_worker(port, passphrase, node_name, callsign, port_factory=None):
+    """Provision a RUNNING board: mesh key + name, then prove it by fingerprint.
+
+    Unlike flashing this does not touch the ROM bootloader -- it speaks the
+    node's KISS provisioning protocol over a normal USB CDC port, the same way
+    the CLI's `provision.py mesh` does. `provision.provision_mesh` is the one
+    code path for both, so the fingerprint check is the same here as on the
+    command line and on the phone.
+
+    `port_factory` exists only for the self-test: in production the default
+    reopens `port` through the same transport the flasher uses.
+    """
+    factory = port_factory or (lambda: esp_flash.open_port(port))
+    dev = None
+    try:
+        dev = provision.Device(factory)
+        rc = provision.provision_mesh(dev, passphrase,
+                                      node_name=node_name or None,
+                                      callsign=callsign or None,
+                                      emit=STATE.emit)
+    except Exception as e:                      # a crash is still an outcome
+        STATE.emit("error: %s: %s" % (type(e).__name__, e))
+        rc = 1
+    finally:
+        if dev is not None:
+            try:
+                dev.close()
+            except Exception:
+                pass
+    with STATE.lock:
+        STATE.busy = False
+        STATE.done = (rc == 0)
+        STATE.status = "provisioned" if rc == 0 else "provision failed"
+
+
 PAGE = r"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Tracker Flasher</title>
 <style>
@@ -189,12 +235,16 @@ PAGE = r"""<!doctype html>
  .card{border:1px solid var(--line);border-radius:10px;padding:16px;
        margin-bottom:16px;background:#191c21}
  label{display:block;color:var(--mut);font-size:12px;margin-bottom:4px}
- select,button{font:inherit}
- select{width:100%;padding:8px;background:#111317;color:var(--fg);
+ select,button,input{font:inherit}
+ select,input{width:100%;padding:8px;background:#111317;color:var(--fg);
         border:1px solid var(--line);border-radius:6px;margin-bottom:12px}
  button{padding:10px 18px;border-radius:6px;border:0;background:var(--acc);
         color:#fff;cursor:pointer;font-weight:600}
  button[disabled]{background:#3a3f49;color:#8a8f98;cursor:not-allowed}
+ .row{display:flex;gap:8px;align-items:flex-start}
+ .row input{flex:1}
+ .row button{margin-bottom:12px;padding:8px 14px}
+ button.sec{background:#3a3f49;color:#e8eaed}
  .bar{height:8px;background:#111317;border-radius:99px;overflow:hidden;
       margin:12px 0 6px}
  .bar>i{display:block;height:100%;width:0;background:var(--acc);
@@ -225,6 +275,24 @@ can recover a board that will not boot.</div>
     An interrupted write leaves it unbootable &mdash; recoverable only over USB.</div>
   <div class="bar"><i id="bar"></i></div>
   <div class="status" id="status">idle</div>
+</div>
+
+<div class="card">
+  <label>Provision the board's mesh key &mdash; after flashing, or on any running
+  board. The node must be running its firmware (a normal USB port), not in
+  download mode. The passphrase is written and then proven by fingerprint, so
+  a wrong key cannot look healthy.</label>
+  <div class="row">
+    <input id="phrase" type="password" autocomplete="off"
+           placeholder="mesh passphrase (blank = leave the key unchanged)">
+    <button id="gen" class="sec" type="button">Generate</button>
+  </div>
+  <label for="nodename">Node name</label>
+  <input id="nodename" type="text" placeholder="e.g. RTAK-RELAY-V4">
+  <label for="callsign">Callsign (optional)</label>
+  <input id="callsign" type="text" placeholder="optional">
+  <button id="prov">Provision</button>
+  <div class="status" id="pstatus">idle</div>
 </div>
 
 <div class="card">
@@ -269,7 +337,35 @@ async function boot() {
     tb.appendChild(tr);
   });
   $("go").disabled = !(r.ports.length && r.images.length);
+  $("prov").disabled = !r.ports.length;
 }
+
+$("gen").onclick = async () => {
+  $("gen").disabled = true;
+  try {
+    const r = await fetch("/api/generate").then(r => r.json());
+    if (r.phrase) { $("phrase").value = r.phrase; $("phrase").type = "text"; }
+    else { alert(r.error || "could not generate a passphrase"); }
+  } finally { $("gen").disabled = false; }
+};
+
+$("prov").onclick = async () => {
+  const port = $("port").selectedOptions[0].text;
+  const haveKey = $("phrase").value.trim() !== "";
+  if (!confirm("Provision " + port + "?\n\n" +
+      (haveKey ? "The passphrase will be written and verified by fingerprint."
+               : "No passphrase given; only the node name / callsign will be set.")))
+    return;
+  $("prov").disabled = true;
+  await fetch("/api/provision", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Token": TOKEN},
+    body: JSON.stringify({port_index: +$("port").value,
+                          passphrase: $("phrase").value,
+                          node_name: $("nodename").value.trim(),
+                          callsign: $("callsign").value.trim()})
+  });
+};
 
 $("go").onclick = async () => {
   if (!confirm("Overwrite the firmware on " + $("port").selectedOptions[0].text
@@ -292,6 +388,10 @@ async function poll() {
       (s.done === true ? " ok" : s.done === false ? " bad" : "");
     $("warn").style.display = s.busy ? "block" : "none";
     $("go").disabled = s.busy;
+    $("pstatus").textContent = s.status;
+    $("pstatus").className = "status" +
+      (s.done === true ? " ok" : s.done === false ? " bad" : "");
+    $("prov").disabled = s.busy;
     const log = $("log");
     const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
     log.textContent = s.log.join("\n");
@@ -341,9 +441,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             })
         if self.path == "/api/state":
             return self._send(200, STATE.snapshot())
+        if self.path == "/api/generate":
+            try:
+                phrase, bits = provision.new_passphrase()
+                return self._send(200, {"phrase": phrase, "bits": int(bits)})
+            except Exception as e:
+                # The generator borrows the phone app's wordlist; without the
+                # app checkout next to this one it is a useful error, not a crash.
+                return self._send(500, {"error": "generate failed: %s" % e})
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/api/provision":
+            return self._post_provision()
         if self.path != "/api/flash":
             return self._send(404, {"error": "not found"})
         # A page on another origin can POST here but cannot read the token out
@@ -374,6 +484,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
             STATE.status = "starting"
             STATE.log = ["flashing %s to %s" % (os.path.basename(image), port)]
         threading.Thread(target=flash_worker, args=(port, image),
+                         daemon=True).start()
+        return self._send(202, {"started": True})
+
+    def _post_provision(self):
+        # Same origin-token guard as flashing: provisioning writes a network
+        # key to whatever board is plugged in, so a drive-by must be refused.
+        if self.headers.get("X-Token") != TOKEN:
+            return self._send(403, {"error": "bad or missing token"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            req = json.loads(self.rfile.read(n) or b"{}")
+        except Exception as e:
+            return self._send(400, {"error": "bad request: %s" % e})
+
+        with STATE.lock:
+            if STATE.busy:
+                return self._send(409, {"error": "already flashing or provisioning"})
+
+        ports = esp_flash.candidate_ports()
+        try:
+            port = ports[int(req["port_index"])]
+        except Exception:
+            return self._send(400, {"error": "no such port"})
+
+        passphrase = str(req.get("passphrase") or "")
+        node_name = str(req.get("node_name") or "").strip()
+        callsign = str(req.get("callsign") or "").strip()
+        if not passphrase and not node_name and not callsign:
+            return self._send(400, {
+                "error": "nothing to do: enter a passphrase and/or a node name"})
+
+        with STATE.lock:
+            STATE.busy = True
+            STATE.done = None
+            STATE.pct = 0
+            STATE.status = "starting"
+            STATE.log = ["provisioning %s" % port]
+        threading.Thread(target=provision_worker,
+                         args=(port, passphrase, node_name, callsign),
                          daemon=True).start()
         return self._send(202, {"started": True})
 
@@ -484,14 +633,20 @@ def selftest():
     st = json.loads(urllib.request.urlopen(base + "/api/state").read())
     ok(st["busy"] is False and st["status"] == "idle", "starts idle")
 
-    def post(body, token=TOKEN):
+    # The generate endpoint needs the phone app's wordlist, which is a sibling
+    # checkout in the normal layout; it must return a real dash-joined phrase.
+    gen = json.loads(urllib.request.urlopen(base + "/api/generate").read())
+    ok(isinstance(gen.get("phrase"), str) and "-" in gen.get("phrase", ""),
+       "generate returns a dash-joined passphrase")
+
+    def post(body, token=TOKEN, path="/api/flash"):
         # token=None must OMIT the header, not send a None value: that is what
         # a drive-by request actually looks like.
         headers = {"Content-Type": "application/json"}
         if token is not None:
             headers["X-Token"] = token
         req = urllib.request.Request(
-            base + "/api/flash", data=json.dumps(body).encode(),
+            base + path, data=json.dumps(body).encode(),
             headers=headers, method="POST")
         try:
             return urllib.request.urlopen(req).status
@@ -513,6 +668,34 @@ def selftest():
     ok(json.loads(urllib.request.urlopen(base + "/api/state").read())["busy"]
        is False, "none of those started a flash")
 
+    # Provision carries the same origin-token guard and index validation: it
+    # writes a network key, so a drive-by must be refused exactly as a flash.
+    ok(post({"port_index": 0, "passphrase": "x"},
+            token="wrong", path="/api/provision") == 403,
+       "provision without the token is refused")
+    ok(post({"port_index": 0, "passphrase": "x"},
+            token=None, path="/api/provision") == 403,
+       "provision with no token at all is refused")
+    ok(post({"port_index": 999, "passphrase": "x"},
+            path="/api/provision") == 400,
+       "an out-of-range port is refused for provision")
+    ok(post({}, path="/api/provision") == 400,
+       "a provision request naming nothing is refused")
+    ok(json.loads(urllib.request.urlopen(base + "/api/state").read())["busy"]
+       is False, "none of those started a provision")
+
+    # A provision worker that cannot open a port still surfaces a failure and
+    # never leaves the server stuck busy.
+    class _Boom(object):
+        def __init__(self):
+            raise OSError("no such board")
+    provision_worker("nowhere", "k", "n", "", port_factory=_Boom)
+    st = STATE.snapshot()
+    ok(st["busy"] is False and st["done"] is False and
+       "provision" in st["status"], "a failed provision is surfaced, not stuck")
+    STATE.status = "idle"
+    STATE.log = []
+
     ok(urllib.request.urlopen(base + "/api/state").headers
        .get("X-Frame-Options") == "DENY", "the UI refuses to be framed")
 
@@ -526,6 +709,16 @@ def selftest():
     ok(s.snapshot()["status"] == "failed", "a refusal is surfaced as failure")
     s.progress(32, 64)
     ok(s.snapshot()["pct"] == 50, "progress is a percentage")
+
+    # Provision phases come from provision.py's own words, like the flash ones.
+    s.emit("staging Mesh Relay/Network Passphrase [secret]")
+    ok(s.snapshot()["status"] == "staging settings", "provision staging is surfaced")
+    s.emit("MATCH -- node provisioned and holding the right key")
+    ok(s.snapshot()["status"] == "provisioned (key matched)",
+       "a key match is surfaced as provisioned")
+    s.emit("MISMATCH -- the node is on a different key")
+    ok(s.snapshot()["status"] == "PROVISION MISMATCH",
+       "a key mismatch is surfaced as a failure")
 
     srv.shutdown()
     print("flash_web self-test: %d failures" % bad)

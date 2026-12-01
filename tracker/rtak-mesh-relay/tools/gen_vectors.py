@@ -7,7 +7,7 @@ Chaquopy ships anything left in that directory to the phone.
 """
 import json, os, struct, sys
 
-RTAK_PY = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak-public", "app", "src", "main", "python"))
+RTAK_PY = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "app", "src", "main", "python"))
 sys.path.insert(0, RTAK_PY)
 
 import cot_codec, mesh, relay

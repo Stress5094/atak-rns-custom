@@ -79,9 +79,9 @@ itself a fork of RNode_Firmware by Mark Qvist, both under **GPL-3.0**. The
 image is distributed under the same licence.
 
 The full licence text is in [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt).
-The relay additions are maintained in the private `Stress5094/RTAK-Tracker`
-repository; the written offer below is how that source is made available to
-recipients of the binary. Upstream source: the link above and
+The relay additions live in
+[`tracker/rtak-mesh-relay/`](tracker/rtak-mesh-relay/) in this repository.
+Upstream source: the link above and
 <https://github.com/markqvist/Reticulum>.
 
 ## Written offer for corresponding source
@@ -106,9 +106,9 @@ Say which component you need. The source will be supplied as a Git repository
 or a source archive; if a physical medium is requested, the charge will be the
 actual cost of the media and postage.
 
-The firmware source is currently kept in the private `Stress5094/RTAK-Tracker`
-repository. This written offer is how it is made available to recipients of
-the binary while that repository is private.
+The firmware source ships in the [`tracker/`](tracker/) directory of this
+repository. The written offer above remains as a standing offer to any
+recipient of the binary who received it without the source.
 
 The esptool source is unmodified upstream 4.11.0 and is also available at
 <https://github.com/espressif/esptool>.

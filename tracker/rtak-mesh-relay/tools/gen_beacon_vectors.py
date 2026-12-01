@@ -7,7 +7,7 @@ is pinned, even though Phase 1 never sends them.
 """
 import json, os, sys
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak-public", "app", "src", "main", "python")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "app", "src", "main", "python")))
 import cot_codec as c
 import relay
 

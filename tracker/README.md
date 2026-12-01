@@ -5,7 +5,9 @@ that joins the phone app's mesh with no phone attached. It reads GPS, turns a
 fix into an ATAK position report, decides whether that report is worth the
 airtime, beacons, and relays other nodes' frames onward.
 
-This is a private working repository for now.
+This is one part of the `atak-rns-custom` project: it lives under `tracker/`
+in that repository, alongside the Android app that bundles its firmware image
+and flashes it onto boards.
 
 ## Layout
 

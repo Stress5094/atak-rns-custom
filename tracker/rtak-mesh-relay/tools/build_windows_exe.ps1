@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed." }
 if (-not $Image) {
     $candidates = @(
         (Join-Path $PSScriptRoot "..\..\microReticulum_Firmware\.pio\build\heltec_wifi_lora_32_V4\rnode_firmware_heltec32v4pa.bin"),
-        (Join-Path $PSScriptRoot "..\..\..\rtak-bridge\rtak\app\src\main\assets\firmware\rnode_firmware_heltec32v4pa.bin")
+        (Join-Path $PSScriptRoot "..\..\..\app\src\main\assets\firmware\rnode_firmware_heltec32v4pa.bin")
     )
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c) { $Image = $c; break }

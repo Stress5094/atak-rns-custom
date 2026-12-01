@@ -492,6 +492,13 @@ def app_python():
     app's own python directory, which is where this file is running.
     """
     here = os.path.dirname(os.path.abspath(__file__))
+    # Merged layout: rtak-mesh-relay sits under <repo>/tracker, so the app's
+    # python is three levels up from tools/ and into app/.
+    nested = os.path.normpath(os.path.join(
+        here, "..", "..", "..", "app", "src", "main", "python"))
+    if os.path.isdir(nested):
+        return nested
+    # Pre-merge layout: the app as a sibling clone under rtak-bridge/.
     for up, app in ((3, "rtak-public"), (3, "rtak"), (2, "rtak-public"),
                     (2, "rtak")):
         cand = os.path.normpath(os.path.join(

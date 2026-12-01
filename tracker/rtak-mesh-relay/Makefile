@@ -93,7 +93,9 @@ sync-firmware:
 	cp firmware/meshrelay_adapter.h firmware/meshrelay_adapter.cpp $(FW)/
 	@echo "synced module -> $(FW)/meshrelay/ and adapter -> $(FW)/"
 
-APP_PY ?= $(HERE)/../../rtak-bridge/rtak-public/app/src/main/python
+# In the merged layout this work area lives at <repo>/tracker/rtak-mesh-relay,
+# so the app's python is two levels up and into app/.
+APP_PY ?= $(HERE)/../../app/src/main/python
 
 # The phone runs the SAME flasher and provisioner the laptop does. Chaquopy
 # only ships what is under app/src/main/python, so these are copies -- this

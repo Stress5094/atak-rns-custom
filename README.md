@@ -13,6 +13,10 @@ with an image carried inside the app. It is off by default, two taps down in
 whatever board is plugged in. See the
 [user guide](docs/USER-GUIDE.md#tracker-flashing).
 
+The tracker's source — the relay firmware, the board-firmware fork it builds
+into, and the host tools (browser flasher and provisioner) — lives in
+[`tracker/`](tracker/). The firmware image bundled in the app is built from it.
+
 ```
 ATAK <-> this app <-> radio <-> [air] <-> radio <-> this app <-> ATAK
 ```
