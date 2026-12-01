@@ -37,8 +37,8 @@ DEFAULT_IMAGE = os.path.join(
     WORK, "..", "microReticulum_Firmware", ".pio", "build",
     "heltec_wifi_lora_32_V4", "rnode_firmware_heltec32v4pa.bin")
 DEFAULT_ASSETS = os.path.join(
-    WORK, "..", "..", "rtak-bridge", "rtak", "app", "src", "main", "assets",
-    "firmware")
+    WORK, "..", "..", "rtak-bridge", "rtak-public", "app", "src", "main",
+    "assets", "firmware")
 MANIFEST = "MANIFEST.txt"
 # The board this build is for. Read from the build directory name rather than
 # assumed, so bundling a different environment's image cannot silently keep

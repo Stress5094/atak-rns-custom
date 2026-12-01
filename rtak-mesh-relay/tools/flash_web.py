@@ -57,7 +57,7 @@ def _image_globs():
     globs = [
         os.path.join(_HERE, "..", "..", "microReticulum_Firmware", ".pio",
                      "build", "*", "*.bin"),
-        os.path.join(_HERE, "..", "..", "..", "rtak-bridge", "rtak", "app",
+        os.path.join(_HERE, "..", "..", "..", "rtak-bridge", "rtak-public", "app",
                      "src", "main", "assets", "firmware", "*.bin"),
     ]
     if getattr(sys, "frozen", False):

@@ -7,7 +7,7 @@ project's privacy rules.
 import json, os, sys, calendar, time
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak", "app", "src", "main", "python")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak-public", "app", "src", "main", "python")))
 import cot_codec as c
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vectors")

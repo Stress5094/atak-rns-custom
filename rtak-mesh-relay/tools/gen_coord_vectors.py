@@ -7,7 +7,7 @@ and the coverage asymmetry is subtle enough to be worth pinning exactly.
 """
 import json, os, sys, types
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak", "app", "src", "main", "python")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "rtak-bridge", "rtak-public", "app", "src", "main", "python")))
 import cot_codec as cc
 import relay
 import rns_bridge as rb

@@ -282,20 +282,50 @@ class ProvisionError(Exception):
     pass
 
 
-class Device(object):
-    def __init__(self, port, baud=115200, timeout=6.0, verbose=False):
+class SerialPort(object):
+    """pyserial, reduced to the read/write/close a Device needs.
+
+    The Device speaks to whatever object a port_factory returns, so the same
+    protocol code runs on a laptop (this, over /dev/ttyACM*) and on a phone
+    (the app's Kotlin USB object, which already exposes read/write/close --
+    see rtak-public's tracker_provision.py).
+    """
+
+    def __init__(self, path, baud):
         import serial
         # Open WITHOUT asserting DTR. On this board DTR/RTS drive the reset
         # line, so the obvious serial.Serial(port) would reboot a running node
         # just to ask it a question.
         self.ser = serial.Serial()
-        self.ser.port = port
+        self.ser.port = path
         self.ser.baudrate = baud
         self.ser.timeout = 0.2
         self.ser.dsrdtr = False
         self.ser.rtscts = False
         self.ser.open()
-        self._port, self._baud = port, baud
+
+    def read(self, n):
+        return self.ser.read(n)
+
+    def write(self, data):
+        self.ser.write(bytes(data))
+        self.ser.flush()
+        return len(data)
+
+    def close(self):
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+
+
+class Device(object):
+    def __init__(self, port_factory, timeout=6.0, verbose=False):
+        # port_factory() -> a fresh object with read(n)/write(bytes)/close().
+        # It is called again by reconnect(), because the node re-enumerates on
+        # a reboot and the port in hand dies with it.
+        self.port_factory = port_factory
+        self.port = port_factory()
         self.reader = KissReader()
         self.timeout = timeout
         self.verbose = verbose
@@ -315,7 +345,7 @@ class Device(object):
         for _ in range(attempts):
             time.sleep(delay)
             try:
-                self.__init__(self._port, self._baud, verbose=self.verbose)
+                self.port = self.port_factory()
                 self.call(GET_INFO, timeout=4.0)
                 return True
             except Exception as e:          # serial not back yet, or no reply
@@ -324,7 +354,7 @@ class Device(object):
 
     def close(self):
         try:
-            self.ser.close()
+            self.port.close()
         except Exception:
             pass
 
@@ -334,11 +364,10 @@ class Device(object):
         if self.verbose:
             sys.stderr.write("-> %s seq=%d %r\n"
                              % (OP_NAMES.get(op, op), self.seq, payload))
-        self.ser.write(kiss_wrap(CMD_PROVISION_REQ, req))
-        self.ser.flush()
+        self.port.write(kiss_wrap(CMD_PROVISION_REQ, req))
         deadline = time.time() + (timeout or self.timeout)
         while time.time() < deadline:
-            data = self.ser.read(4096)
+            data = self.port.read(4096)
             if not data:
                 continue
             for cmd, body in self.reader.feed(data):
@@ -453,19 +482,35 @@ class Device(object):
 # -- local key fingerprint, from the project's own mesh.py ------------------
 
 
+def app_python():
+    """The phone app's python directory next to this checkout, or None.
+
+    The tool lives at <repo>/rtak-mesh-relay/tools. The app is a sibling
+    clone of the repo root -- rtak-public in the current layout, rtak in the
+    older development tree -- so try both layouts rather than one hardcoded
+    path. On the phone this returns None and the imports below resolve in the
+    app's own python directory, which is where this file is running.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    for up, app in ((3, "rtak-public"), (3, "rtak"), (2, "rtak-public"),
+                    (2, "rtak")):
+        cand = os.path.normpath(os.path.join(
+            here, *([".."] * up), "rtak-bridge", app, "app", "src", "main",
+            "python"))
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
 def local_fingerprint(passphrase):
     """Derive the fingerprint the node SHOULD report, using the real mesh.py.
 
     Imported rather than reimplemented: a second copy of the KDF that drifted
     would turn this check from a verification into a coin toss.
     """
-    here = os.path.dirname(os.path.abspath(__file__))
-    for cand in (os.path.join(here, "..", "..", "rtak-bridge", "rtak", "app",
-                              "src", "main", "python"),):
-        cand = os.path.normpath(cand)
-        if os.path.isdir(cand):
-            sys.path.insert(0, cand)
-            break
+    cand = app_python()
+    if cand:
+        sys.path.insert(0, cand)
     import mesh
     return mesh.key_fingerprint(mesh.derive_key(passphrase))
 
@@ -477,10 +522,9 @@ def new_passphrase(words=6):
     dialog would have produced, and it is dash-joined so it survives
     `adb shell input text` without quoting games.
     """
-    here = os.path.dirname(os.path.abspath(__file__))
-    cand = os.path.normpath(os.path.join(
-        here, "..", "..", "rtak-bridge", "rtak", "app", "src", "main", "python"))
-    sys.path.insert(0, cand)
+    cand = app_python()
+    if cand:
+        sys.path.insert(0, cand)
     import passphrase_gen
     return passphrase_gen.generate(words), passphrase_gen.bits(words)
 
@@ -622,19 +666,18 @@ def cmd_fingerprint(dev, args):
     return 0
 
 
-def cmd_mesh(dev, args):
-    """Set the mesh identity in one shot, then prove it by fingerprint."""
-    passphrase = args.passphrase
-    if args.generate:
-        passphrase, bits = new_passphrase()
-        print("generated passphrase: %s" % passphrase)
-        print("  (%d words, ~%.0f bits before key derivation)"
-              % (len(passphrase.split("-")), bits))
-    if not passphrase and not (args.node_name or args.callsign):
-        raise ProvisionError("nothing to do: pass --passphrase/--generate "
-                             "and/or --node-name/--callsign")
+def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None):
+    """Set the mesh identity on a node, then prove it by fingerprint.
 
+    `dev` is an already-constructed Device. `emit(str)` receives progress and
+    defaults to print, so the CLI and the phone share one code path -- the
+    phone passes its own emitter. This is the "network key + name" step that
+    esp_flash.commission cannot do: it needs the RUNNING firmware's
+    provisioning subsystem, not the ROM bootloader.
+    """
+    say = emit or print
     state, touched, needs_reboot = {}, [], False
+
     def stage(ns, field, value):
         nonlocal needs_reboot
         nsid, fid, ftype, flags = dev.find_field(ns, field)
@@ -645,22 +688,22 @@ def cmd_mesh(dev, args):
 
     if passphrase:
         stage("Mesh Relay", "Network Passphrase", passphrase)
-    if args.node_name:
-        stage("Mesh Relay", "Node Name", args.node_name)
-    if args.callsign:
-        stage("Mesh Relay", "Callsign", args.callsign)
+    if node_name:
+        stage("Mesh Relay", "Node Name", node_name)
+    if callsign:
+        stage("Mesh Relay", "Callsign", callsign)
     for t in touched:
-        print("staging %s" % t)
+        say("staging %s" % t)
 
     applied, draft_reboot = dev.set_state(state)
-    print("staged %d field(s)" % applied)
+    say("staged %d field(s)" % applied)
     dev.commit(sorted(state))
-    print("committed")
+    say("committed")
 
     if needs_reboot or draft_reboot:
-        print("rebooting so the new key takes effect...")
+        say("rebooting so the new key takes effect...")
         dev.reboot()
-        print("waiting for the node to come back and re-derive its key")
+        say("waiting for the node to come back and re-derive its key")
         dev.reconnect()
         dev.schema(refresh=True)
 
@@ -676,17 +719,32 @@ def cmd_mesh(dev, args):
         except ProvisionError:
             got = None
         if got and got != "----":
-            print("node fingerprint %s, expected %s" % (got, want))
+            say("node fingerprint %s, expected %s" % (got, want))
             if got == want:
-                print("MATCH -- node provisioned and holding the right key")
+                say("MATCH -- node provisioned and holding the right key")
                 return 0
-            print("MISMATCH -- provisioning took but the key is not the one "
-                  "derived from that passphrase")
+            say("MISMATCH -- provisioning took but the key is not the one "
+                "derived from that passphrase")
             return 2
         time.sleep(3)
-    print("node did not report a fingerprint yet; re-run `fingerprint "
-          "--passphrase ...` in a moment")
+    say("node did not report a fingerprint yet; re-run `fingerprint "
+        "--passphrase ...` in a moment")
     return 1
+
+
+def cmd_mesh(dev, args):
+    """The `mesh` subcommand: passphrase generation, then provision_mesh."""
+    passphrase = args.passphrase
+    if args.generate:
+        passphrase, bits = new_passphrase()
+        print("generated passphrase: %s" % passphrase)
+        print("  (%d words, ~%.0f bits before key derivation)"
+              % (len(passphrase.split("-")), bits))
+    if not passphrase and not (args.node_name or args.callsign):
+        raise ProvisionError("nothing to do: pass --passphrase/--generate "
+                             "and/or --node-name/--callsign")
+    return provision_mesh(dev, passphrase, node_name=args.node_name,
+                          callsign=args.callsign)
 
 
 # -- codec self-test --------------------------------------------------------
@@ -776,7 +834,7 @@ def main(argv=None):
         p.print_help()
         return 1
 
-    dev = Device(a.port, a.baud, verbose=a.verbose)
+    dev = Device(lambda: SerialPort(a.port, a.baud), verbose=a.verbose)
     try:
         return {"info": cmd_info, "caps": cmd_caps, "schema": cmd_schema,
                 "get": cmd_get, "set": cmd_set, "mesh": cmd_mesh,

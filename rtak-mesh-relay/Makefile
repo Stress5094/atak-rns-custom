@@ -51,6 +51,7 @@ test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_
 	./$(BUILD)/test_duty
 	./$(BUILD)/test_key_cache
 	python3 -I tools/test_esp_flash.py
+	python3 -I tools/test_provision.py
 
 # The generators need Reticulum's own package. Override PY if it lives in a
 # virtualenv rather than the default interpreter:
@@ -92,15 +93,17 @@ sync-firmware:
 	cp firmware/meshrelay_adapter.h firmware/meshrelay_adapter.cpp $(FW)/
 	@echo "synced module -> $(FW)/meshrelay/ and adapter -> $(FW)/"
 
-APP_PY ?= $(HERE)/../../rtak-bridge/rtak/app/src/main/python
+APP_PY ?= $(HERE)/../../rtak-bridge/rtak-public/app/src/main/python
 
-# The phone runs the SAME flasher the laptop does. Chaquopy only ships what is
-# under app/src/main/python, so these are copies -- this directory is the
-# source of truth, and a phone-only divergence in a ROM bootloader protocol is
-# exactly the bug nobody would find until a board was bricked in a field.
+# The phone runs the SAME flasher and provisioner the laptop does. Chaquopy
+# only ships what is under app/src/main/python, so these are copies -- this
+# directory is the source of truth, and a phone-only divergence in a ROM
+# bootloader protocol (or the KISS provisioning protocol) is exactly the bug
+# nobody would find until a board was bricked, or silently left on the wrong
+# key, in a field.
 sync-app-python:
-	cp tools/esp_flash.py tools/esp_stub.py tools/fw_update.py $(APP_PY)/
-	@echo "synced flasher -> $(APP_PY)/"
+	cp tools/esp_flash.py tools/esp_stub.py tools/fw_update.py tools/provision.py $(APP_PY)/
+	@echo "synced flasher + provisioner -> $(APP_PY)/"
 	@echo "NOTE: anything left in that directory ships to the phone."
 
 .PHONY: all test vectors clean gpio-check bundle-firmware check-bundle \
