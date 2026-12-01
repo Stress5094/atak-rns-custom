@@ -135,8 +135,14 @@ class Server(object):
         self._running = False
         self.web = None
         if web_port is not None:
-            import settings_web
-            self.web = settings_web.WebAdmin(state_dir, port=web_port, log=self._log)
+            try:
+                import rtak_console
+                self.web = rtak_console.Console(state_dir, port=web_port, log=self._log)
+            except ImportError:
+                # A packaged server copy without the console (or the tracker
+                # tree) still gets the phones-only page.
+                import settings_web
+                self.web = settings_web.WebAdmin(state_dir, port=web_port, log=self._log)
 
     def save(self):
         """After every change (called from the phones' threads too). A failed
@@ -393,7 +399,8 @@ def main(argv=None):
     sv.add_argument("--open", action="store_true",
                     help="push to every phone that connects, no allow list")
     sv.add_argument("--web-port", type=int,
-                    help="also serve the admin page on 127.0.0.1:PORT (see web-url)")
+                    help="also serve the console page (tracker boards + phones) on "
+                         "127.0.0.1:PORT (see web-url)")
     sv.add_argument("--ping-s", type=int, default=SERVER_PING_S,
                     help="keep-alive interval asked of phones (default %d)" % SERVER_PING_S)
     sub.add_parser("status", help="the roster and the last push")

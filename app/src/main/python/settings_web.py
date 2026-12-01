@@ -76,6 +76,10 @@ class WebAdmin(object):
     def url(self):
         return "http://127.0.0.1:%d/#token=%s" % (self.port, self.token)
 
+    def page(self):
+        """The admin page, as a string. Overridden by the full console."""
+        return PAGE
+
     def start(self):
         admin = self
 
@@ -146,7 +150,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "Open this page as http://127.0.0.1:PORT/"})
         path = self.path.split("?", 1)[0].split("#", 1)[0]
         if method == "GET" and path == "/":
-            return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, self.admin.page().encode("utf-8"),
+                              "text/html; charset=utf-8")
         if not path.startswith("/api/"):
             return self._send(404, {"error": "No such page"})
         given = self.headers.get("X-Token") or ""

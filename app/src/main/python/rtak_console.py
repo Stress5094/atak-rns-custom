@@ -1,0 +1,590 @@
+"""The one web page: tracker boards and the settings server together.
+
+`settings_server.py serve --web-port 8080` serves this instead of the
+phones-only page. It is the same page as `settings_web` (same token, same
+host check, same admin socket for the phones) plus a "Tracker boards" section
+that flashes and provisions a board over USB, reusing the flasher's own code
+(`flash_web`), so the page and the command line cannot disagree.
+
+WHY ONE PAGE. Flashing a board and pushing settings to the phones used to be
+two pages on two ports with two different keys. In the field the same person
+does both from the same laptop, and a second page to remember is a second
+thing to leave running with a key in its URL. One page, one key.
+
+THE TRACKER HALF IS OPTIONAL. `flash_web` lives under tracker/, so a packaged
+server copy (server/package.sh) that does not carry the tracker tree still
+serves this page: the boards section reports "tracker tools not bundled here"
+and everything else keeps working. The full console needs the checkout.
+"""
+
+import os
+import sys
+import threading
+
+import settings_web
+
+# The flasher + provisioner live under tracker/rtak-mesh-relay/tools, not in
+# this (app/src/main/python) directory. Resolve it relative to this file so the
+# checkout can move. In a packaged server copy the directory is absent, which
+# is handled: flash_web stays None and the boards section degrades.
+def _tracker_tools():
+    here = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.normpath(os.path.join(
+        here, "..", "..", "..", "..", "tracker", "rtak-mesh-relay", "tools"))
+    return cand if os.path.isdir(cand) else None
+
+
+_TOOLS = _tracker_tools()
+if _TOOLS is not None:
+    sys.path.insert(0, _TOOLS)
+try:
+    import flash_web                                             # noqa: E402
+except Exception:                                                # pragma: no cover
+    flash_web = None
+
+
+class Console(settings_web.WebAdmin):
+    """The phones admin page plus the tracker board section."""
+
+    def page(self):
+        return CONSOLE_PAGE
+
+    def api(self, method, path, body):
+        # Tracker routes first; everything else falls through to the phones
+        # admin (status / push / allow / revoke / card). The token and the host
+        # check have already been applied by settings_web's handler.
+        if method == "GET" and path == "/api/env":
+            return self._tracker_env()
+        if method == "GET" and path == "/api/state":
+            return 200, self._tracker_state()
+        if method == "GET" and path == "/api/generate":
+            return self._tracker_generate()
+        if method == "POST" and path == "/api/flash":
+            return self._tracker_flash(body)
+        if method == "POST" and path == "/api/provision":
+            return self._tracker_provision(body)
+        return super().api(method, path, body)
+
+    # -- tracker board section -------------------------------------------------
+
+    def _tracker_env(self):
+        if flash_web is None:
+            return 200, {"ports": [], "port_hint": _NO_TRACKER,
+                         "images": [], "methods": []}
+        imgs = flash_web.images()
+        n = os.path.getsize(imgs[0]) if imgs else None
+        return 200, {
+            "ports": flash_web.esp_flash.candidate_ports(),
+            "port_hint": flash_web.port_hint(),
+            "images": imgs,
+            "methods": [list(r) for r in flash_web.fw_update.describe_methods(n)],
+        }
+
+    def _tracker_state(self):
+        if flash_web is None:
+            return {"busy": False, "status": "unavailable", "pct": 0,
+                    "log": [_NO_TRACKER], "done": None}
+        return flash_web.STATE.snapshot()
+
+    def _tracker_generate(self):
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        try:
+            phrase, bits = flash_web.provision.new_passphrase()
+            return 200, {"phrase": phrase, "bits": int(bits)}
+        except Exception as e:
+            return 500, {"error": "generate failed: %s" % e}
+
+    def _tracker_flash(self, body):
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        ports, imgs = flash_web.esp_flash.candidate_ports(), flash_web.images()
+        try:
+            port = ports[int(body["port_index"])]
+            image = imgs[int(body["image_index"])]
+        except Exception:
+            return 400, {"error": "no such port or image"}
+        with flash_web.STATE.lock:
+            if flash_web.STATE.busy:
+                return 409, {"error": "already flashing or provisioning"}
+            flash_web.STATE.busy = True
+            flash_web.STATE.done = None
+            flash_web.STATE.pct = 0
+            flash_web.STATE.status = "starting"
+            flash_web.STATE.log = ["flashing %s to %s" % (os.path.basename(image), port)]
+        threading.Thread(target=flash_web.flash_worker, args=(port, image),
+                         daemon=True).start()
+        return 202, {"started": True}
+
+    def _tracker_provision(self, body):
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        ports = flash_web.esp_flash.candidate_ports()
+        try:
+            port = ports[int(body["port_index"])]
+        except Exception:
+            return 400, {"error": "no such port"}
+        passphrase = str(body.get("passphrase") or "")
+        node_name = str(body.get("node_name") or "").strip()
+        callsign = str(body.get("callsign") or "").strip()
+        if not passphrase and not node_name and not callsign:
+            return 400, {"error": "nothing to do: enter a passphrase and/or a node name"}
+        with flash_web.STATE.lock:
+            if flash_web.STATE.busy:
+                return 409, {"error": "already flashing or provisioning"}
+            flash_web.STATE.busy = True
+            flash_web.STATE.done = None
+            flash_web.STATE.pct = 0
+            flash_web.STATE.status = "starting"
+            flash_web.STATE.log = ["provisioning %s" % port]
+        threading.Thread(target=flash_web.provision_worker,
+                         args=(port, passphrase, node_name, callsign),
+                         daemon=True).start()
+        return 202, {"started": True}
+
+
+_NO_TRACKER = ("tracker tools are not bundled in this server copy; run from "
+               "the checkout to flash and provision boards")
+
+
+CONSOLE_PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RTAK console</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e3e6eb;
+        --accent:#1f6feb; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e; --chip:#eef1f5; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0f1216; --card:#171b21; --ink:#e6e9ef; --muted:#97a0ae; --line:#2a3039;
+          --accent:#4c8dff; --good:#3fb950; --warn:#d29922; --bad:#f85149; --chip:#222831; }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink);
+       font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif }
+main { max-width:1000px; margin:0 auto; padding:20px 16px 48px }
+header { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 16px; margin-bottom:16px }
+h1 { font-size:22px; margin:0 }
+h2 { font-size:16px; margin:0 0 12px }
+.muted { color:var(--muted) }
+.key { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.02em }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px;
+          padding:16px; margin-bottom:16px }
+table { width:100%; border-collapse:collapse }
+th, td { text-align:left; padding:8px 6px; border-top:1px solid var(--line); vertical-align:top }
+th { color:var(--muted); font-weight:500; font-size:13px; border-top:none }
+.chip { display:inline-block; padding:1px 8px; border-radius:99px; background:var(--chip);
+        font-size:13px; white-space:nowrap }
+.good { color:var(--good) } .warn { color:var(--warn) } .bad { color:var(--bad) }
+button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink);
+         border-radius:7px; padding:6px 12px; cursor:pointer }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+button.danger { color:var(--bad) }
+button:disabled { opacity:.5; cursor:default }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px }
+label { display:block; font-size:13px; color:var(--muted) }
+input, select { width:100%; font:inherit; color:var(--ink); background:var(--bg);
+                border:1px solid var(--line); border-radius:7px; padding:7px 9px; margin-top:4px }
+fieldset { border:1px solid var(--line); border-radius:8px; padding:10px 12px 12px; margin:0 0 12px }
+legend { font-size:13px; color:var(--muted); padding:0 4px }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+.row .grow { flex:1; min-width:180px }
+.note { font-size:13px; color:var(--muted); margin-top:8px }
+#msg { min-height:1.4em; margin-top:10px }
+.qr svg { width:220px; height:220px; background:#fff; padding:6px; border-radius:6px }
+.code { word-break:break-all; font-family:ui-monospace,monospace; font-size:12px;
+        background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px }
+.wrap { overflow-x:auto }
+#locked { display:none }
+.tabs { display:flex; gap:8px; margin-bottom:16px }
+.tabs button { padding:8px 16px; font-weight:600 }
+.tabs button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff }
+.bar { height:8px; background:var(--bg); border:1px solid var(--line); border-radius:99px;
+       overflow:hidden; margin:10px 0 6px }
+.bar>i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s }
+.status { font-variant-numeric:tabular-nums; min-height:1.2em }
+pre#log { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
+          max-height:260px; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace,monospace;
+          margin:0 }
+.warnbox { background:var(--bg); border:1px solid var(--warn); color:var(--warn);
+           padding:10px 12px; border-radius:8px; margin-top:12px; display:none }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>RTAK console</h1>
+    <span class="muted">key <span class="key" id="hostkey">&hellip;</span></span>
+    <span class="chip" id="mode">&hellip;</span>
+    <span class="muted" id="updated"></span>
+  </header>
+
+  <section id="locked">
+    <h2>This page needs its key</h2>
+    <p>On the server, run <span class="key">settings_server.py --state DIR web-url</span>
+       and open the address it prints.</p>
+  </section>
+
+  <div id="app">
+    <nav class="tabs">
+      <button id="tab-boards" type="button" aria-pressed="true">Tracker boards</button>
+      <button id="tab-phones" type="button" aria-pressed="false">Phones</button>
+    </nav>
+
+    <div id="boards">
+      <section>
+        <h2>Flash a board</h2>
+        <p class="muted">Write firmware over the ESP32 ROM bootloader. This overwrites
+          whatever board is plugged in, and an interrupted write leaves it unbootable.</p>
+        <div class="grid">
+          <label>Serial port<select id="port"></select></label>
+          <label>Firmware image<select id="image"></select></label>
+        </div>
+        <div class="row">
+          <button id="go" class="primary">Flash</button>
+          <span class="muted" id="portnote"></span>
+        </div>
+        <div class="warnbox" id="warn">Writing. <b>Do not unplug the board.</b></div>
+        <div class="bar"><i id="bar"></i></div>
+        <div class="status" id="status">idle</div>
+        <div class="wrap" style="margin-top:10px"><table id="methods">
+          <thead><tr><th>method</th><th>works</th><th>recovers a brick</th>
+          <th>no cable</th><th>transfer</th><th>note</th></tr></thead><tbody></tbody></table></div>
+      </section>
+
+      <section>
+        <h2>Provision a board</h2>
+        <p class="muted">Set the mesh passphrase and node name, then prove it took by
+          fingerprint. The board must be running its firmware (a normal USB port), not
+          in download mode.</p>
+        <div class="row">
+          <div class="grow"><label>Mesh passphrase (blank = leave unchanged)
+            <input id="phrase" type="password" autocomplete="off"></label></div>
+          <button id="gen" type="button">Generate</button>
+        </div>
+        <div class="grid">
+          <label>Node name<input id="nodename" type="text" placeholder="e.g. RTAK-RELAY-V4"></label>
+          <label>Callsign (optional)<input id="callsign" type="text" placeholder="optional"></label>
+        </div>
+        <div class="row">
+          <button id="prov" class="primary">Provision</button>
+        </div>
+        <div class="status" id="pstatus">idle</div>
+      </section>
+
+      <section>
+        <h2>Log</h2>
+        <pre id="log"></pre>
+      </section>
+    </div>
+
+    <div id="phones" hidden>
+      <section>
+        <h2>Phones</h2>
+        <div class="wrap"><table>
+          <thead><tr><th>Phone</th><th>Id</th><th>Connection</th><th>Settings</th><th></th></tr></thead>
+          <tbody id="phonelist"><tr><td colspan="5" class="muted">Loading&hellip;</td></tr></tbody>
+        </table></div>
+        <p class="note">A phone that connects and is not allowed waits here. Check its id
+          against the phone's own screen (Share settings &rarr; Servers) before allowing it.</p>
+        <div class="row" style="margin-top:8px">
+          <input id="aheadId" placeholder="Allow a phone not seen yet: its 16-character id"
+                 style="max-width:360px">
+          <button id="aheadBtn">Allow</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Push settings</h2>
+        <p class="muted" id="lastpush">No push yet.</p>
+        <fieldset>
+          <legend>LoRa radio (leave blank to leave unchanged)</legend>
+          <div class="grid">
+            <label>Preset<select id="preset"><option value="">(unchanged)</option>
+              <option>Short Turbo</option><option>Short Fast</option><option>Short Slow</option>
+              <option>Medium Fast</option><option>Medium Slow</option><option>Long Fast</option>
+              <option>Long Moderate</option><option>Long Slow</option></select></label>
+            <label>Frequency (MHz)<input id="freq" inputmode="decimal" placeholder="e.g. 915.000"></label>
+            <label>Power (dBm)<input id="dbm" inputmode="numeric" placeholder="e.g. 22"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Coverage model</legend>
+          <div class="grid">
+            <label>FM frequency (MHz)<input id="fmmhz" inputmode="decimal" placeholder="e.g. 146.520"></label>
+            <label>FM power (W)<input id="fmw" inputmode="decimal" placeholder="e.g. 5"></label>
+            <label>Antenna height (m)<input id="height" inputmode="decimal" placeholder="e.g. 1.5"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Network passphrase</legend>
+          <div class="grid">
+            <label>New passphrase<input id="pass" type="password" autocomplete="off"></label>
+            <label>Again<input id="pass2" type="password" autocomplete="off"></label>
+          </div>
+          <p class="note bad">Only phones that chose to accept the passphrase over the network
+            take it; it is encrypted to each phone separately and never written to the server's
+            disk. A phone that switches alone stops hearing the others.</p>
+        </fieldset>
+        <div class="row">
+          <label style="max-width:220px">Switch in (minutes; 0 = each phone when it accepts)
+            <input id="mins" inputmode="decimal" value="2"></label>
+          <button class="primary" id="pushBtn">Push to allowed phones</button>
+        </div>
+        <div id="msg"></div>
+      </section>
+
+      <section>
+        <h2>Add this server on a phone</h2>
+        <div class="row">
+          <input id="addr" placeholder="The address phones reach this server at" style="max-width:360px">
+          <button id="cardBtn">Show code</button>
+        </div>
+        <p class="note">On the phone: Share settings &rarr; Servers &rarr; Scan a server code.</p>
+        <div id="card"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const groups = id => (id || "").replace(/(.{4})(?=.)/g, "$1 ");
+const hhmm = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}) : "";
+
+async function api(path, body) {
+  const opts = {headers: {"X-Token": token}};
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const out = await r.json().catch(() => ({error: "Bad answer (" + r.status + ")"}));
+  if (r.status === 403) { $("locked").style.display = "block"; $("app").style.display = "none"; }
+  return out;
+}
+
+function fill(sel, items, empty) {
+  sel.innerHTML = "";
+  if (!items.length) {
+    const o = document.createElement("option");
+    o.textContent = empty; o.disabled = true; sel.appendChild(o);
+    return;
+  }
+  items.forEach((t, i) => {
+    const o = document.createElement("option");
+    o.value = i; o.textContent = t; sel.appendChild(o);
+  });
+}
+
+// -- tabs ------------------------------------------------------------------
+function show(which) {
+  const boards = which === "boards";
+  $("boards").hidden = !boards;
+  $("phones").hidden = boards;
+  $("tab-boards").setAttribute("aria-pressed", String(boards));
+  $("tab-phones").setAttribute("aria-pressed", String(!boards));
+}
+$("tab-boards").onclick = () => show("boards");
+$("tab-phones").onclick = () => show("phones");
+
+// -- tracker boards --------------------------------------------------------
+async function bootBoards() {
+  const r = await api("/api/env");
+  fill($("port"), r.ports || [], r.port_hint || "no board found — plug one in and reload");
+  fill($("image"), (r.images || []).map(p => p.split(/[\\/]/).slice(-3).join("/")),
+       "no built image found");
+  $("portnote").textContent = r.port_hint || "";
+  const tb = $("methods").querySelector("tbody");
+  tb.innerHTML = "";
+  (r.methods || []).forEach(m => {
+    const tr = document.createElement("tr");
+    if (m[1] !== "yes") tr.style.color = "var(--muted)";
+    m.forEach(c => { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); });
+    tb.appendChild(tr);
+  });
+  $("go").disabled = !((r.ports || []).length && (r.images || []).length);
+  $("prov").disabled = !(r.ports || []).length;
+}
+
+$("go").onclick = async () => {
+  if (!confirm("Overwrite the firmware on " + $("port").selectedOptions[0].text
+               + "?\n\nDo not unplug the board until it finishes.")) return;
+  $("go").disabled = true;
+  await api("/api/flash", {port_index: +$("port").value, image_index: +$("image").value});
+};
+
+$("gen").onclick = async () => {
+  $("gen").disabled = true;
+  try {
+    const r = await api("/api/generate");
+    if (r.phrase) { $("phrase").value = r.phrase; $("phrase").type = "text"; }
+    else alert(r.error || "could not generate a passphrase");
+  } finally { $("gen").disabled = false; }
+};
+
+$("prov").onclick = async () => {
+  const port = $("port").selectedOptions[0].text;
+  const haveKey = $("phrase").value.trim() !== "";
+  if (!confirm("Provision " + port + "?\n\n" +
+      (haveKey ? "The passphrase will be written and verified by fingerprint."
+               : "No passphrase given; only the node name / callsign will be set.")))
+    return;
+  $("prov").disabled = true;
+  await api("/api/provision", {port_index: +$("port").value,
+                               passphrase: $("phrase").value,
+                               node_name: $("nodename").value.trim(),
+                               callsign: $("callsign").value.trim()});
+};
+
+function setStatus(el, s) {
+  el.textContent = s.status || "";
+  el.className = "status" + (s.done === true ? " good" : s.done === false ? " bad" : "");
+}
+
+async function pollBoards() {
+  const s = await api("/api/state");
+  $("bar").style.width = (s.pct || 0) + "%";
+  setStatus($("status"), s);
+  setStatus($("pstatus"), s);
+  $("warn").style.display = s.busy ? "block" : "none";
+  $("go").disabled = s.busy;
+  $("prov").disabled = s.busy;
+  const log = $("log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = (s.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+// -- phones ----------------------------------------------------------------
+const WORDS = {
+  "waiting for the admin": ["waiting for you to allow it", "warn"],
+  "sent": ["sent, no answer yet", "muted"], "not reached": ["not reached", "warn"],
+  "pending": ["waiting for its PIN", "warn"],
+  "scheduled": ["accepted, switches at the set time", "good"],
+  "applied": ["switched", "good"], "switched": ["switched", "good"],
+  "rejected": ["rejected", "bad"], "refused": ["refused", "bad"], "failed": ["failed", "bad"],
+  "reverted": ["switched back by itself (heard nobody)", "bad"],
+  "undone": ["undone by hand", "warn"],
+  "push again": ["push again: the passphrase is not kept across a restart", "bad"],
+};
+
+function render(st) {
+  $("hostkey").textContent = groups(st.host);
+  $("mode").textContent = st.open ? "open to every phone"
+    : "allow list: " + Object.keys(st.allow || {}).length;
+  $("updated").textContent = "updated " + hhmm(Date.now() / 1000);
+  const lp = st.last_push;
+  $("lastpush").textContent = lp
+    ? "Last push: revision " + lp.rev + " (" + (lp.keys || []).join(", ") + ")" +
+      (lp.switch_at ? ", switch at " + hhmm(lp.switch_at) : ", each phone when it accepts") +
+      (lp.keys && lp.keys.includes("passphrase") && !lp.passphrase_kept
+        ? " — passphrase not kept since a restart" : "")
+    : "No push yet.";
+  const rows = [];
+  const seen = new Set();
+  for (const p of st.roster || []) {
+    seen.add(p.phone);
+    const waiting = p.state === "waiting for the admin";
+    const [w, cls] = WORDS[p.state] || [p.state || "nothing pushed yet", "muted"];
+    rows.push("<tr><td>" + esc(p.name) + "</td><td class='key'>" + esc(groups(p.phone)) +
+      "</td><td>" + (p.connected ? "<span class='good'>connected</span>" : "<span class='muted'>away</span>") +
+      "</td><td><span class='" + cls + "'>" + esc(w) + "</span>" +
+      (p.rev ? " <span class='muted'>(rev " + p.rev + ")</span>" : "") +
+      (p.detail && !p.detail.startsWith(w) && !w.startsWith(p.detail)
+        ? "<div class='note'>" + esc(p.detail) + "</div>" : "") + "</td><td>" +
+      (waiting ? "<button class='primary' data-allow='" + esc(p.phone) + "'>Allow</button>"
+               : "<button class='danger' data-revoke='" + esc(p.phone) + "'>Revoke</button>") + "</td></tr>");
+  }
+  for (const [id, name] of Object.entries(st.allow || {})) {
+    if (seen.has(id)) continue;
+    rows.push("<tr><td>" + esc(name || "—") + "</td><td class='key'>" + esc(groups(id)) +
+      "</td><td class='muted'>not connected yet</td><td class='muted'>allowed</td><td>" +
+      "<button class='danger' data-revoke='" + esc(id) + "'>Revoke</button></td></tr>");
+  }
+  $("phonelist").innerHTML = rows.length ? rows.join("") :
+    "<tr><td colspan='5' class='muted'>No phones yet. Phones add this server from its code (below).</td></tr>";
+}
+
+async function refresh() {
+  const st = await api("/api/status");
+  if (!st.error) render(st);
+}
+
+function say(text, cls) { $("msg").className = cls || ""; $("msg").textContent = text; }
+
+$("phonelist").addEventListener("click", async (e) => {
+  const allow = e.target.dataset.allow, revoke = e.target.dataset.revoke;
+  if (revoke && !confirm("Revoke " + groups(revoke) + "? It is disconnected and sent nothing more.")) return;
+  if (allow || revoke) {
+    e.target.disabled = true;
+    const r = await api(allow ? "/api/allow" : "/api/revoke", {phone: allow || revoke});
+    if (r.error) alert(r.error);
+    refresh();
+  }
+});
+
+$("aheadBtn").addEventListener("click", async () => {
+  const r = await api("/api/allow", {phone: $("aheadId").value});
+  if (r.error) alert(r.error); else $("aheadId").value = "";
+  refresh();
+});
+
+$("pushBtn").addEventListener("click", async () => {
+  const s = {};
+  if ($("preset").value) s.lora_preset = $("preset").value;
+  if ($("freq").value.trim()) {
+    const f = parseFloat($("freq").value);
+    if (isNaN(f)) return say("The frequency must be a number of MHz", "bad");
+    s.lora_freq_mhz = f.toFixed(3);
+  }
+  if ($("dbm").value.trim()) {
+    const d = Number($("dbm").value);
+    if (!Number.isInteger(d)) return say("The power must be a whole number of dBm", "bad");
+    s.lora_tx_dbm = d;
+  }
+  const cov = {};
+  if ($("fmmhz").value.trim()) cov.fm_mhz = $("fmmhz").value.trim();
+  if ($("fmw").value.trim()) cov.fm_w = $("fmw").value.trim();
+  if ($("height").value.trim()) cov.tx_height_m = $("height").value.trim();
+  if (Object.keys(cov).length) s.coverage = cov;
+  const pass = $("pass").value;
+  if (pass !== $("pass2").value) return say("The two passphrases do not match; nothing pushed.", "bad");
+  const mins = parseFloat($("mins").value || "0");
+  if (isNaN(mins) || mins < 0) return say("Minutes must be 0 or more", "bad");
+  const what = Object.keys(s).concat(pass ? ["passphrase"] : []);
+  if (!what.length) return say("Fill in at least one setting to push.", "bad");
+  if (!confirm("Push " + what.join(", ") + " to every allowed phone" +
+      (mins > 0 ? ", switching in " + mins + " min?" : ", each switching when it accepts?"))) return;
+  $("pushBtn").disabled = true;
+  const r = await api("/api/push", {settings: s, passphrase: pass || null,
+                                    switch_in_s: mins > 0 ? Math.round(mins * 60) : null});
+  $("pushBtn").disabled = false;
+  if (r.error) return say(r.error, "bad");
+  $("pass").value = $("pass2").value = "";
+  say("Pushed revision " + r.rev + ".", "good");
+  refresh();
+});
+
+$("cardBtn").addEventListener("click", async () => {
+  const r = await api("/api/card", {addr: $("addr").value});
+  if (r.error) { $("card").innerHTML = "<p class='bad'>" + esc(r.error) + "</p>"; return; }
+  $("card").innerHTML = (r.svg ? "<div class='qr'>" + r.svg + "</div>"
+      : "<p class='note'>Install qrencode on the server to show this as a QR code.</p>") +
+    "<p class='code'>" + esc(r.card) + "</p>";
+});
+
+if (!token) { $("locked").style.display = "block"; $("app").style.display = "none"; }
+else {
+  bootBoards(); refresh();
+  setInterval(() => { pollBoards(); refresh(); }, 1500);
+}
+</script>
+</body>
+</html>
+"""
