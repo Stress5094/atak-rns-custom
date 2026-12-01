@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -171,6 +172,12 @@ class TrackerFlashUi(private val act: MainActivity) {
     private lateinit var bar: LinearProgressIndicator
     private lateinit var flashButton: com.google.android.material.button.MaterialButton
     private lateinit var pickButton: com.google.android.material.button.MaterialButton
+    private lateinit var provisionButton: com.google.android.material.button.MaterialButton
+    private lateinit var generateButton: com.google.android.material.button.MaterialButton
+    private lateinit var provisionNewButton: com.google.android.material.button.MaterialButton
+    private lateinit var meshKeyLine: TextView
+    private lateinit var newKeyInput: EditText
+    private lateinit var nodeNameInput: EditText
 
     private var chosen: File? = null
     private var busy = false
@@ -388,6 +395,65 @@ class TrackerFlashUi(private val act: MainActivity) {
         box.addView(statusLine)
 
         box.addView(TextView(act).apply {
+            text = "Provision key"
+            Ui.heading(this)
+            setPadding(0, dp(12), 0, dp(4))
+        })
+
+        // -- Join this phone's mesh (the safe, common action) ---------------
+        box.addView(TextView(act).apply {
+            text = "Join this phone's mesh"
+            Ui.style(this, Ui.Type.TITLE_SMALL, Ui.onSurface(act))
+            setPadding(0, dp(6), 0, dp(2))
+        })
+        meshKeyLine = TextView(act).apply {
+            Ui.style(this, Ui.Type.BODY_MEDIUM, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(0), 0, dp(6))
+            text = "Mesh key  \u2014"
+        }
+        box.addView(meshKeyLine)
+        nodeNameInput = EditText(act).apply {
+            hint = "Node name (optional, e.g. RTAK-RELAY-V4)"
+            setSingleLine(true)
+            Ui.style(this, Ui.Type.BODY_MEDIUM)
+        }
+        box.addView(nodeNameInput)
+        provisionButton = Ui.filled(act, "Provision with this key").apply {
+            setOnClickListener { confirmAndProvision() }
+            isEnabled = false
+        }
+        box.addView(provisionButton)
+
+        // -- Start a new mesh (the rare, risky action) ----------------------
+        box.addView(TextView(act).apply {
+            text = "or start a brand-new mesh"
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(14), 0, dp(4))
+            gravity = android.view.Gravity.CENTER
+        })
+        box.addView(TextView(act).apply {
+            text = "Generates a NEW passphrase. Every phone must be re-keyed " +
+                "to match, or the tracker will be alone on its own mesh."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.error(act))
+            setPadding(0, dp(0), 0, dp(6))
+        })
+        generateButton = Ui.outlined(act, "Generate new key").apply {
+            setOnClickListener { generatePassphrase() }
+        }
+        box.addView(generateButton)
+        newKeyInput = EditText(act).apply {
+            hint = "New key (copy it to the other phones)"
+            setSingleLine(true)
+            Ui.style(this, Ui.Type.BODY_MEDIUM)
+        }
+        box.addView(newKeyInput)
+        provisionNewButton = Ui.danger(act, "Provision with this new key").apply {
+            setOnClickListener { confirmAndProvisionNew() }
+            isEnabled = false
+        }
+        box.addView(provisionNewButton)
+
+        box.addView(TextView(act).apply {
             text = "Log"
             Ui.heading(this)
             setPadding(0, dp(10), 0, dp(4))
@@ -411,7 +477,10 @@ class TrackerFlashUi(private val act: MainActivity) {
     }
 
     fun pageVisible(visible: Boolean) {
-        if (visible) refresh()
+        if (visible) {
+            refresh()
+            refreshMeshKey()
+        }
     }
 
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
@@ -473,6 +542,9 @@ class TrackerFlashUi(private val act: MainActivity) {
         }
         flashButton.isEnabled = !busy && devs.isNotEmpty() && c != null
         pickButton.isEnabled = !busy
+        provisionButton.isEnabled = !busy && devs.isNotEmpty()
+        provisionNewButton.isEnabled =
+            !busy && devs.isNotEmpty() && newKeyInput.text.isNotBlank()
     }
 
     /** Called by MainActivity once the document picker returns. */
@@ -562,6 +634,145 @@ class TrackerFlashUi(private val act: MainActivity) {
                     else "FAILED — see the log"
                     // The outcome, so a trace says how a run ended and not
                     // merely what it was doing when the log was last read.
+                    Log.i(TAG, "result rc=$rc: $verdict")
+                    statusLine.text = verdict
+                    act.window.clearFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    refresh()
+                }
+            }
+        }
+    }
+
+    // -- provisioning (mesh key + node name) ------------------------------
+
+    private fun generatePassphrase() {
+        if (busy) return
+        worker.execute {
+            try {
+                if (!Python.isStarted()) {
+                    append("error: Python is not running; start the bridge first")
+                } else {
+                    val phrase = Python.getInstance()
+                        .getModule("tracker_provision")
+                        .callAttr("generate_passphrase").toString()
+                    main.post {
+                        newKeyInput.setText(phrase)
+                        provisionNewButton.isEnabled = !busy
+                    }
+                    append("generated a new six-word passphrase — copy it to the other phones")
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+    }
+
+    private fun refreshMeshKey() {
+        // Show what key the tracker will join. Only the one-way fingerprint is
+        // fetched; the passphrase stays inside Python (provision_current).
+        worker.execute {
+            try {
+                if (!Python.isStarted()) return@execute
+                val fp = Python.getInstance()
+                    .getModule("tracker_provision")
+                    .callAttr("current_key_fingerprint").toString()
+                main.post {
+                    meshKeyLine.text = if (fp.isEmpty())
+                        "No mesh key yet \u2014 set one in Network settings first"
+                    else "Mesh key  $fp  \u2014 every phone shows this; the tracker will join it"
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+    }
+
+    private fun confirmAndProvision() {
+        val dev = boards().firstOrNull() ?: return
+        val name = nodeNameInput.text.toString().trim()
+        MaterialAlertDialogBuilder(act)
+            .setTitle("Join this phone's mesh?")
+            .setMessage(
+                "Writes this phone's mesh key" +
+                    (if (name.isEmpty()) "" else " and node name '$name'") +
+                    " to ${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
+                    "The board reboots and re-derives its key (~30 s), then " +
+                    "joins the same mesh the phones are already on.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Provision") { _, _ -> runProvision(true) }
+            .show()
+    }
+
+    private fun confirmAndProvisionNew() {
+        val dev = boards().firstOrNull() ?: return
+        val key = newKeyInput.text.toString().trim()
+        if (key.isEmpty()) {
+            append("error: press Generate new key first")
+            return
+        }
+        val name = nodeNameInput.text.toString().trim()
+        MaterialAlertDialogBuilder(act)
+            .setTitle("Start a new mesh?")
+            .setMessage(
+                "Writes a NEW passphrase" +
+                    (if (name.isEmpty()) "" else " and node name '$name'") +
+                    " to ${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
+                    "Every phone must be re-keyed to match, or the tracker " +
+                    "will be alone on its own mesh. The board reboots and " +
+                    "re-derives its key (~30 s).")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Provision new key") { _, _ -> runProvision(false) }
+            .show()
+    }
+
+    private fun runProvision(useCurrent: Boolean) {
+        if (busy || flashBusy) return
+        val nodeName = nodeNameInput.text.toString().trim()
+        val newKey = newKeyInput.text.toString().trim()
+        busy = true
+        flashBusy = true
+        lines.clear()
+        logView.text = ""
+        bar.visibility = View.VISIBLE
+        bar.isIndeterminate = true
+        statusLine.text = "provisioning"
+        refresh()
+        act.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        // Same claim-release dance as flashing: the radio bridge may hold this
+        // board open as a radio, and the provisioner needs the USB port.
+        UsbSerialBridgeService.suspendFor("provisioning a tracker board")
+        worker.execute {
+            var rc = 1
+            try {
+                Thread.sleep(400)
+                if (!Python.isStarted()) {
+                    append("error: Python is not running; start the bridge first")
+                } else {
+                    val py: PyObject = Python.getInstance()
+                        .getModule("tracker_provision")
+                    rc = if (useCurrent) {
+                        py.callAttr("provision_current", PortFactory(),
+                            nodeName, LogSink()).toInt()
+                    } else {
+                        py.callAttr("provision", PortFactory(), newKey,
+                            nodeName, LogSink()).toInt()
+                    }
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                UsbSerialBridgeService.resumeAfterSuspend()
+                flashBusy = false
+                val ok = rc == 0
+                main.post {
+                    busy = false
+                    bar.isIndeterminate = false
+                    bar.visibility = View.GONE
+                    val verdict = if (ok)
+                        "provisioned — the log shows the key fingerprint matched"
+                    else "FAILED — see the log"
                     Log.i(TAG, "result rc=$rc: $verdict")
                     statusLine.text = verdict
                     act.window.clearFlags(
