@@ -47,6 +47,7 @@ packages rather than recalled, because a wrong status-byte offset fails as a
 corrupt flash rather than as an error.
 """
 import hashlib
+import os
 import struct
 import sys
 import time
@@ -659,33 +660,62 @@ class PosixSerialPort(object):
 
 
 def open_port(path, baud=115200):
-    """pyserial when it is installed, the stdlib port when it is not.
+    """pyserial where it is installed, the stdlib port on POSIX without it.
 
-    pyserial first because that is the combination proven on hardware; the
-    stdlib path exists so a missing package cannot stop someone flashing a
-    board.
+    pyserial first because that is the combination proven on hardware, and it
+    is the ONLY transport on Windows: PosixSerialPort is termios/TIOCMBIS and
+    cannot exist there. A Windows operator without pyserial gets an
+    instruction rather than an ImportError from deep inside termios.
     """
     try:
         import serial       # noqa: F401
     except ImportError:
+        if os.name != "posix":
+            raise EspError(
+                "pyserial is required on Windows: pip install pyserial "
+                "(the built-in zero-dependency transport is POSIX-only)")
         return PosixSerialPort(path, baud)
     return PySerialPort(path, baud)
 
 
 def candidate_ports():
-    """Ports a board is plausibly on, newest first.
+    """Ports a board is plausibly on, Espressif/native-USB first.
 
-    Filtered on purpose: a bare enumeration lists 32 ttyS* legacy ports that
-    no RNode has ever been on, and presenting those as choices invites the
-    operator to flash the wrong thing.
+    pyserial's list_ports is the only cross-platform enumeration. Without it,
+    POSIX falls back to the ttyACM/ttyUSB glob; Windows has no fallback and
+    returns an empty list, which the web page turns into an install hint.
+    Legacy ttyS*/COM1 motherboard ports are filtered out: presenting them as
+    choices invites flashing the wrong thing.
     """
-    import glob
-    import os
-    out = []
-    for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
-        out.extend(glob.glob(pat))
-    out.sort(key=lambda p: (-os.path.getmtime(p), p))
-    return out
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        list_ports = None
+
+    if list_ports is not None:
+        out = []
+        for p in list_ports.comports():
+            dev = p.device or ""
+            if os.name == "posix":
+                if not (dev.startswith("/dev/ttyACM") or
+                        dev.startswith("/dev/ttyUSB")):
+                    continue
+            elif not dev.upper().startswith("COM"):
+                continue
+            rank = 0 if (p.vid == 0x303A and p.pid == 0x1001) else (
+                1 if p.vid else 2)
+            out.append((rank, dev))
+        out.sort()
+        return [dev for _rank, dev in out]
+
+    if os.name == "posix":
+        import glob
+        paths = []
+        for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
+            paths.extend(glob.glob(pat))
+        paths.sort(key=lambda p: (-os.path.getmtime(p), p))
+        return paths
+    return []
 
 
 class PySerialPort(object):

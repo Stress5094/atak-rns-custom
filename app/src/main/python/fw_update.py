@@ -19,9 +19,9 @@ whatever else is enabled.
 
 WHAT IS AND IS NOT IMPLEMENTED
 ------------------------------
-The USB path is implemented and proven on hardware (see esp_flash.py).
-The wireless paths are DECLARED here, with their policy and their costs, but
-they cannot work yet: the firmware has no OTA receiver.
+The USB path is implemented and proven on hardware (see esp_flash.py and
+firmware/FLASHING.md). The wireless paths are DECLARED here, with their policy
+and their costs, but they cannot work yet: the firmware has no OTA receiver.
 `esp_ota_ops.h` is included in Device.h only for
 `esp_ota_get_running_partition()` when hashing. Writing that receiver is the
 remaining work, and this module refuses those methods with that reason rather
@@ -30,10 +30,10 @@ than failing obscurely at transfer time.
 THE HASH TRAP APPLIES TO OTA TOO
 --------------------------------
 A board flashed without being handed its new image's hash boots with its radio
-off while reporting itself healthy -- see the hash notes in esp_flash.py.
-OTA changes the running image, so an OTA that does not also deliver the new
-hash produces exactly that failure, remotely, on a board you can no longer
-reach with a cable. The hash must be written BEFORE the boot partition is switched.
+off while reporting itself healthy -- see firmware/FLASHING.md. OTA changes the
+running image, so an OTA that does not also deliver the new hash produces
+exactly that failure, remotely, on a board you can no longer reach with a
+cable. The hash must be written BEFORE the boot partition is switched.
 """
 
 import os
