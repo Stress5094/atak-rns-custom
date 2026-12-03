@@ -159,10 +159,11 @@ class RnsMeshLink(MeshLink):
     uses, because it is the same `mesh.Mesh` code.
     """
 
-    def __init__(self, mesh, transport, on_frame=None):
+    def __init__(self, mesh, transport, on_frame=None, on_peer=None):
         self.mesh = mesh
         self.transport = transport
         self.on_frame = on_frame
+        self.on_peer = on_peer
 
     def send(self, frame):
         self.transport.send(self.mesh.wrap(frame))
@@ -183,6 +184,11 @@ class RnsMeshLink(MeshLink):
             return None            # already circulating
         if self.on_frame is not None:
             self.on_frame(inbound.frame)
+        if self.on_peer is not None:
+            # The peer bookkeeping wants the signal reading the transport
+            # captured for THIS frame, before the RNode cleared it.
+            self.on_peer(inbound, getattr(self.transport, "last_rssi", None),
+                         getattr(self.transport, "last_snr", None))
         return inbound.frame
 
 

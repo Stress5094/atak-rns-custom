@@ -21,7 +21,7 @@ _GATEWAY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 _PASSPHRASE_ENV = "RTAK_PASSPHRASE"
 
 
-def gateway_args(config):
+def gateway_args(config, mesh_status_path=None):
     """The tak_rns.py argv for a config dict, excluding the passphrase."""
     args = [
         "--host", str(config["host"]),
@@ -36,15 +36,18 @@ def gateway_args(config):
     ]
     if config.get("tls"):
         args.append("--tls")
+    if mesh_status_path:
+        args += ["--mesh-status", str(mesh_status_path)]
     return args
 
 
 class TakUplink(object):
     """One gateway child process: start, stop, and a live status."""
 
-    def __init__(self, python=None, script=None):
+    def __init__(self, python=None, script=None, mesh_status_path=None):
         self.python = python or os.environ.get("RTAK_GATEWAY_PYTHON", "python3")
         self.script = script or _GATEWAY_SCRIPT
+        self.mesh_status_path = mesh_status_path
         self._proc = None
         self._log = []
         self._config = {}
@@ -61,7 +64,8 @@ class TakUplink(object):
         # Unbuffered so the child's print() reaches the console log as it
         # happens rather than sitting in a block buffer until it exits.
         env["PYTHONUNBUFFERED"] = "1"
-        cmd = [self.python, self.script] + gateway_args(config)
+        cmd = [self.python, self.script] + gateway_args(
+            config, self.mesh_status_path)
         self._log = []
         self._config = dict(config)
         self._proc = subprocess.Popen(

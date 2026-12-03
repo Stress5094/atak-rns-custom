@@ -10,7 +10,10 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import cot_codec
 import mesh
+import peers
+import relay
 import tak_rns
 
 
@@ -43,6 +46,31 @@ class BuildMeshTest(unittest.TestCase):
     def test_no_epoch_path_starts_fresh(self):
         m = tak_rns.build_mesh("pass", "a1b2c3")
         self.assertEqual(m._counter, 0)
+
+
+class MeshViewTest(unittest.TestCase):
+    def test_hops_for_reads_the_frame_type(self):
+        beacon = bytes([(cot_codec.PROTOCOL_VERSION << 4) | cot_codec.T_BEACON])
+        self.assertEqual(tak_rns._hops_for(beacon), relay.HOPS_BEACON)
+        # a compact position frame (T_COMPACT) gets the position budget
+        compact = bytes([(cot_codec.PROTOCOL_VERSION << 4) | cot_codec.T_COMPACT])
+        self.assertEqual(tak_rns._hops_for(compact), relay.HOPS_POSITION)
+
+    def test_write_mesh_status_produces_a_node(self):
+        import json
+        pt = peers.PeerTable(connected_s=180.0, forget_s=600.0)
+        pt.note_frame("d4e5f6", rssi=-40, snr=12.5, direct=True, hops_away=1,
+                      epoch=1, link="lora", radio="rnode")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "mesh.json")
+            tak_rns._write_mesh_status(
+                path, {"node_id": "a1b2c3", "name": "GATEWAY",
+                       "callsign": "", "radios": ["rnode"]}, pt)
+            with open(path, encoding="utf-8") as f:
+                view = json.load(f)
+        self.assertEqual(len(view["nodes"]), 1)
+        self.assertEqual(view["nodes"][0]["node_id"], "d4e5f6")
+        self.assertIn("rnode", view["me"]["radios"])
 
 
 if __name__ == "__main__":

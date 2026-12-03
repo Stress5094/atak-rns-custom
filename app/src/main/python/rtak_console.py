@@ -51,7 +51,8 @@ class Console(settings_web.WebAdmin):
 
     def __init__(self, state_dir, port=8080, bind="127.0.0.1", log=None):
         super().__init__(state_dir, port=port, bind=bind, log=log)
-        self.uplink = tak_uplink.TakUplink()
+        self.uplink = tak_uplink.TakUplink(
+            mesh_status_path=os.path.join(state_dir, "mesh_status.json"))
 
     def page(self):
         return CONSOLE_PAGE
@@ -74,6 +75,8 @@ class Console(settings_web.WebAdmin):
             return self._tracker_node(body)
         if method == "GET" and path == "/api/uplink/status":
             return 200, self.uplink.status()
+        if method == "GET" and path == "/api/mesh":
+            return 200, self._mesh_view()
         if method == "POST" and path == "/api/uplink/start":
             ok, err = self.uplink.start(body or {})
             return (200, {"started": True}) if ok else (409, {"error": err})
@@ -81,6 +84,19 @@ class Console(settings_web.WebAdmin):
             ok, err = self.uplink.stop()
             return (200, {"stopped": True}) if ok else (409, {"error": err})
         return super().api(method, path, body)
+
+    def _mesh_view(self):
+        """The gateway's live mesh picture (mesh_view.build), read from the file
+        the gateway writes. Empty until the gateway is running and has heard
+        anything."""
+        import json
+        try:
+            with open(os.path.join(self.dir, "mesh_status.json"),
+                      encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"ok": False, "me": {}, "nodes": [], "lines": [],
+                    "probable": [], "kinds": []}
 
     # -- tracker board section -------------------------------------------------
 
@@ -270,6 +286,7 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
     <nav class="tabs">
       <button id="tab-boards" type="button" aria-pressed="true">Tracker boards</button>
       <button id="tab-uplink" type="button" aria-pressed="false">TAK uplink</button>
+      <button id="tab-mesh" type="button" aria-pressed="false">Mesh</button>
       <button id="tab-phones" type="button" aria-pressed="false">Phones</button>
     </nav>
 
@@ -370,6 +387,23 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
         </div>
         <div class="status" id="upstatus">not running</div>
         <div class="wrap" style="margin-top:10px"><pre id="uplog" style="max-height:200px"></pre></div>
+      </section>
+    </div>
+
+    <div id="mesh" hidden>
+      <section>
+        <h2>Mesh</h2>
+        <p class="muted">Who the gateway's radio hears, live &mdash; the same picture
+          as the app's Mesh tab. One row per node per radio, with the signal it was
+          last heard at and a good / weak / gone grade. Start the TAK uplink to read it.</p>
+        <div class="wrap"><table id="meshtable">
+          <thead><tr><th>Node</th><th>Radio</th><th>Link</th><th>Signal</th>
+            <th>Hops</th><th>Age</th><th>Grade</th></tr></thead>
+          <tbody id="meshrows">
+            <tr><td colspan="7" class="muted">Start the TAK uplink to see the mesh.</td></tr>
+          </tbody>
+        </table></div>
+        <p class="muted" id="meshnote"></p>
       </section>
     </div>
 
@@ -477,7 +511,7 @@ function fill(sel, items, empty) {
 }
 
 // -- tabs ------------------------------------------------------------------
-const TABS = ["boards", "uplink", "phones"];
+const TABS = ["boards", "uplink", "mesh", "phones"];
 function show(which) {
   TABS.forEach(t => {
     $("tab-" + t).setAttribute("aria-pressed", String(t === which));
@@ -486,6 +520,7 @@ function show(which) {
 }
 $("tab-boards").onclick = () => show("boards");
 $("tab-uplink").onclick = () => show("uplink");
+$("tab-mesh").onclick = () => show("mesh");
 $("tab-phones").onclick = () => show("phones");
 
 // -- TAK uplink ------------------------------------------------------------
@@ -527,6 +562,34 @@ $("up-stop").onclick = async () => {
   await api("/api/uplink/stop", {});
   uplinkStatus();
 };
+
+// -- mesh (the gateway's live peer picture) --------------------------------
+function gradeCls(g) { return g === "good" ? "good" : g === "weak" ? "warn" : "bad"; }
+
+async function meshStatus() {
+  const v = await api("/api/mesh");
+  const label = {}, hops = {};
+  (v.nodes || []).forEach(n => {
+    label[n.node_id] = n.label || n.node_id;
+    hops[n.node_id] = n.hops;
+  });
+  const rows = (v.lines || []).map(l => {
+    const node = label[l.node_id] || l.node_id;
+    const sig = (l.snr != null) ? (l.snr.toFixed(1) + " dB")
+              : (l.rssi != null ? (l.rssi + " dBm") : "—");
+    const age = (l.age_s != null) ? (Math.round(l.age_s) + " s") : "—";
+    return "<tr><td>" + esc(node) + "</td><td>" + esc(l.radio || "") +
+      "</td><td>" + (l.direct ? "direct" : "<span class='muted'>via mesh</span>") +
+      "</td><td class='key'>" + sig +
+      "</td><td>" + (hops[l.node_id] != null ? hops[l.node_id] : "—") +
+      "</td><td>" + age +
+      "</td><td class='" + gradeCls(l.grade) + "'>" + esc(l.grade) + "</td></tr>";
+  });
+  $("meshrows").innerHTML = rows.length ? rows.join("") :
+    "<tr><td colspan='7' class='muted'>No nodes heard yet.</td></tr>";
+  $("meshnote").textContent = (!rows.length && v.ok === false)
+    ? "Gateway not running, or it has not heard anything yet." : "";
+}
 
 // -- tracker boards --------------------------------------------------------
 async function bootBoards() {
@@ -750,8 +813,8 @@ $("cardBtn").addEventListener("click", async () => {
 
 if (!token) { $("locked").style.display = "block"; $("app").style.display = "none"; }
 else {
-  bootBoards(); refresh(); uplinkStatus();
-  setInterval(() => { pollBoards(); refresh(); uplinkStatus(); }, 1500);
+  bootBoards(); refresh(); uplinkStatus(); meshStatus();
+  setInterval(() => { pollBoards(); refresh(); uplinkStatus(); meshStatus(); }, 1500);
 }
 </script>
 </body>

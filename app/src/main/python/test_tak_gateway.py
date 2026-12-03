@@ -230,6 +230,16 @@ class RnsMeshLinkTest(unittest.TestCase):
         self.assertIsNone(link.on_packet(b"\x00" * 40))     # noise
         self.assertEqual(received, [])
 
+    def test_on_peer_called_for_a_peer_frame(self):
+        a = self._mesh("a1b2c3")
+        b = self._mesh("d4e5f6")
+        seen = []
+        link = tak_gateway.RnsMeshLink(
+            a, FakeTransport(),
+            on_peer=lambda inb, rssi, snr: seen.append(inb.origin))
+        link.on_packet(b.wrap(cot_codec.encode(position_cot())))
+        self.assertEqual(seen, [b.origin])
+
 
 if __name__ == "__main__":
     unittest.main()

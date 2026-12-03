@@ -16,9 +16,15 @@ directions). This module is the device half:
 
 import argparse
 import os
+import threading
+import time
 import xml.etree.ElementTree as ET
 
+import cot_codec
 import mesh
+import mesh_view
+import peers
+import relay
 import tak_gateway
 
 # The mesh's shared broadcast namespace, exactly as the phones and trackers use
@@ -63,6 +69,8 @@ class RnsTransport(object):
         from RNS.Interfaces.RNodeInterface import RNodeInterface
 
         self.on_sealed = on_sealed
+        self.last_rssi = None
+        self.last_snr = None
         RNS.Reticulum()
         config = {
             "name": "tak-gateway",
@@ -99,6 +107,11 @@ class RnsTransport(object):
         RNS.Packet(self._dest, sealed).send()
 
     def _on_packet(self, data, packet):
+        # The RNode clears its signal stats the moment this callback returns,
+        # so this is the only moment the current frame's reading exists. Filed
+        # with THIS frame, never with the one after it.
+        self.last_rssi = getattr(self._iface, "r_stat_rssi", None)
+        self.last_snr = getattr(self._iface, "r_stat_snr", None)
         if self.on_sealed is not None:
             self.on_sealed(data)
 
@@ -121,9 +134,57 @@ def _hello(node_id):
     return ET.tostring(root, encoding="utf-8")
 
 
+# The peer table's windows, matched to the mesh's beacon interval (peers.py
+# explains why: a refresh window shorter than the connected one drops a quiet
+# node out of every list on a cycle).
+BEACON_INTERVAL_S = 60.0
+PEER_CONNECTED_S = BEACON_INTERVAL_S * 3.0
+PEER_FORGET_S = 600.0
+
+
+def _hops_for(frame):
+    """The hop budget the sender stamped, read off the frame type.
+
+    The same mapping rns_bridge._hops_for uses: a relay spends one hop per
+    transmission, so a frame still carrying its full budget came first-hand.
+    """
+    kind = frame[0] & 0x0F
+    if kind == cot_codec.T_BEACON:
+        return relay.HOPS_BEACON
+    if kind in (cot_codec.T_ACK, cot_codec.T_PARTIAL):
+        return relay.HOPS_ONESHOT
+    if kind in cot_codec.COMPACT_KINDS:
+        return relay.HOPS_POSITION
+    return relay.HOPS_ONESHOT
+
+
+def _note_beacon(peer_table, node_hex, frame):
+    """A beacon carries the sender's name, callsign and neighbour digest on top
+    of the frame-level sighting note_frame already recorded."""
+    try:
+        b = cot_codec.decode_beacon(frame)
+        peer_table.note_beacon(node_hex, seq=b.seq, name=b.name,
+                               callsign=b.callsign, digest=b.digest)
+    except Exception:
+        pass
+
+
+def _write_mesh_status(path, me, peer_table):
+    """The Mesh-tab picture (mesh_view.build) as JSON, written atomically."""
+    import json
+    view = mesh_view.build(me, peer_table.snapshot(),
+                           connected_s=PEER_CONNECTED_S,
+                           beacon_interval_s=BEACON_INTERVAL_S,
+                           probable=peer_table.probable_pairs())
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(view, f)
+    os.replace(tmp, path)
+
+
 def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
           bandwidth_hz, txpower_dbm, spreading_factor, coding_rate,
-          epoch_path, duty, duty_link, on_frame=None):
+          epoch_path, duty, duty_link, on_frame=None, mesh_status_path=None):
     """Wire the two halves together and return the running gateway.
 
     `duty_link` is the airtime model for the mesh link (airtime.lora), reused
@@ -132,7 +193,6 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     """
     import airtime
     import eligibility
-    import relay
 
     server = tak_gateway.TakServer(host, port, tls=tls)
     server.connect()
@@ -144,10 +204,25 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
         duty_link,
     )
 
+    peer_table = peers.PeerTable(connected_s=PEER_CONNECTED_S,
+                                 forget_s=PEER_FORGET_S)
+
+    def _on_peer(inbound, rssi, snr):
+        node_hex = mesh.node_id_hex(inbound.origin)
+        budget = _hops_for(inbound.frame)
+        peer_table.note_frame(
+            node_hex, rssi=rssi, snr=snr, seq=inbound.seq,
+            direct=inbound.hops >= budget,
+            hops_away=max(1, budget - inbound.hops + 1),
+            epoch=inbound.epoch, link="lora", radio="rnode")
+        if inbound.frame and (inbound.frame[0] & 0x0F) == cot_codec.T_BEACON:
+            _note_beacon(peer_table, node_hex, inbound.frame)
+
     transport = RnsTransport(rnode_port, frequency_hz, bandwidth_hz,
                              txpower_dbm, spreading_factor, coding_rate)
     rns_link = tak_gateway.RnsMeshLink(
-        build_mesh(passphrase, node_id, epoch_path=epoch_path), transport)
+        build_mesh(passphrase, node_id, epoch_path=epoch_path), transport,
+        on_peer=_on_peer)
     gateway = tak_gateway.Gateway(server, rns_link, downlink)
 
     # The two callbacks close the loop: radio -> mesh link -> gateway (uplink),
@@ -155,6 +230,21 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     # default the Gateway calls). on_frame here is a hook for tests/logging.
     rns_link.on_frame = on_frame or gateway.on_mesh_frame
     transport.on_sealed = rns_link.on_packet
+
+    if mesh_status_path:
+        me = {"node_id": node_id, "name": "GATEWAY", "callsign": "",
+              "radios": ["rnode"]}
+
+        def _status_loop():
+            while True:
+                try:
+                    _write_mesh_status(mesh_status_path, me, peer_table)
+                except Exception:
+                    pass
+                time.sleep(2.0)
+
+        threading.Thread(target=_status_loop, name="mesh-status",
+                         daemon=True).start()
     return gateway
 
 
@@ -179,6 +269,8 @@ def main(argv=None):
     ap.add_argument("--epoch-path", default=os.path.expanduser("~/.atakrns_mesh_epoch"))
     ap.add_argument("--duty", type=float, default=0.05,
                     help="share of the channel the downlink may spend (default 5%%)")
+    ap.add_argument("--mesh-status", default=None,
+                    help="write the live mesh view (like the app's Mesh tab) to this path")
     a = ap.parse_args(argv)
 
     if not a.passphrase:
@@ -188,7 +280,8 @@ def main(argv=None):
     link = airtime.lora(lambda: 0, fallback_bps=3125)   # bitrate from the radio
     gateway = serve(a.host, a.port, a.tls, a.passphrase, a.node_id,
                     a.rnode_port, a.frequency_hz, a.bandwidth_hz, a.txpower_dbm,
-                    a.spreading_factor, a.coding_rate, a.epoch_path, a.duty, link)
+                    a.spreading_factor, a.coding_rate, a.epoch_path, a.duty, link,
+                    mesh_status_path=a.mesh_status)
 
     print("tak gateway up: mesh <-> %s:%d (uplink free, downlink %d%% duty)"
           % (a.host, a.port, a.duty * 100), flush=True)
