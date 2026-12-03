@@ -440,5 +440,33 @@ class NoAutomaticUndoTest(Base):
         self.assertEqual(self.radio.settings["lora_freq_mhz"], "915.000")
 
 
+class TestAtomicStateWrites(unittest.TestCase):
+    def test_concurrent_saves_keep_every_temp_file_their_own(self):
+        # A phone has more than one thread that can save: a receive, a tick,
+        # and the operator's own action. With one fixed ".tmp" name the second
+        # rename finds the file already moved and fails with FileNotFoundError
+        # (this is what failed on CI), so each save gets its own name.
+        import threading
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "Pixel 7.json")
+            errors = []
+
+            def save(n):
+                try:
+                    for _ in range(50):
+                        ss._write_json(path, {"n": n})
+                except Exception as e:  # noqa: BLE001 -- reported below
+                    errors.append(e)
+
+            threads = [threading.Thread(target=save, args=(n,)) for n in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            with open(path) as f:
+                self.assertIn("n", json.load(f))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,10 +64,14 @@ puts everything on one local console.
   tests, the privacy checker and its allow list are restored, and the
   unpushed history was rewritten to remove local build paths. See
   `tools/privacy_check.sh`.
+- State files now use a unique temporary name per write, so two threads saving
+  the same phone cannot rename each other's file away. The old fixed `.tmp`
+  name produced a CI-only `FileNotFoundError` while the settings page test
+  was saving a phone's PIN.
 
 ### Verification
 
-- 2,511 desktop tests pass on the Python 3.9 the phone runs.
+- 2,513 desktop tests pass on the Python 3.9 the phone runs.
 - Every push builds the debug APK; the latest `tests` run built
   `app-debug-apk` successfully.
 - The `console-exe` workflow builds `RTAKConsole.exe` on Windows and runs its

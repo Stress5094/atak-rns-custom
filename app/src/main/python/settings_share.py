@@ -56,6 +56,7 @@ import hashlib
 import hmac
 import json
 import os
+import tempfile
 import time
 import zlib
 
@@ -169,13 +170,22 @@ def _raw_public(key):
 
 def _write_json(path, obj):
     """Atomic: a half-written state file would lose the PIN and the trust
-    list together."""
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(obj, f, indent=1, sort_keys=True)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    list together. The temp name must also be unique per call: two threads
+    saving the same phone otherwise rename each other's file away, and the
+    second os.replace fails with FileNotFoundError (seen on CI)."""
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".",
+                               dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(obj, f, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 class HostKeys(object):
