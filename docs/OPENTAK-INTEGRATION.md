@@ -45,9 +45,11 @@ so the same rules the rest of the project uses apply, unchanged:
 
 1. **Loop prevention.** A CoT event that arrived *from* the mesh is never
    re-injected into it. Tracked by source UID / mesh origin.
-2. **Type filter.** Only what the mesh already carries is encoded — the
-   compact encoder (`cot_codec.encode_compact`) refuses or falls back exactly
-   as it does for the app's own traffic.
+2. **Type filter.** Only what the mesh itself carries goes down: keepalives
+   (`t-x-c-t` / `rns-bridge-ping`), chat receipts (`b-t-f-d` / `b-t-f-r`) and
+   null-island positions are dropped, exactly as `TxPolicy` drops them for what
+   RNodes send each other. Reuses `tx_policy`'s constants and
+   `cot_codec.summarize`, so there is one definition of "what the mesh carries".
 3. **Airtime gate.** `eligibility` caps a transmission in *time*; a frame over
    the link's budget is refused with a reason, not truncated.
 4. **Duty budget.** The downlink draws against the same token bucket as
