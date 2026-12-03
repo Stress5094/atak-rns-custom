@@ -400,6 +400,17 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
           directly, the outer ring via a relay. Line colour is the link: blue LoRa,
           orange FM, teal Meshtastic, green WiFi; solid direct, dashed via mesh.</p>
         <div id="meshsgv"></div>
+        <div class="row" id="meshlegend" style="margin-top:10px;font-family:var(--font-m);font-size:12px;gap:16px">
+          <span><b style="color:#2563eb">&#9473;</b> LoRa</span>
+          <span><b style="color:#ea580c">&#9473;</b> FM</span>
+          <span><b style="color:#0891b2">&#9473;</b> Meshtastic</span>
+          <span><b style="color:#16a34a">&#9473;</b> WiFi</span>
+          <span style="color:var(--fg-3)">&#8943; via relay</span>
+          <span><b style="color:#16a34a">&#9679;</b> good</span>
+          <span><b style="color:#f59e0b">&#9679;</b> weak</span>
+          <span><b style="color:#ef4444">&#9679;</b> gone</span>
+          <span><b style="color:#7c3aed">&#9679;</b> gateway</span>
+        </div>
         <div class="wrap" style="margin-top:14px"><table id="meshtable">
           <thead><tr><th>Node</th><th>Radio</th><th>Link</th><th>Signal</th>
             <th>Hops</th><th>Age</th><th>Grade</th></tr></thead>
@@ -570,7 +581,7 @@ $("up-stop").onclick = async () => {
 // -- mesh (the gateway's live peer picture) --------------------------------
 function gradeCls(g) { return g === "good" ? "good" : g === "weak" ? "warn" : "bad"; }
 
-const RADIO_COLOR = {rnode: "#4f7cff", meshtastic: "#2aa198", fm: "#e08a52", wifi: "#7cc49c"};
+const RADIO_COLOR = {rnode: "#2563eb", meshtastic: "#0891b2", fm: "#ea580c", wifi: "#16a34a"};
 const RADIO_LABEL = {rnode: "LoRa", meshtastic: "Meshtastic", fm: "FM", wifi: "WiFi"};
 
 function drawMesh(v) {
@@ -607,21 +618,22 @@ function drawMesh(v) {
     const col = RADIO_COLOR[l.radio] || "#888";
     const dash = l.direct ? "" : ' stroke-dasharray="6 4"';
     parts.push('<line x1="' + cx + '" y1="' + cy + '" x2="' + P[0] + '" y2="' + P[1] +
-      '" stroke="' + col + '" stroke-width="2"' + dash + ' opacity="0.85"/>');
+      '" stroke="' + col + '" stroke-width="3.5" stroke-linecap="round"' + dash + ' opacity="0.95"/>');
   });
 
   // Node dots coloured by grade, with their label.
-  const fill = {good: "var(--go)", weak: "var(--hold)", gone: "var(--block)"};
+  const fill = {good: "#16a34a", weak: "#f59e0b", gone: "#ef4444"};
   nodes.forEach(n => {
     const P = pos[n.node_id]; if (!P) return;
-    parts.push('<circle cx="' + P[0] + '" cy="' + P[1] + '" r="9" fill="' + (fill[n.grade] || "var(--fg-3)") + '"/>');
+    parts.push('<circle cx="' + P[0] + '" cy="' + P[1] + '" r="11" fill="' + (fill[n.grade] || "#6b7280") +
+      '" stroke="var(--card)" stroke-width="3"/>');
     const lbl = (n.label || n.node_id) + (n.hops > 1 ? " (" + n.hops + " hops)" : "");
-    parts.push('<text x="' + P[0] + '" y="' + (P[1] - 14) + '" text-anchor="middle" font-size="11" fill="var(--fg)">' + esc(lbl) + '</text>');
+    parts.push('<text x="' + P[0] + '" y="' + (P[1] - 17) + '" text-anchor="middle" font-size="12" font-weight="600" fill="var(--fg)">' + esc(lbl) + '</text>');
   });
 
   // The gateway itself, at the centre.
-  parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="12" fill="var(--accent)"/>');
-  parts.push('<text x="' + cx + '" y="' + (cy + 28) + '" text-anchor="middle" font-size="11" fill="var(--fg)">' +
+  parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="14" fill="#7c3aed" stroke="var(--card)" stroke-width="3"/>');
+  parts.push('<text x="' + cx + '" y="' + (cy + 32) + '" text-anchor="middle" font-size="12" font-weight="600" fill="var(--fg)">' +
     esc((v.me && v.me.label) || "gateway") + '</text>');
   parts.push('</svg>');
   $("meshsgv").innerHTML = parts.join("");
