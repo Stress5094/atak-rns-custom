@@ -157,6 +157,34 @@ class GatewayTest(unittest.TestCase):
         self.assertIsNone(gw.on_mesh_frame(beacon))
         self.assertEqual(sock.sent, b"")
 
+    def test_downlink_type_filter(self):
+        # The downlink carries only what the mesh itself carries: the same
+        # drops TxPolicy makes for what RNodes send each other.
+        def ev(uid, cot_type, lat="12.3", lon="-98.7"):
+            root = ET.Element("event", {
+                "version": "2.0", "uid": uid, "type": cot_type,
+                "time": "2026-01-01T00:00:00Z", "start": "2026-01-01T00:00:00Z",
+                "stale": "2026-01-01T01:00:00Z", "how": "m-g",
+            })
+            ET.SubElement(root, "point", {"lat": lat, "lon": lon, "hae": "0",
+                                          "ce": "10", "le": "10"})
+            return ET.tostring(root, encoding="utf-8")
+
+        mesh = FakeMesh()
+        gw = tak_gateway.Gateway(tak_gateway.TakServer("h", 1, sock=FakeSocket()),
+                                 mesh, lora_downlink())
+        # keepalives and chat receipts are never on the mesh
+        self.assertFalse(gw.on_server_event(ev("X", "t-x-c-t")).ok)
+        self.assertFalse(gw.on_server_event(ev("X", "b-t-f-d")).ok)
+        self.assertFalse(gw.on_server_event(ev("X", "b-t-f-r")).ok)
+        # a null-island position is not a position at all
+        self.assertFalse(gw.on_server_event(
+            ev("X", "a-f-G-U-C", "0", "0")).ok)
+        self.assertEqual(mesh.sent, [])
+        # a real position still goes through
+        self.assertTrue(gw.on_server_event(ev("X", "a-f-G-U-C")).ok)
+        self.assertEqual(len(mesh.sent), 1)
+
 
 class RnsMeshLinkTest(unittest.TestCase):
     def _mesh(self, node_id):

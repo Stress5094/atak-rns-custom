@@ -10,11 +10,14 @@ Uplink never transmits, so it cannot waste mesh airtime or create loops. The
 downlink is the direction that matters, and it applies the project's existing
 rules unchanged -- see docs/OPENTAK-INTEGRATION.md:
 
-  1. loop prevention -- an event whose uid came from the mesh is never
+  1. type filter -- only what the mesh itself carries goes down: keepalives,
+     chat receipts and null-island positions are dropped exactly as TxPolicy
+     drops them for what RNodes send each other
+  2. loop prevention -- an event whose uid came from the mesh is never
      re-injected into it
-  2. the eligibility gate -- a frame over the link's airtime budget is refused
+  3. the eligibility gate -- a frame over the link's airtime budget is refused
      with a reason, not truncated
-  3. the duty budget -- the downlink draws the same token bucket as cross-link
+  4. the duty budget -- the downlink draws the same token bucket as cross-link
      forwarding, so a burst of server CoT throttles instead of hogging the
      channel
 
@@ -30,6 +33,7 @@ import xml.etree.ElementTree as ET
 import cot_codec
 import eligibility
 import relay
+import tx_policy
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +222,9 @@ class Gateway(object):
         """
         if isinstance(xml, str):
             xml = xml.encode("utf-8")
+        refusal = _mesh_refusal(xml)
+        if refusal is not None:
+            return Decision(False, refusal)
         uid = _event_uid(xml)
         try:
             frame = cot_codec.encode(xml)
@@ -228,6 +235,28 @@ class Gateway(object):
         if decision.ok:
             self.mesh.send(frame)
         return decision
+
+
+def _mesh_refusal(xml):
+    """Why a CoT event from the server must not go onto the mesh, or None.
+
+    The downlink carries only what the mesh itself carries: the same drops
+    TxPolicy applies to what RNodes send each other -- keepalives, chat
+    receipts and null-island positions -- are applied here, so a TAK server
+    cannot push onto the mesh anything the mesh would never have carried.
+    """
+    try:
+        summary = cot_codec.summarize(xml)
+    except cot_codec.CotCodecError:
+        return "unparseable"
+    if (summary.uid == tx_policy.KEEPALIVE_UID
+            or summary.type == tx_policy.KEEPALIVE_TYPE):
+        return "keepalive"
+    if summary.type in tx_policy.CHAT_RECEIPT_TYPES:
+        return "chat receipt"
+    if tx_policy.is_null_island(summary.lat, summary.lon):
+        return "null island position"
+    return None
 
 
 def _event_uid(xml):
