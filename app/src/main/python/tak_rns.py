@@ -58,6 +58,7 @@ class RnsTransport(object):
     def __init__(self, port, frequency_hz, bandwidth_hz, txpower_dbm,
                  spreading_factor, coding_rate, on_sealed=None):
         import RNS                                            # device-only
+        from RNS.Interfaces.Interface import Interface
         from RNS.Interfaces.RNodeInterface import RNodeInterface
 
         self.on_sealed = on_sealed
@@ -72,10 +73,17 @@ class RnsTransport(object):
             "codingrate": str(coding_rate),
         }
         self._iface = RNodeInterface(RNS.Transport, config)
-        # RNS's inbound path reads ifac_size to size the IFAC header; this
-        # RNodeInterface build leaves it unset, which made every inbound packet
-        # crash in Transport.preprocess_inbound. rns_bridge sets it explicitly.
+        # Building the interface by hand bypasses Reticulum's config-file
+        # interface_post_init(), which is what normally sets these. Without
+        # them OUTBOUND silently skips the interface (OUT defaults False) and
+        # the inbound path crashes on the unset ifac_size. The full list is
+        # what rns_bridge sets, one-for-one.
+        self._iface.OUT = True
+        self._iface.IN = True
+        self._iface.mode = Interface.MODE_FULL
         self._iface.ifac_size = RNodeInterface.DEFAULT_IFAC_SIZE
+        RNS.Transport.add_interface(self._iface)
+        self._iface.final_init()
         self._dest = RNS.Destination(None, RNS.Destination.IN,
                                      RNS.Destination.PLAIN, APP_NAME, *ASPECTS)
         self._dest.set_packet_callback(self._on_packet)
