@@ -207,6 +207,40 @@ class SettingsServerTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("No server running", err)
 
+    def test_the_admin_channel_also_works_over_loopback_tcp(self):
+        # CPython on Windows has no AF_UNIX, so the Windows console uses a
+        # loopback port plus a random token. Force that path here to exercise
+        # it on Linux.
+        import socket
+        self.start(admin_tcp=True, web_port=None)
+        info_path = os.path.join(self.state, "control.json")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "control.sock")))
+        with open(info_path) as f:
+            info = json.load(f)
+        self.assertGreater(info["port"], 0)
+        self.assertEqual(len(info["token"]), 32)
+
+        out = srv.call(self.state, {"cmd": "status"})
+        self.assertEqual(out["name"], "Team server")
+
+        # A caller that does not know the token gets an error, not the roster.
+        s = socket.create_connection(("127.0.0.1", info["port"]), timeout=5)
+        try:
+            s.sendall(b'{"cmd": "status"}\n')
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            s.close()
+        self.assertIn("Bad admin token", json.loads(data)["error"])
+
+        self.server.stop()
+        self.server = None
+        self.assertFalse(os.path.exists(info_path))
+
     def test_kotlins_copy_of_the_server_code_prefix_matches(self):
         # The scanner hands Kotlin a string; Kotlin decides from this prefix
         # whether it is a server to add or settings to approve. A drift is

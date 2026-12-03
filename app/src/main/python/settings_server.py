@@ -17,7 +17,9 @@ Linux service with an admin command line.
 
 The admin commands talk to the running server over a Unix socket in the state
 directory (owner-only), so administering it needs a login on this machine --
-there is no admin port on the network to secure.
+there is no admin port on the network to secure. Windows has no AF_UNIX in
+CPython, so there the channel is a loopback TCP port plus a random per-run
+token in the same owner-only state directory.
 
 WHAT IT KEEPS (in --state, mode 0700):
   host_key.json  the server's signing key. This file IS the server: lose it
@@ -42,8 +44,10 @@ phones add the server from its code (`card`), scanned or typed.
 import argparse
 import contextlib
 import getpass
+import hmac
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -56,6 +60,24 @@ import settings_net as sn
 import settings_share as ss
 
 SERVER_PING_S = 60
+
+# The admin channel. Unix uses a socket file; Windows uses loopback TCP and
+# publishes the ephemeral port plus a random token in control.json.
+CONTROL_SOCKET = "control.sock"
+CONTROL_JSON = "control.json"
+
+
+def _admin_over_tcp(explicit=None):
+    """True when the admin channel cannot be a Unix socket.
+
+    CPython on Windows does not expose AF_UNIX, so the frozen Windows console
+    uses loopback TCP instead. RTAK_ADMIN_TCP=1 forces the same path on Unix,
+    which is how the tests exercise it."""
+    if explicit is not None:
+        return bool(explicit)
+    return os.name == "nt" or os.environ.get("RTAK_ADMIN_TCP") == "1"
+
+
 # What a server copy holds: this file and what it imports (server/package.sh,
 # and a test runs the server from these alone).
 SERVER_FILES = ("settings_server.py", "settings_net.py", "settings_share.py", "settings_web.py",
@@ -110,8 +132,12 @@ class Server(object):
     """A HostServer with its state on disk and an admin socket."""
 
     def __init__(self, state_dir, name=None, port=sn.HOST_PORT, bind_addr="",
-                 lan=False, open_=False, ping_s=SERVER_PING_S, log=None, web_port=None):
+                 lan=False, open_=False, ping_s=SERVER_PING_S, log=None, web_port=None,
+                 admin_tcp=None):
         self.dir = state_dir
+        self._admin_tcp = _admin_over_tcp(admin_tcp)
+        self._control_token = None
+        self._control_port = None
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         os.chmod(state_dir, 0o700)
         self._log = log or _log
@@ -157,11 +183,25 @@ class Server(object):
 
     @property
     def control_path(self):
-        return os.path.join(self.dir, "control.sock")
+        return os.path.join(self.dir, CONTROL_SOCKET)
 
-    def start(self):
-        # The admin socket first: a failure there must not leave the phones'
-        # port open with nobody able to administer it.
+    @property
+    def control_json(self):
+        return os.path.join(self.dir, CONTROL_JSON)
+
+    def _control_bind(self):
+        """A bound, not yet listening, admin socket for this platform."""
+        if self._admin_tcp:
+            try:
+                os.unlink(self.control_json)
+            except OSError:
+                pass
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", 0))
+            self._control_port = s.getsockname()[1]
+            self._control_token = secrets.token_hex(16)
+            return s
         if os.path.exists(self.control_path):
             os.unlink(self.control_path)
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -171,13 +211,39 @@ class Server(object):
                 s.bind(path)
         finally:
             os.umask(old)
-        # Listen as soon as the socket file exists: the file is how the command
-        # line knows a server is running, and between bind() and listen() a
-        # connection is refused -- "No server running" from a server that is.
-        # Seen on a CI runner. Early callers wait in the backlog until the
-        # admin thread below starts accepting.
+        return s
+
+    def _write_control_json(self):
+        """Publish the loopback port and token after listen(). A caller that
+        sees the file can connect immediately; on Unix the socket file's
+        existence plays the same role."""
+        path = self.control_json
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"port": self._control_port,
+                           "token": self._control_token}, f)
+            os.replace(tmp, path)
+        finally:
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+
+    def start(self):
+        # The admin channel first: a failure there must not leave the phones'
+        # port open with nobody able to administer it.
+        s = self._control_bind()
+        # Listen as soon as the address exists: the socket file (Unix) or
+        # control.json (Windows) is how the command line knows a server is
+        # running, and between bind() and listen() a connection is refused --
+        # "No server running" from a server that is. Seen on a CI runner.
+        # Early callers wait in the backlog until the admin thread accepts.
         s.listen(4)
         s.settimeout(1.0)
+        if self._admin_tcp:
+            self._write_control_json()
         if self.web is not None:
             self.web.start()       # before the phones' port too: same reason
         self.net.start()
@@ -198,10 +264,11 @@ class Server(object):
         self.net.stop()
         if self._control:
             self._control.close()
-            try:
-                os.unlink(self.control_path)
-            except OSError:
-                pass
+            for path in (self.control_path, self.control_json):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
         self.save()
 
     def _control_loop(self):
@@ -224,7 +291,14 @@ class Server(object):
                     break
                 buf += chunk
             try:
-                out = self.command(json.loads(buf.decode("utf-8")))
+                req = json.loads(buf.decode("utf-8"))
+                if not isinstance(req, dict):
+                    raise ss.Refused("Bad request")
+                if self._control_token is not None:
+                    given = req.pop("__token__", "")
+                    if not hmac.compare_digest(str(given), self._control_token):
+                        raise ss.Refused("Bad admin token")
+                out = self.command(req)
             except ss.Refused as e:
                 out = {"error": str(e)}
             except Exception as e:  # noqa: BLE001 -- said to the admin, not fatal
@@ -319,12 +393,29 @@ def _socket_path(path):
 
 def call(state_dir, req, timeout=10.0):
     """One admin command to the running server."""
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    try:
-        with _socket_path(os.path.join(state_dir, "control.sock")) as path:
-            s.connect(path)
-    except OSError:
+    # Which channel is in use is decided by the file the server leaves behind:
+    # a Unix socket, or control.json for the Windows loopback port.
+    info_path = os.path.join(state_dir, CONTROL_JSON)
+    if os.path.exists(info_path):
+        try:
+            with open(info_path, encoding="utf-8") as f:
+                info = json.load(f)
+            s = socket.create_connection(("127.0.0.1", int(info["port"])),
+                                         timeout=timeout)
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ss.Refused("No server running with state in %s" % state_dir)
+        req = dict(req)
+        req["__token__"] = info.get("token", "")
+    elif hasattr(socket, "AF_UNIX"):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        try:
+            with _socket_path(os.path.join(state_dir, CONTROL_SOCKET)) as path:
+                s.connect(path)
+        except OSError:
+            s.close()
+            raise ss.Refused("No server running with state in %s" % state_dir)
+    else:
         raise ss.Refused("No server running with state in %s" % state_dir)
     try:
         s.sendall(json.dumps(req).encode("utf-8") + b"\n")
