@@ -263,6 +263,8 @@ legend { font-size:13px; color:var(--muted); padding:0 4px }
 pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
           max-height:260px; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace,monospace;
           margin:0 }
+#meshsgv svg { width:100%; height:auto; max-height:420px; display:block;
+          background:var(--card); border:1px solid var(--line); border-radius:10px }
 .warnbox { background:var(--bg); border:1px solid var(--warn); color:var(--warn);
            padding:10px 12px; border-radius:8px; margin-top:12px; display:none }
 </style>
@@ -394,9 +396,11 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
       <section>
         <h2>Mesh</h2>
         <p class="muted">Who the gateway's radio hears, live &mdash; the same picture
-          as the app's Mesh tab. One row per node per radio, with the signal it was
-          last heard at and a good / weak / gone grade. Start the TAK uplink to read it.</p>
-        <div class="wrap"><table id="meshtable">
+          as the app's Mesh tab. The centre is the gateway; the inner ring is heard
+          directly, the outer ring via a relay. Line colour is the link: blue LoRa,
+          orange FM, teal Meshtastic, green WiFi; solid direct, dashed via mesh.</p>
+        <div id="meshsgv"></div>
+        <div class="wrap" style="margin-top:14px"><table id="meshtable">
           <thead><tr><th>Node</th><th>Radio</th><th>Link</th><th>Signal</th>
             <th>Hops</th><th>Age</th><th>Grade</th></tr></thead>
           <tbody id="meshrows">
@@ -566,8 +570,66 @@ $("up-stop").onclick = async () => {
 // -- mesh (the gateway's live peer picture) --------------------------------
 function gradeCls(g) { return g === "good" ? "good" : g === "weak" ? "warn" : "bad"; }
 
+const RADIO_COLOR = {rnode: "#4f7cff", meshtastic: "#2aa198", fm: "#e08a52", wifi: "#7cc49c"};
+const RADIO_LABEL = {rnode: "LoRa", meshtastic: "Meshtastic", fm: "FM", wifi: "WiFi"};
+
+function drawMesh(v) {
+  const W = 640, H = 400, cx = W / 2, cy = H / 2;
+  const RING = {1: 120, 2: 175};
+  const nodes = v.nodes || [], lines = v.lines || [], probable = v.probable || [];
+
+  // Place peers by ring: inner = heard directly, outer = via a relay.
+  const byRing = {1: [], 2: []};
+  nodes.forEach(n => (byRing[n.ring] || byRing[2]).push(n));
+  const pos = {};
+  Object.keys(byRing).forEach(r => {
+    const list = byRing[r], R = RING[r] || 175;
+    list.forEach((n, i) => {
+      const a = (2 * Math.PI * i / Math.max(1, list.length)) - Math.PI / 2;
+      pos[n.node_id] = [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+    });
+  });
+
+  const parts = ['<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
+  parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + RING[1] + '" fill="none" stroke="var(--line)" stroke-dasharray="3 5"/>');
+  parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + RING[2] + '" fill="none" stroke="var(--line)" stroke-dasharray="3 5"/>');
+
+  // Faint lines between nodes one of them claims to hear (the app's "probable").
+  probable.forEach(p => {
+    const A = pos[p.a], B = pos[p.b];
+    if (A && B) parts.push('<line x1="' + A[0] + '" y1="' + A[1] + '" x2="' + B[0] + '" y2="' + B[1] +
+      '" stroke="var(--fg-3)" stroke-width="1" stroke-dasharray="2 4" opacity="0.5"/>');
+  });
+
+  // Line from the gateway to each peer, coloured by the radio it was heard on.
+  lines.forEach(l => {
+    const P = pos[l.node_id]; if (!P) return;
+    const col = RADIO_COLOR[l.radio] || "#888";
+    const dash = l.direct ? "" : ' stroke-dasharray="6 4"';
+    parts.push('<line x1="' + cx + '" y1="' + cy + '" x2="' + P[0] + '" y2="' + P[1] +
+      '" stroke="' + col + '" stroke-width="2"' + dash + ' opacity="0.85"/>');
+  });
+
+  // Node dots coloured by grade, with their label.
+  const fill = {good: "var(--go)", weak: "var(--hold)", gone: "var(--block)"};
+  nodes.forEach(n => {
+    const P = pos[n.node_id]; if (!P) return;
+    parts.push('<circle cx="' + P[0] + '" cy="' + P[1] + '" r="9" fill="' + (fill[n.grade] || "var(--fg-3)") + '"/>');
+    const lbl = (n.label || n.node_id) + (n.hops > 1 ? " (" + n.hops + " hops)" : "");
+    parts.push('<text x="' + P[0] + '" y="' + (P[1] - 14) + '" text-anchor="middle" font-size="11" fill="var(--fg)">' + esc(lbl) + '</text>');
+  });
+
+  // The gateway itself, at the centre.
+  parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="12" fill="var(--accent)"/>');
+  parts.push('<text x="' + cx + '" y="' + (cy + 28) + '" text-anchor="middle" font-size="11" fill="var(--fg)">' +
+    esc((v.me && v.me.label) || "gateway") + '</text>');
+  parts.push('</svg>');
+  $("meshsgv").innerHTML = parts.join("");
+}
+
 async function meshStatus() {
   const v = await api("/api/mesh");
+  drawMesh(v);
   const label = {}, hops = {};
   (v.nodes || []).forEach(n => {
     label[n.node_id] = n.label || n.node_id;
@@ -578,7 +640,7 @@ async function meshStatus() {
     const sig = (l.snr != null) ? (l.snr.toFixed(1) + " dB")
               : (l.rssi != null ? (l.rssi + " dBm") : "—");
     const age = (l.age_s != null) ? (Math.round(l.age_s) + " s") : "—";
-    return "<tr><td>" + esc(node) + "</td><td>" + esc(l.radio || "") +
+    return "<tr><td>" + esc(node) + "</td><td>" + esc(RADIO_LABEL[l.radio] || l.radio || "") +
       "</td><td>" + (l.direct ? "direct" : "<span class='muted'>via mesh</span>") +
       "</td><td class='key'>" + sig +
       "</td><td>" + (hops[l.node_id] != null ? hops[l.node_id] : "—") +
