@@ -1,0 +1,76 @@
+# Builds RTAKConsole.exe whenever the console can have changed.
+#
+# The console is Python, so a change to rtak_console.py, the settings server,
+# the flasher tools or the bundled firmware changes what the exe must contain.
+# Building here means the answer to "does it still compile on Windows?" is a
+# run, not a memory of one -- the same reason tests.yml builds the APK.
+#
+# The exe is an artifact, not a release. Tags still publish only the APK; this
+# keeps the console's Windows build available for anyone who needs it.
+name: console-exe
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'app/src/main/python/**'
+      - 'app/src/main/assets/firmware/**'
+      - 'tracker/rtak-mesh-relay/tools/**'
+      - 'tools/console_exe/**'
+      - '.github/workflows/console-exe.yml'
+  pull_request:
+    paths:
+      - 'app/src/main/python/**'
+      - 'app/src/main/assets/firmware/**'
+      - 'tracker/rtak-mesh-relay/tools/**'
+      - 'tools/console_exe/**'
+      - '.github/workflows/console-exe.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: console-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-exe:
+    name: Build RTAKConsole.exe (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # PyInstaller and cryptography both publish Windows wheels for this
+      # interpreter. 3.11 is a build choice only: the console code still has
+      # to run on the phone's 3.9, which tests.yml enforces.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # The same script a person runs locally. -NoVenv uses the runner's
+      # interpreter; the script still installs its own dependencies.
+      # Naming the interpreter explicitly matters: the Windows runners also
+      # have a `py` launcher that can point at a different Python.
+      - name: Build the exe
+        shell: pwsh
+        run: .\tools\console_exe\build_console_exe.ps1 -NoVenv -Python python
+
+      # build_console_exe.ps1 runs this as part of the build, but keeping it
+      # as its own step makes a failure obvious in the log.
+      - name: Bundle selftest
+        shell: pwsh
+        run: .\tools\console_exe\dist\RTAKConsole.exe --selftest
+
+      - name: Record the build
+        shell: pwsh
+        run: |
+          $f = Get-Item .\tools\console_exe\dist\RTAKConsole.exe
+          "RTAKConsole.exe: {0:N1} MB" -f ($f.Length / 1MB) |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Keep the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: RTAKConsole-windows
+          path: tools/console_exe/dist/RTAKConsole.exe
+          if-no-files-found: error

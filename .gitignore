@@ -10,6 +10,10 @@ __pycache__/
 *.pyc
 .venv/
 
+# Built by tools/console_exe/build_console_exe.ps1.
+tools/console_exe/dist/
+tools/console_exe/.venv-console-exe/
+
 *.wav
 
 # Signing keys. The release key lives in a GitHub secret and on the owner's

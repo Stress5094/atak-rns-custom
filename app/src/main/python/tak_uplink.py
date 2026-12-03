@@ -13,8 +13,12 @@ import threading
 
 # The gateway script, next to this module. Run as `python tak_rns.py`, its own
 # directory is sys.path[0], so its imports (mesh, tak_gateway, ...) resolve.
-_GATEWAY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               "tak_rns.py")
+# A frozen console (tools/console_exe) overrides this because its modules are
+# inside the exe; the bundled copy is extracted under gateway/ and named by
+# the launcher in RTAK_GATEWAY_SCRIPT.
+_GATEWAY_SCRIPT = (os.environ.get("RTAK_GATEWAY_SCRIPT")
+                   or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "tak_rns.py"))
 
 # The mesh passphrase travels to the child over an environment variable rather
 # than the command line, so it does not show up in `ps`.
