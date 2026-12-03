@@ -193,9 +193,17 @@ class Gateway(object):
     def on_mesh_frame(self, frame):
         """Uplink: a frame from the mesh becomes CoT XML and goes to the server.
 
-        Also records the event's uid so it can never be sent back down.
+        Also records the event's uid so it can never be sent back down. Frames
+        that are not CoT (beacons, acks, fragments, reliable wrappers) are
+        skipped -- the mesh carries far more than CoT, and the codec refuses
+        them the same way it refuses anything it does not understand.
         """
-        xml = cot_codec.decode(frame)
+        if not frame:
+            return None
+        try:
+            xml = cot_codec.decode(frame)
+        except cot_codec.CotCodecError:
+            return None            # beacon / ack / fragment, not CoT
         uid = _event_uid(xml)
         if uid:
             self.downlink.seen.add(uid)

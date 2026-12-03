@@ -147,6 +147,16 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("mesh", decision.reason)
         self.assertEqual(mesh.sent, [])
 
+    def test_uplink_skips_non_cot_frames(self):
+        # A beacon (T_BEACON) is not CoT; the codec refuses it, and the gateway
+        # must skip it rather than raise.
+        sock = FakeSocket()
+        gw = tak_gateway.Gateway(tak_gateway.TakServer("h", 1, sock=sock),
+                                 FakeMesh(), lora_downlink())
+        beacon = bytes([(cot_codec.PROTOCOL_VERSION << 4) | cot_codec.T_BEACON])
+        self.assertIsNone(gw.on_mesh_frame(beacon))
+        self.assertEqual(sock.sent, b"")
+
 
 class RnsMeshLinkTest(unittest.TestCase):
     def _mesh(self, node_id):
