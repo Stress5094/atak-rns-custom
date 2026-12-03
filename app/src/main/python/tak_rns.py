@@ -145,8 +145,9 @@ def main(argv=None):
     ap.add_argument("--host", required=True, help="TAK server host")
     ap.add_argument("--port", type=int, default=8087, help="TAK server CoT port")
     ap.add_argument("--tls", action="store_true", help="TLS to the server")
-    ap.add_argument("--passphrase", required=True,
-                    help="the mesh passphrase (kept here; never sent anywhere)")
+    ap.add_argument("--passphrase", default=os.environ.get("RTAK_PASSPHRASE", ""),
+                    help="the mesh passphrase (kept here; never sent anywhere; "
+                         "defaults to $RTAK_PASSPHRASE)")
     ap.add_argument("--node-id", required=True, help="6-hex node id for the gateway")
     ap.add_argument("--rnode-port", default="/dev/ttyUSB0",
                     help="the RNode's serial port")
@@ -159,6 +160,9 @@ def main(argv=None):
     ap.add_argument("--duty", type=float, default=0.05,
                     help="share of the channel the downlink may spend (default 5%%)")
     a = ap.parse_args(argv)
+
+    if not a.passphrase:
+        ap.error("--passphrase is required (or set $RTAK_PASSPHRASE)")
 
     import airtime
     link = airtime.lora(lambda: 0, fallback_bps=3125)   # bitrate from the radio

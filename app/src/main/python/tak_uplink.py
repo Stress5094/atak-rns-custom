@@ -1,0 +1,102 @@
+"""Run the TAK gateway as a managed subprocess, from the console.
+
+The gateway needs the Reticulum package, which the settings server does not
+carry as a dependency, so it runs as a child process under a configured
+interpreter (the venv that has RNS). This module manages that child -- start,
+stop, and a status carrying the last lines of its output -- and is deliberately
+free of both RNS and the web layer so it can be tested with a fake interpreter.
+"""
+
+import os
+import subprocess
+import threading
+
+# The gateway script, next to this module. Run as `python tak_rns.py`, its own
+# directory is sys.path[0], so its imports (mesh, tak_gateway, ...) resolve.
+_GATEWAY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "tak_rns.py")
+
+# The mesh passphrase travels to the child over an environment variable rather
+# than the command line, so it does not show up in `ps`.
+_PASSPHRASE_ENV = "RTAK_PASSPHRASE"
+
+
+def gateway_args(config):
+    """The tak_rns.py argv for a config dict, excluding the passphrase."""
+    args = [
+        "--host", str(config["host"]),
+        "--port", str(int(config.get("port") or 8087)),
+        "--node-id", str(config["node_id"]),
+        "--rnode-port", str(config.get("rnode_port") or "/dev/ttyUSB0"),
+        "--frequency-hz", str(int(config.get("frequency_hz") or 915000000)),
+        "--bandwidth-hz", str(int(config.get("bandwidth_hz") or 250000)),
+        "--txpower-dbm", str(int(config.get("txpower_dbm") or 22)),
+        "--spreading-factor", str(int(config.get("spreading_factor") or 8)),
+        "--coding-rate", str(int(config.get("coding_rate") or 5)),
+    ]
+    if config.get("tls"):
+        args.append("--tls")
+    return args
+
+
+class TakUplink(object):
+    """One gateway child process: start, stop, and a live status."""
+
+    def __init__(self, python=None, script=None):
+        self.python = python or os.environ.get("RTAK_GATEWAY_PYTHON", "python3")
+        self.script = script or _GATEWAY_SCRIPT
+        self._proc = None
+        self._log = []
+        self._config = {}
+
+    @property
+    def running(self):
+        return self._proc is not None and self._proc.poll() is None
+
+    def start(self, config):
+        if self.running:
+            return False, "already running"
+        env = dict(os.environ)
+        env[_PASSPHRASE_ENV] = str(config.get("passphrase") or "")
+        cmd = [self.python, self.script] + gateway_args(config)
+        self._log = []
+        self._config = dict(config)
+        self._proc = subprocess.Popen(
+            cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1)
+        threading.Thread(target=self._pump, daemon=True).start()
+        return True, ""
+
+    def stop(self):
+        if self._proc is None:
+            return False, "not running"
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        self._proc = None
+        return True, ""
+
+    def status(self):
+        if self._proc is None:
+            return {"running": False, "log": list(self._log)}
+        rc = self._proc.poll()
+        return {"running": rc is None, "exit": rc, "log": list(self._log)}
+
+    def _pump(self):
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        try:
+            for line in proc.stdout:
+                self._log.append(line.rstrip())
+                while len(self._log) > 200:
+                    self._log.pop(0)
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass

@@ -23,6 +23,7 @@ import threading
 
 import settings_web
 
+import tak_uplink
 import tracker_status
 
 # The flasher + provisioner live under tracker/rtak-mesh-relay/tools, not in
@@ -48,6 +49,10 @@ except Exception:                                                # pragma: no co
 class Console(settings_web.WebAdmin):
     """The phones admin page plus the tracker board section."""
 
+    def __init__(self, state_dir, port=8080, bind="127.0.0.1", log=None):
+        super().__init__(state_dir, port=port, bind=bind, log=log)
+        self.uplink = tak_uplink.TakUplink()
+
     def page(self):
         return CONSOLE_PAGE
 
@@ -67,6 +72,14 @@ class Console(settings_web.WebAdmin):
             return self._tracker_provision(body)
         if method == "POST" and path == "/api/node":
             return self._tracker_node(body)
+        if method == "GET" and path == "/api/uplink/status":
+            return 200, self.uplink.status()
+        if method == "POST" and path == "/api/uplink/start":
+            ok, err = self.uplink.start(body or {})
+            return (200, {"started": True}) if ok else (409, {"error": err})
+        if method == "POST" and path == "/api/uplink/stop":
+            ok, err = self.uplink.stop()
+            return (200, {"stopped": True}) if ok else (409, {"error": err})
         return super().api(method, path, body)
 
     # -- tracker board section -------------------------------------------------
@@ -231,7 +244,7 @@ legend { font-size:13px; color:var(--muted); padding:0 4px }
        overflow:hidden; margin:10px 0 6px }
 .bar>i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s }
 .status { font-variant-numeric:tabular-nums; min-height:1.2em }
-pre#log { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
+pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
           max-height:260px; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace,monospace;
           margin:0 }
 .warnbox { background:var(--bg); border:1px solid var(--warn); color:var(--warn);
@@ -256,6 +269,7 @@ pre#log { background:var(--bg); border:1px solid var(--line); border-radius:8px;
   <div id="app">
     <nav class="tabs">
       <button id="tab-boards" type="button" aria-pressed="true">Tracker boards</button>
+      <button id="tab-uplink" type="button" aria-pressed="false">TAK uplink</button>
       <button id="tab-phones" type="button" aria-pressed="false">Phones</button>
     </nav>
 
@@ -317,6 +331,45 @@ pre#log { background:var(--bg); border:1px solid var(--line); border-radius:8px;
       <section>
         <h2>Log</h2>
         <pre id="log"></pre>
+      </section>
+    </div>
+
+    <div id="uplink" hidden>
+      <section>
+        <h2>TAK uplink</h2>
+        <p class="muted">Bridge this machine's RNode mesh to an OpenTAK / TAK server, so the
+          whole mesh shows up on the server and server clients can reach the mesh.
+          The gateway runs as a background process using the Reticulum interpreter
+          (<span class="key">$RTAK_GATEWAY_PYTHON</span>, default <span class="key">python3</span>).</p>
+        <fieldset>
+          <legend>Server</legend>
+          <div class="grid">
+            <label>Host<input id="up-host" type="text" placeholder="opentak.example.com"></label>
+            <label>Port<input id="up-port" inputmode="numeric" value="8087"></label>
+          </div>
+          <label style="margin-top:8px"><input id="up-tls" type="checkbox" style="width:auto;margin-right:6px">TLS to the server</label>
+        </fieldset>
+        <fieldset>
+          <legend>Mesh</legend>
+          <div class="grid">
+            <label>Passphrase<input id="up-pass" type="password" autocomplete="off"></label>
+            <label>Node id (6 hex)<input id="up-node" type="text" placeholder="abc123"></label>
+          </div>
+          <div class="grid">
+            <label>RNode port<input id="up-rnode" type="text" value="/dev/ttyUSB0"></label>
+            <label>Frequency (Hz)<input id="up-freq" inputmode="numeric" value="915000000"></label>
+            <label>Bandwidth (Hz)<input id="up-bw" inputmode="numeric" value="250000"></label>
+            <label>Spreading factor<input id="up-sf" inputmode="numeric" value="8"></label>
+            <label>Coding rate<input id="up-cr" inputmode="numeric" value="5"></label>
+            <label>TX power (dBm)<input id="up-txp" inputmode="numeric" value="22"></label>
+          </div>
+        </fieldset>
+        <div class="row">
+          <button id="up-start" class="primary">Start</button>
+          <button id="up-stop" class="danger">Stop</button>
+        </div>
+        <div class="status" id="upstatus">not running</div>
+        <div class="wrap" style="margin-top:10px"><pre id="uplog" style="max-height:200px"></pre></div>
       </section>
     </div>
 
@@ -424,15 +477,56 @@ function fill(sel, items, empty) {
 }
 
 // -- tabs ------------------------------------------------------------------
+const TABS = ["boards", "uplink", "phones"];
 function show(which) {
-  const boards = which === "boards";
-  $("boards").hidden = !boards;
-  $("phones").hidden = boards;
-  $("tab-boards").setAttribute("aria-pressed", String(boards));
-  $("tab-phones").setAttribute("aria-pressed", String(!boards));
+  TABS.forEach(t => {
+    $("tab-" + t).setAttribute("aria-pressed", String(t === which));
+    $(t).hidden = t !== which;
+  });
 }
 $("tab-boards").onclick = () => show("boards");
+$("tab-uplink").onclick = () => show("uplink");
 $("tab-phones").onclick = () => show("phones");
+
+// -- TAK uplink ------------------------------------------------------------
+async function uplinkStatus() {
+  const s = await api("/api/uplink/status");
+  $("upstatus").textContent = s.running ? "running" : "not running";
+  $("upstatus").className = "status" + (s.running ? " good" : "");
+  $("up-start").disabled = s.running;
+  $("up-stop").disabled = !s.running;
+  $("uplog").textContent = (s.log || []).join("\n");
+}
+
+$("up-start").onclick = async () => {
+  $("up-start").disabled = true;
+  const body = {
+    host: $("up-host").value.trim(),
+    port: +$("up-port").value,
+    tls: $("up-tls").checked,
+    passphrase: $("up-pass").value,
+    node_id: $("up-node").value.trim(),
+    rnode_port: $("up-rnode").value.trim(),
+    frequency_hz: +$("up-freq").value,
+    bandwidth_hz: +$("up-bw").value,
+    spreading_factor: +$("up-sf").value,
+    coding_rate: +$("up-cr").value,
+    txpower_dbm: +$("up-txp").value,
+  };
+  if (!body.host || !body.passphrase || !body.node_id) {
+    alert("Host, passphrase and node id are required.");
+    $("up-start").disabled = false;
+    return;
+  }
+  const r = await api("/api/uplink/start", body);
+  if (r.error) alert(r.error);
+  uplinkStatus();
+};
+
+$("up-stop").onclick = async () => {
+  await api("/api/uplink/stop", {});
+  uplinkStatus();
+};
 
 // -- tracker boards --------------------------------------------------------
 async function bootBoards() {
@@ -656,8 +750,8 @@ $("cardBtn").addEventListener("click", async () => {
 
 if (!token) { $("locked").style.display = "block"; $("app").style.display = "none"; }
 else {
-  bootBoards(); refresh();
-  setInterval(() => { pollBoards(); refresh(); }, 1500);
+  bootBoards(); refresh(); uplinkStatus();
+  setInterval(() => { pollBoards(); refresh(); uplinkStatus(); }, 1500);
 }
 </script>
 </body>
