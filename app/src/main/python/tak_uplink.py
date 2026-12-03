@@ -38,6 +38,8 @@ def gateway_args(config, mesh_status_path=None):
         args.append("--tls")
     if mesh_status_path:
         args += ["--mesh-status", str(mesh_status_path)]
+    if config.get("beacon_s") is not None:
+        args += ["--beacon-s", str(float(config["beacon_s"]))]
     return args
 
 

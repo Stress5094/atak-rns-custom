@@ -48,6 +48,40 @@ class BuildMeshTest(unittest.TestCase):
         self.assertEqual(m._counter, 0)
 
 
+class BeaconTest(unittest.TestCase):
+    def test_slots_stay_inside_the_cycle_and_are_deterministic(self):
+        for cycle in (0, 1, 12345):
+            a = tak_rns._beacon_slot("abc123", cycle, 60.0)
+            b = tak_rns._beacon_slot("abc123", cycle, 60.0)
+            self.assertEqual(a, b)
+            self.assertGreaterEqual(a, 0.0)
+            self.assertLess(a, 60.0)
+            self.assertEqual(a % tak_rns.BEACON_SLOT_S, 0.0)
+
+    def test_next_beacon_is_in_the_future_and_within_the_interval(self):
+        now = 1_000_000.0
+        due = tak_rns._next_beacon_at("abc123", 60.0, now)
+        self.assertGreater(due, now)
+        self.assertLessEqual(due, now + 60.0)
+
+    def test_two_nodes_usually_take_different_slots(self):
+        # Not guaranteed every cycle (that is the point of re-drawing), but a
+        # fixed collision on every cycle is what this design exists to avoid.
+        same = sum(tak_rns._beacon_slot("abc123", c, 60.0)
+                   == tak_rns._beacon_slot("beef42", c, 60.0)
+                   for c in range(200))
+        self.assertLess(same, 200)
+
+    def test_the_gateway_beacon_decodes_with_its_name(self):
+        frame = cot_codec.encode_beacon(
+            "abc123", 7, callsign=tak_rns.GATEWAY_CALLSIGN,
+            name=tak_rns.GATEWAY_NAME)
+        b = cot_codec.decode_beacon(frame)
+        self.assertEqual(b.seq, 7)
+        self.assertEqual(b.name, "GATEWAY")
+        self.assertEqual(b.callsign, "GATEWAY")
+
+
 class MeshViewTest(unittest.TestCase):
     def test_hops_for_reads_the_frame_type(self):
         beacon = bytes([(cot_codec.PROTOCOL_VERSION << 4) | cot_codec.T_BEACON])

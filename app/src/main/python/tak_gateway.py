@@ -165,8 +165,16 @@ class RnsMeshLink(MeshLink):
         self.on_frame = on_frame
         self.on_peer = on_peer
 
-    def send(self, frame):
-        self.transport.send(self.mesh.wrap(frame))
+    def send(self, frame, hops=None):
+        """Wrap and transmit one inner frame.
+
+        `hops` overrides the mesh envelope's default budget; a beacon uses
+        relay.HOPS_BEACON (zero) so it is never relayed -- it is a link probe,
+        not traffic.
+        """
+        sealed = (self.mesh.wrap(frame) if hops is None
+                  else self.mesh.wrap(frame, hops))
+        self.transport.send(sealed)
 
     def on_packet(self, sealed):
         """A received payload -> the inner frame, or None if it is not for us.

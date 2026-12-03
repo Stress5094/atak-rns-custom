@@ -15,6 +15,7 @@ directions). This module is the device half:
 """
 
 import argparse
+import hashlib
 import os
 import threading
 import time
@@ -182,9 +183,68 @@ def _write_mesh_status(path, me, peer_table):
     os.replace(tmp, path)
 
 
+# The gateway's own beacon: without it the gateway is a pure listener, so every
+# other node's Mesh tab shows nobody even while the gateway is hearing them.
+# The slot grid is the app's (rns_bridge._beacon_slot_offset): quantised 2.5 s
+# slots, re-drawn per cycle from a hash of the node id, so two nodes either
+# share a slot for one cycle or are a whole slot apart -- never the permanent
+# mutual blackout a fixed per-node slot can produce.
+GATEWAY_NAME = "GATEWAY"
+GATEWAY_CALLSIGN = "GATEWAY"
+BEACON_SLOT_S = 2.5
+
+
+def _beacon_slot(node_id, cycle, interval):
+    """This node's offset (seconds past the cycle start) for one cycle."""
+    slots = max(1, int(interval // BEACON_SLOT_S))
+    digest = hashlib.sha256(
+        ("%s:%d" % (node_id, cycle)).encode("ascii")).digest()
+    return (int.from_bytes(digest[:4], "big") % slots) * BEACON_SLOT_S
+
+
+def _next_beacon_at(node_id, interval, now):
+    """The next wall-clock slot after `now`, on the shared grid."""
+    cycle = int(now // interval)
+    for c in (cycle, cycle + 1):
+        due = c * interval + _beacon_slot(node_id, c, interval)
+        if due > now:
+            return due
+    return (cycle + 2) * interval
+
+
+def _beacon_loop(node_id, interval, send, online):
+    """Beacon like a phone does, so every other node can list the gateway.
+
+    The first frame goes out as soon as the radio is up (otherwise a fresh
+    start would be invisible for a whole cycle); after that it follows the
+    slotted grid. A failed send is logged and simply retried at the next slot.
+    """
+    seq = 0
+    first = True
+    while True:
+        if first or not online():
+            time.sleep(2.0)
+            if not online():
+                continue
+        else:
+            now = time.time()
+            time.sleep(max(0.5, _next_beacon_at(node_id, interval, now) - now))
+            if not online():
+                continue
+        first = False
+        seq += 1
+        try:
+            send(cot_codec.encode_beacon(
+                node_id, seq, callsign=GATEWAY_CALLSIGN, name=GATEWAY_NAME))
+            print("gateway beacon sent (seq=%d)" % seq, flush=True)
+        except Exception as e:
+            print("gateway beacon failed: %s" % e, flush=True)
+
+
 def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
           bandwidth_hz, txpower_dbm, spreading_factor, coding_rate,
-          epoch_path, duty, duty_link, on_frame=None, mesh_status_path=None):
+          epoch_path, duty, duty_link, on_frame=None, mesh_status_path=None,
+          beacon_s=BEACON_INTERVAL_S):
     """Wire the two halves together and return the running gateway.
 
     `duty_link` is the airtime model for the mesh link (airtime.lora), reused
@@ -231,8 +291,16 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     rns_link.on_frame = on_frame or gateway.on_mesh_frame
     transport.on_sealed = rns_link.on_packet
 
+    if beacon_s and beacon_s > 0:
+        threading.Thread(
+            target=_beacon_loop,
+            args=(node_id, float(beacon_s),
+                  lambda frame: rns_link.send(frame, relay.HOPS_BEACON),
+                  lambda: transport.online),
+            name="gateway-beacon", daemon=True).start()
+
     if mesh_status_path:
-        me = {"node_id": node_id, "name": "GATEWAY", "callsign": "",
+        me = {"node_id": node_id, "name": GATEWAY_NAME, "callsign": GATEWAY_CALLSIGN,
               "radios": ["rnode"]}
 
         def _status_loop():
@@ -271,6 +339,9 @@ def main(argv=None):
                     help="share of the channel the downlink may spend (default 5%%)")
     ap.add_argument("--mesh-status", default=None,
                     help="write the live mesh view (like the app's Mesh tab) to this path")
+    ap.add_argument("--beacon-s", type=float, default=BEACON_INTERVAL_S,
+                    help="seconds between the gateway's own beacons (0 disables; "
+                         "default %(default)s)")
     a = ap.parse_args(argv)
 
     if not a.passphrase:
@@ -281,7 +352,7 @@ def main(argv=None):
     gateway = serve(a.host, a.port, a.tls, a.passphrase, a.node_id,
                     a.rnode_port, a.frequency_hz, a.bandwidth_hz, a.txpower_dbm,
                     a.spreading_factor, a.coding_rate, a.epoch_path, a.duty, link,
-                    mesh_status_path=a.mesh_status)
+                    mesh_status_path=a.mesh_status, beacon_s=a.beacon_s)
 
     print("tak gateway up: mesh <-> %s:%d (uplink free, downlink %d%% duty)"
           % (a.host, a.port, a.duty * 100), flush=True)
