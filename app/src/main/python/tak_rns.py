@@ -72,6 +72,10 @@ class RnsTransport(object):
             "codingrate": str(coding_rate),
         }
         self._iface = RNodeInterface(RNS.Transport, config)
+        # RNS's inbound path reads ifac_size to size the IFAC header; this
+        # RNodeInterface build leaves it unset, which made every inbound packet
+        # crash in Transport.preprocess_inbound. rns_bridge sets it explicitly.
+        self._iface.ifac_size = RNodeInterface.DEFAULT_IFAC_SIZE
         self._dest = RNS.Destination(None, RNS.Destination.IN,
                                      RNS.Destination.PLAIN, APP_NAME, *ASPECTS)
         self._dest.set_packet_callback(self._on_packet)
