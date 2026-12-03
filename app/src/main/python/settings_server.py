@@ -13,7 +13,7 @@ Linux service with an admin command line.
     python3 settings_server.py --state DIR allow PHONE_ID
     python3 settings_server.py --state DIR revoke PHONE_ID
     python3 settings_server.py --state DIR card --addr ADDR [--port P]
-    python3 settings_server.py --state DIR web-url   (with serve --web-port 8080)
+    python3 settings_server.py --state DIR web-url   (with serve --web-port 47813)
 
 The admin commands talk to the running server over a Unix socket in the state
 directory (owner-only), so administering it needs a login on this machine --
@@ -288,7 +288,7 @@ class Server(object):
             return {"revoked": pid}
         if cmd == "web":
             if self.web is None:
-                raise ss.Refused("The admin page is off: start the server with --web-port 8080")
+                raise ss.Refused("The admin page is off: start the server with --web-port 47813")
             return {"port": self.web.port}
         if cmd == "card":
             return {"card": sn.make_card(self.host.keys, self.name, req["addr"],
@@ -400,7 +400,7 @@ def main(argv=None):
                     help="push to every phone that connects, no allow list")
     sv.add_argument("--web-port", type=int,
                     help="also serve the console page (tracker boards + phones) on "
-                         "127.0.0.1:PORT (see web-url)")
+                         "127.0.0.1:PORT (see web-url; 47813 is the usual one)")
     sv.add_argument("--ping-s", type=int, default=SERVER_PING_S,
                     help="keep-alive interval asked of phones (default %d)" % SERVER_PING_S)
     sub.add_parser("status", help="the roster and the last push")

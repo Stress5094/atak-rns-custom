@@ -1,10 +1,10 @@
 """
 The settings server's admin page (the settings-sharing notes, step 4): the
 roster live, allow / revoke, a push form, and the server's code for phones to
-scan. Started by `settings_server.py serve --web-port 8080`.
+scan. Started by `settings_server.py serve --web-port 47813`.
 
 WHO CAN USE IT. It answers on 127.0.0.1 only; from another computer it is
-reached through an SSH tunnel (`ssh -L 8080:localhost:8080 server`), so it
+reached through an SSH tunnel (`ssh -L 47813:localhost:47813 server`), so it
 opens no new way in from the network. On the machine itself two more things
 could reach a localhost port, and both are shut out:
 
@@ -36,6 +36,12 @@ import settings_share as ss
 TOKEN_FILE = "web_token"
 MAX_BODY = 16 * 1024
 
+# The console's own port, in the same 4781x block as the phone server (47812)
+# and its discovery beacon (47811). Deliberately nowhere near a TAK server's
+# ports -- 8080 (OpenTAKServer's web UI, FreeTAKServer's old API), 8087/8088
+# (CoT), 8443/8444/8446/8449 (TLS/HTTPS), 1883/8883 (MQTT), 8554 (RTSP).
+DEFAULT_WEB_PORT = 47813
+
 
 def load_token(state_dir):
     """The page's secret, created on first use (owner-only)."""
@@ -61,7 +67,7 @@ def qr_svg(text):
 
 
 class WebAdmin(object):
-    def __init__(self, state_dir, port=8080, bind="127.0.0.1", log=None):
+    def __init__(self, state_dir, port=DEFAULT_WEB_PORT, bind="127.0.0.1", log=None):
         self.dir = state_dir
         self.token = load_token(state_dir)
         self._bind = bind

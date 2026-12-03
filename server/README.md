@@ -28,18 +28,18 @@ internet.
 
 ## The admin page
 
-    python3 settings_server.py serve --web-port 8080
+    python3 settings_server.py serve --web-port 47813
     python3 settings_server.py web-url
 
 `web-url` prints the page's address with its key
-(`http://127.0.0.1:8080/#token=...`). The page shows the phones live, with
+(`http://127.0.0.1:47813/#token=...`). The page shows the phones live, with
 Allow and Revoke, a push form, and the server's code as a QR code (with
 `qrencode` installed). It does what the commands below do, through the same
 admin socket.
 
 It answers on this machine only. From another computer, tunnel to it:
 
-    ssh -L 8080:localhost:8080 you@server
+    ssh -L 47813:localhost:47813 you@server
 
 and open the same address there. Without the key, the page loads but shows
 nothing; the key is in `web_token` in the state directory, readable by the

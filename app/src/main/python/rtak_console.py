@@ -1,6 +1,6 @@
 """The one web page: tracker boards and the settings server together.
 
-`settings_server.py serve --web-port 8080` serves this instead of the
+`settings_server.py serve --web-port 47813` serves this instead of the
 phones-only page. It is the same page as `settings_web` (same token, same
 host check, same admin socket for the phones) plus a "Tracker boards" section
 that flashes and provisions a board over USB, reusing the flasher's own code
@@ -49,7 +49,8 @@ except Exception:                                                # pragma: no co
 class Console(settings_web.WebAdmin):
     """The phones admin page plus the tracker board section."""
 
-    def __init__(self, state_dir, port=8080, bind="127.0.0.1", log=None):
+    def __init__(self, state_dir, port=settings_web.DEFAULT_WEB_PORT,
+                 bind="127.0.0.1", log=None):
         super().__init__(state_dir, port=port, bind=bind, log=log)
         self.uplink = tak_uplink.TakUplink(
             mesh_status_path=os.path.join(state_dir, "mesh_status.json"))

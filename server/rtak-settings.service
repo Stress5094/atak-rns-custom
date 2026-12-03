@@ -17,7 +17,7 @@ Wants=network-online.target
 [Service]
 User=rtak-settings
 # Add --lan to also be found by phones on this machine's WiFi, --name to set
-# the name phones show, --web-port 8080 for the admin page (127.0.0.1 only;
+# the name phones show, --web-port 47813 for the admin page (127.0.0.1 only;
 # `settings_server.py --state /var/lib/rtak-settings web-url` gives its address).
 ExecStart=/usr/bin/python3 /opt/rtak-settings-server/settings_server.py --state /var/lib/rtak-settings serve
 Restart=on-failure
