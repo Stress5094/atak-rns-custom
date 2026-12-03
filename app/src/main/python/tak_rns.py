@@ -23,7 +23,7 @@ import tak_gateway
 # The mesh's shared broadcast namespace, exactly as the phones and trackers use
 # it. PLAIN because all confidentiality lives in the mesh envelope on top.
 APP_NAME = "atakrns"
-ASPECTS = ("cot.broadcast",)
+ASPECTS = ("cot", "broadcast")
 
 
 def build_mesh(passphrase, node_id, epoch_path=None):
@@ -71,10 +71,15 @@ class RnsTransport(object):
             "spreadingfactor": str(spreading_factor),
             "codingrate": str(coding_rate),
         }
-        RNodeInterface(RNS.Transport, config)
+        self._iface = RNodeInterface(RNS.Transport, config)
         self._dest = RNS.Destination(None, RNS.Destination.IN,
                                      RNS.Destination.PLAIN, APP_NAME, *ASPECTS)
         self._dest.set_packet_callback(self._on_packet)
+
+    @property
+    def online(self):
+        return bool(getattr(self, "_iface", None)
+                    and getattr(self._iface, "online", False))
 
     def send(self, sealed):
         import RNS                                            # device-only
