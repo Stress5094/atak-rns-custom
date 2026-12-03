@@ -360,7 +360,8 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
         <p class="muted">Bridge this machine's RNode mesh to an OpenTAK / TAK server, so the
           whole mesh shows up on the server and server clients can reach the mesh.
           The gateway runs as a background process using the Reticulum interpreter
-          (<span class="key">$RTAK_GATEWAY_PYTHON</span>, default <span class="key">python3</span>).</p>
+          (<span class="key">$RTAK_GATEWAY_PYTHON</span>, default <span class="key">python3</span>
+          on Linux/macOS, <span class="key">python</span> on Windows).</p>
         <fieldset>
           <legend>Server</legend>
           <div class="grid">

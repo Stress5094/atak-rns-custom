@@ -39,7 +39,7 @@ function Invoke-Py {
 }
 
 Write-Host "Installing PyInstaller, cryptography and pyserial..."
-Invoke-Py @("-m", "pip", "install", "--upgrade", "pip", "pyinstaller", "cryptography", "pyserial")
+Invoke-Py -PyArgs @("-m", "pip", "install", "--upgrade", "pip", "pyinstaller", "cryptography", "pyserial")
 if ($LASTEXITCODE -ne 0) { throw "pip install failed." }
 
 # -- firmware image ---------------------------------------------------------
@@ -62,7 +62,7 @@ Write-Host "Bundling firmware: $Image"
 # -- build ------------------------------------------------------------------
 $env:RTAK_ROOT = $root
 $env:TRACKER_FIRMWARE = $Image
-Invoke-Py @("-m", "PyInstaller", "--clean", "--noconfirm", "rtak_console.spec")
+Invoke-Py -PyArgs @("-m", "PyInstaller", "--clean", "--noconfirm", "rtak_console.spec")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
 $out = Join-Path $PSScriptRoot "dist\RTAKConsole.exe"

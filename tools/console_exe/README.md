@@ -73,7 +73,7 @@ CI uses it to prove the bundle is complete.
 
 ## What is inside, and what is not
 
-Inside: the console modules, the settings/photos admin server, the tracker
+Inside: the console modules, the settings/phones admin server, the tracker
 flasher tools, the pyserial transport, and one firmware image.
 
 Not inside: the firmware image for other boards, and the **TAK gateway's

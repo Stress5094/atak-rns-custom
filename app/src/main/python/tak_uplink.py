@@ -51,7 +51,10 @@ class TakUplink(object):
     """One gateway child process: start, stop, and a live status."""
 
     def __init__(self, python=None, script=None, mesh_status_path=None):
-        self.python = python or os.environ.get("RTAK_GATEWAY_PYTHON", "python3")
+        # Windows installs "python" (or the py launcher), not "python3"; the
+        # frozen console on a Windows laptop must not fail on the name alone.
+        default_python = "python" if os.name == "nt" else "python3"
+        self.python = python or os.environ.get("RTAK_GATEWAY_PYTHON", default_python)
         self.script = script or _GATEWAY_SCRIPT
         self.mesh_status_path = mesh_status_path
         self._proc = None
