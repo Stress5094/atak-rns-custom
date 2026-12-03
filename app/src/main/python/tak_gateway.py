@@ -143,6 +143,45 @@ class MeshLink(object):
         raise NotImplementedError
 
 
+class RnsMeshLink(MeshLink):
+    """The real mesh side: wraps/unwraps with `mesh.Mesh`, over an injected RNS
+    transport.
+
+    `mesh` is a `mesh.Mesh` already built from the passphrase-derived key and
+    the node id. `transport` is the RNS send/receive side (a `RnsTransport` or
+    a test double): it calls `transport.send(sealed)` and the caller feeds each
+    received payload to `on_packet`. The wire format -- the mesh envelope,
+    self-echo and duplicate suppression -- is exactly what every other node
+    uses, because it is the same `mesh.Mesh` code.
+    """
+
+    def __init__(self, mesh, transport, on_frame=None):
+        self.mesh = mesh
+        self.transport = transport
+        self.on_frame = on_frame
+
+    def send(self, frame):
+        self.transport.send(self.mesh.wrap(frame))
+
+    def on_packet(self, sealed):
+        """A received payload -> the inner frame, or None if it is not for us.
+
+        Returns the frame so a caller can see what was delivered; the three
+        drops (foreign/noise, our own echo, duplicate) all return None and are
+        the same non-event on a shared frequency.
+        """
+        inbound = self.mesh.unwrap(sealed)
+        if inbound is None:
+            return None
+        if inbound.origin == self.mesh.origin:
+            return None            # our own frame, heard relayed back
+        if inbound.duplicate:
+            return None            # already circulating
+        if self.on_frame is not None:
+            self.on_frame(inbound.frame)
+        return inbound.frame
+
+
 class Gateway(object):
     """Mesh <-> TAK server: one direction free, the other gated."""
 

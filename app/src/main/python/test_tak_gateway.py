@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import airtime
 import cot_codec
 import eligibility
+import mesh
 import relay
 import tak_gateway
 
@@ -46,6 +47,16 @@ class FakeSocket(object):
     def recv(self, n):
         out, self.to_recv = self.to_recv, b""
         return out
+
+
+class FakeTransport(object):
+    """The RNS send side, recording what the mesh link asked it to transmit."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, sealed):
+        self.sent.append(bytes(sealed))
 
 
 def lora_downlink(duty=0.05, seen=None):
@@ -135,6 +146,51 @@ class GatewayTest(unittest.TestCase):
         self.assertFalse(decision.ok)
         self.assertIn("mesh", decision.reason)
         self.assertEqual(mesh.sent, [])
+
+
+class RnsMeshLinkTest(unittest.TestCase):
+    def _mesh(self, node_id):
+        return mesh.Mesh(node_id, mesh.derive_key("test-passphrase"))
+
+    def test_send_wraps_and_round_trips_through_a_peer(self):
+        a = self._mesh("a1b2c3")
+        b = self._mesh("d4e5f6")
+        transport = FakeTransport()
+        received = []
+        link = tak_gateway.RnsMeshLink(a, transport, on_frame=received.append)
+
+        frame = cot_codec.encode(position_cot())
+        # A peer's frame unwraps and is delivered.
+        self.assertEqual(link.on_packet(b.wrap(frame)), frame)
+        self.assertEqual(received, [frame])
+        # What we send is the sealed mesh envelope, not the bare frame.
+        link.send(frame)
+        self.assertEqual(len(transport.sent), 1)
+        self.assertNotEqual(transport.sent[0], frame)
+        self.assertEqual(transport.sent[0][0] & 0x0F, cot_codec.T_MESH)
+
+    def test_ignores_our_own_echo_and_duplicates(self):
+        a = self._mesh("a1b2c3")
+        b = self._mesh("d4e5f6")
+        received = []
+        link = tak_gateway.RnsMeshLink(a, FakeTransport(), on_frame=received.append)
+
+        frame = cot_codec.encode(position_cot())
+        # Our own frame heard back: dropped.
+        self.assertIsNone(link.on_packet(a.wrap(frame)))
+        self.assertEqual(received, [])
+        # A peer's frame delivered once, its repeat dropped as a duplicate.
+        sealed = b.wrap(frame)
+        self.assertEqual(link.on_packet(sealed), frame)
+        self.assertIsNone(link.on_packet(sealed))
+        self.assertEqual(received, [frame])
+
+    def test_foreign_traffic_is_a_non_event(self):
+        a = self._mesh("a1b2c3")
+        received = []
+        link = tak_gateway.RnsMeshLink(a, FakeTransport(), on_frame=received.append)
+        self.assertIsNone(link.on_packet(b"\x00" * 40))     # noise
+        self.assertEqual(received, [])
 
 
 if __name__ == "__main__":
