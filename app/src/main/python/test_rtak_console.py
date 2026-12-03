@@ -86,6 +86,12 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(st["busy"])
 
+    def test_node_endpoint_guards(self):
+        self.assertEqual(self.req("/api/node", {"port_index": 0},
+                                  token="wrong")[0], 403)
+        # An out-of-range index is refused before any port is opened.
+        self.assertEqual(self.req("/api/node", {"port_index": 999})[0], 400)
+
     def test_phones_fall_through_to_the_admin_socket(self):
         # No settings server runs against this state, so status says so rather
         # than crashing.

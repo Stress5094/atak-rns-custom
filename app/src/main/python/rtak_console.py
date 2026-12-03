@@ -23,6 +23,8 @@ import threading
 
 import settings_web
 
+import tracker_status
+
 # The flasher + provisioner live under tracker/rtak-mesh-relay/tools, not in
 # this (app/src/main/python) directory. Resolve it relative to this file so the
 # checkout can move. In a packaged server copy the directory is absent, which
@@ -63,6 +65,8 @@ class Console(settings_web.WebAdmin):
             return self._tracker_flash(body)
         if method == "POST" and path == "/api/provision":
             return self._tracker_provision(body)
+        if method == "POST" and path == "/api/node":
+            return self._tracker_node(body)
         return super().api(method, path, body)
 
     # -- tracker board section -------------------------------------------------
@@ -141,6 +145,29 @@ class Console(settings_web.WebAdmin):
                          args=(port, passphrase, node_name, callsign),
                          daemon=True).start()
         return 202, {"started": True}
+
+    def _tracker_node(self, body):
+        """Read a node's live mesh status (no re-keying) and hand it back for
+        display. A short synchronous read: it only asks the node a few
+        questions, so it is finished in the time one HTTP request takes."""
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        ports = flash_web.esp_flash.candidate_ports()
+        try:
+            port = ports[int(body["port_index"])]
+        except Exception:
+            return 400, {"error": "no such port"}
+        with flash_web.STATE.lock:
+            if flash_web.STATE.busy:
+                return 409, {"error": "flashing or provisioning in progress"}
+        try:
+            metrics = tracker_status.read_metrics(
+                lambda: flash_web.esp_flash.open_port(port))
+            return 200, {"port": port, "metrics": metrics}
+        except Exception as e:
+            # Includes the ProvisionError "no response / not a provisioning
+            # firmware" cases, whose wording is already operator-facing.
+            return 502, {"error": "node read failed: %s" % e}
 
 
 _NO_TRACKER = ("tracker tools are not bundled in this server copy; run from "
@@ -271,6 +298,20 @@ pre#log { background:var(--bg); border:1px solid var(--line); border-radius:8px;
           <button id="prov" class="primary">Provision</button>
         </div>
         <div class="status" id="pstatus">idle</div>
+      </section>
+
+      <section>
+        <h2>Node status</h2>
+        <p class="muted">Read what the board sees on the mesh &mdash; its neighbours,
+          the last received signal, and what it has relayed &mdash; over the same
+          provisioning channel. The board must be running its firmware (a normal
+          USB port), not in download mode.</p>
+        <div class="row">
+          <button id="node" class="primary">Read node status</button>
+        </div>
+        <div class="status" id="nstatus">idle</div>
+        <div class="wrap" style="margin-top:10px"><table id="nodetable" hidden>
+          <tbody></tbody></table></div>
       </section>
 
       <section>
@@ -410,6 +451,7 @@ async function bootBoards() {
   });
   $("go").disabled = !((r.ports || []).length && (r.images || []).length);
   $("prov").disabled = !(r.ports || []).length;
+  $("node").disabled = !(r.ports || []).length;
 }
 
 $("go").onclick = async () => {
@@ -442,6 +484,38 @@ $("prov").onclick = async () => {
                                callsign: $("callsign").value.trim()});
 };
 
+function renderNode(metrics) {
+  const rows = [];
+  for (const [ns, fields] of Object.entries(metrics || {})) {
+    rows.push("<tr><th colspan='2'>" + esc(ns) + "</th></tr>");
+    for (const [k, v] of Object.entries(fields)) {
+      rows.push("<tr><td>" + esc(k) + "</td><td class='key'>" +
+        esc(String(v)) + "</td></tr>");
+    }
+  }
+  $("nodetable").hidden = false;
+  $("nodetable").querySelector("tbody").innerHTML = rows.join("");
+}
+
+$("node").onclick = async () => {
+  $("node").disabled = true;
+  $("nstatus").textContent = "reading…";
+  $("nstatus").className = "status";
+  try {
+    const r = await api("/api/node", {port_index: +$("port").value});
+    if (r.error) {
+      $("nstatus").textContent = r.error;
+      $("nstatus").className = "status bad";
+    } else {
+      renderNode(r.metrics);
+      $("nstatus").textContent = "read " + r.port;
+      $("nstatus").className = "status good";
+    }
+  } finally {
+    $("node").disabled = false;
+  }
+};
+
 function setStatus(el, s) {
   el.textContent = s.status || "";
   el.className = "status" + (s.done === true ? " good" : s.done === false ? " bad" : "");
@@ -455,6 +529,7 @@ async function pollBoards() {
   $("warn").style.display = s.busy ? "block" : "none";
   $("go").disabled = s.busy;
   $("prov").disabled = s.busy;
+  $("node").disabled = s.busy;
   const log = $("log");
   const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
   log.textContent = (s.log || []).join("\n");
