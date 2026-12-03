@@ -125,10 +125,10 @@ Things that *don't* work over RNS:
 ### WebSocket (WiFi)
 
 - **Wire format:** KISS frames as binary WebSocket messages over the device's KISS-over-WebSocket server.
-- **Endpoint:** `ws://<node-ip>:81` on ESP32 builds, `ws://<host>:8080` on `native` builds.
+- **Endpoint:** `ws://<node-ip>:81` on ESP32 builds, `ws://<host>:47814` on `native` builds.
 - **Use:**
   - Embedded: device must be in WiFi STA or AP mode. In **console mode** (quick-reboot the device twice; the second reboot starts a WiFi AP named after the device) the Console is served at `http://10.0.0.1/` and connects to itself.
-  - Native: the daemon starts the KISS-over-WebSocket server on port 8080 automatically. Loopback-only by default; set `kiss_ws_public = true` in `rnoded.conf` to bind on `0.0.0.0`.
+  - Native: the daemon starts the KISS-over-WebSocket server on port 47814 automatically (`kiss_ws_port` in `rnoded.conf`). Loopback-only by default; set `kiss_ws_public = true` in `rnoded.conf` to bind on `0.0.0.0`.
 - **Caveat — Chrome Local Network Access Checks:**
 
   > NOTE: To access a node on the LAN, Chrome Local Network Access Checks must be temporarily disabled.
@@ -136,7 +136,7 @@ Things that *don't* work over RNS:
   **What it is.** Chrome (and other Chromium-derived browsers — Edge, Brave, Arc, etc.) gates requests that cross from a "public" origin to a "private" address space. The browser considers any page loaded from the internet, or from a `file://` URL, or from a server outside [RFC 1918](https://datatracker.ietf.org/doc/html/rfc1918) / link-local space, to be public. Any IP in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, or `127.0.0.0/8` is considered private. When the page tries to open a connection from a public origin to a private one — including a `new WebSocket("ws://192.168.x.y:81")` from a Console you opened over the internet or from your disk — Chrome blocks it with a network error and a console message about *Private Network Access* or *Local Network Access*. This is the rollout of the *Private Network Access* spec (formerly "CORS-RFC1918"), recently rebranded to *Local Network Access* in newer Chrome versions.
 
   **When you'll hit it.**
-  - Opening `Release/console.html` from disk and pointing it at `ws://<node-lan-ip>:81` (embedded) or `ws://<host-lan-ip>:8080` (native).
+  - Opening `Release/console.html` from disk and pointing it at `ws://<node-lan-ip>:81` (embedded) or `ws://<host-lan-ip>:47814` (native).
   - Loading the Console from a hosted https/http origin on the internet and trying to reach a node on your LAN.
   - You will **not** hit it when the device is in console mode and serving the Console itself from `http://10.0.0.1/`, because in that case both the page and the target are on the same private origin.
 

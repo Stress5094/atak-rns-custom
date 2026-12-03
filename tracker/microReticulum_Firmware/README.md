@@ -145,7 +145,7 @@ The RNode Console is a single-page web app (sources in `webconsole/index.html`, 
 |-----------|----------|----------|
 | **Serial** | Direct USB connection (sitting at the node) | Chrome / Edge / latest Firefox with Web Serial |
 | **Bluetooth** | BLE-equipped boards in range | Chrome / Edge / latest Firefox with Web Bluetooth |
-| **WebSocket** | Node on the LAN over WiFi | Node in WiFi STA/AP mode and reachable on port 81 (embedded) / 8080 (native) |
+| **WebSocket** | Node on the LAN over WiFi | Node in WiFi STA/AP mode and reachable on port 81 (embedded) / 47814 (native) |
 | **RNS (via rnsapid)** | Remote node anywhere on the Reticulum mesh | A locally running [ReticulumAPI](https://github.com/attermann/ReticulumAPI) instance exposing the `link.*` WebSocket API |
 
 Features available through the Console:
@@ -158,7 +158,7 @@ Features available through the Console:
 
 ### Activating the web console on the device
 
-The embedded web console (HTTP on port 80, KISS-over-WebSocket on port 81) is started by **quick-rebooting the device twice**. The first reboot stores a marker in the LoRa modem; the second reboot detects it and brings up a WiFi AP named after the device. Connect to that AP and point a browser at `http://10.0.0.1/`. On `native` builds the KISS-over-WebSocket endpoint is exposed on port 8080 — see the Native daemon section below.
+The embedded web console (HTTP on port 80, KISS-over-WebSocket on port 81) is started by **quick-rebooting the device twice**. The first reboot stores a marker in the LoRa modem; the second reboot detects it and brings up a WiFi AP named after the device. Connect to that AP and point a browser at `http://10.0.0.1/`. On `native` builds the KISS-over-WebSocket endpoint is exposed on port 47814 — see the Native daemon section below.
 
 > NOTE: To access a node on the LAN from the browser, Chrome's [Local Network Access Checks](chrome://flags/#local-network-access-check) flag may need to be temporarily disabled depending on your Chrome version.
 
@@ -192,7 +192,7 @@ Both share `lib_deps`; Portduino's `#ifdef __linux__` guards pick the simulated 
 - **`rnoded.conf` runtime configuration.** Pin map, GPIO chip, SPI device + speed, LoRa modem family + parameters, TCXO voltage, RF-switch behaviour, auxiliary "radio enable" pins, and TX-failure recovery are all read at startup from a key=value text file. See `rnoded.example.conf` for the full schema. Overrides: `--config PATH` / `-c PATH` on the command line, or `$MR_CONFIG`. The data directory (where Reticulum's path store, the EEPROM image, etc. live) is set by `data_dir` in the config or `$MR_DATA_DIR`.
 - **Self-provisioning EEPROM.** On first boot, `native/PinMap.cpp::seed_eeprom_if_unprovisioned()` seeds the EEPROM image so `rnodeconf` is not needed to bring the daemon up. The rnodeconf-style MD5 firmware-image check is bypassed (`-DDISABLE_FIRMWARE_CHECKSUM`).
 - **KISS over localhost TCP.** The embedded USB-serial KISS channel is replaced by a TCP server (default `127.0.0.1:7633`). Tools that would normally open `/dev/ttyACM0` (rnodeconf, RNS `KISSInterface`) connect to that socket instead. Loopback by default; `kiss_tcp_public = true` in `rnoded.conf` opts into binding `0.0.0.0`.
-- **KISS over WebSocket** on port 8080 so the RNode Console can drive the daemon from a browser. Same loopback-by-default model — `kiss_ws_public = true` opens it up.
+- **KISS over WebSocket** on port 47814 so the RNode Console can drive the daemon from a browser. Same loopback-by-default model — `kiss_ws_public = true` opens it up.
 - **Forced TNC mode.** The native daemon boots with `op_mode = MODE_TNC` so the Reticulum Transport runs in routing mode without needing a host to flip the bit.
 - **Re-exec on reboot.** A `Reboot` from the Console (or any other source) re-execs the daemon in place — the cwd is captured at launch so the child resolves `rnoded.conf` against the same directory.
 - **Systemd-ready.** A reference unit file is included (`rnoded.example.service`) — drop a copy into `/etc/systemd/system/` and adapt the user/working directory.

@@ -101,6 +101,14 @@ struct Config {
     // instead of just 127.0.0.1. Same caveats as kiss_tcp_public — no
     // auth or encryption — so only opt in on networks you trust.
     bool     kiss_ws_public  = false;
+
+    // The KISS-over-WebSocket port (the browser RNode Console). 47814 is in
+    // RTAK's own block — 47811-47813 are the settings server's discovery
+    // beacon, phone port and web console — and clear of every TAK server
+    // port (8080, 8087/8088, 8443...), so this daemon and a TAK server can
+    // share a host. The old default, 8080, collided with OpenTAKServer's
+    // web UI and older FreeTAKServer's HTTP API.
+    uint16_t kiss_ws_port    = 47814;
 };
 
 extern Config g_config;

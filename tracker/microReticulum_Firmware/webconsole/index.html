@@ -2381,7 +2381,7 @@ function portKey(info){ return `${(info.usbVendorId||0).toString(16)}:${(info.us
 // ===== State =====
 const state = {
   transportName: observable('serial'),
-  wsUrl: observable('ws://localhost:8080'),
+  wsUrl: observable('ws://localhost:47814'),
   rnsUrl: observable('wss://localhost:8000/ws'),
   rnsDestHash: observable(''),
   rnsAutoIdentify: observable(true),
@@ -2391,7 +2391,7 @@ const state = {
   defaultTransport: observable('serial'),
   defaultSerialPortKey: observable(null),     // "vid:pid:serial" or null
   defaultBluetoothDeviceId: observable(null), // navigator.bluetooth device.id or null
-  defaultWsUrl: observable('ws://localhost:8080'),
+  defaultWsUrl: observable('ws://localhost:47814'),
   defaultRnsDestHash: observable(''),
   autoReconnectSerial: observable(true),
   autoReconnectBle:    observable(true),

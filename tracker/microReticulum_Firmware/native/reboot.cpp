@@ -231,7 +231,7 @@ bool pending() {
     EEPROM.commit();
 
     // Close the WebSocket listener so the re-exec'd process can re-bind
-    // port 8080. FD_CLOEXEC on the listen fd would handle it too — this
+    // the same port. FD_CLOEXEC on the listen fd would handle it too — this
     // is the explicit-teardown half of belt and suspenders.
     #if defined(ENABLE_WEBSOCKETS) && __has_include(<WiFi.h>)
     ws_console::shutdown();
