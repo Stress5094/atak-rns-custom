@@ -58,6 +58,9 @@ class TakUplink(object):
             return False, "already running"
         env = dict(os.environ)
         env[_PASSPHRASE_ENV] = str(config.get("passphrase") or "")
+        # Unbuffered so the child's print() reaches the console log as it
+        # happens rather than sitting in a block buffer until it exits.
+        env["PYTHONUNBUFFERED"] = "1"
         cmd = [self.python, self.script] + gateway_args(config)
         self._log = []
         self._config = dict(config)

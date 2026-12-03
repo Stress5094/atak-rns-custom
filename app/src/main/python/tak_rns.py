@@ -16,6 +16,7 @@ directions). This module is the device half:
 
 import argparse
 import os
+import xml.etree.ElementTree as ET
 
 import mesh
 import tak_gateway
@@ -102,6 +103,24 @@ class RnsTransport(object):
             self.on_sealed(data)
 
 
+def _hello(node_id):
+    """The CoT client hello that identifies the gateway to a TAK server.
+
+    A TAK server only treats a connection as a client once it has sent a
+    t-x-c-t identity event, so this is what makes the gateway show up (and
+    receive relayed CoT) rather than sit there as an anonymous socket.
+    """
+    root = ET.Element("event", {
+        "version": "2.0", "uid": "GATEWAY-%s" % node_id, "type": "t-x-c-t",
+        "time": "1970-01-01T00:00:00Z", "start": "1970-01-01T00:00:00Z",
+        "stale": "1971-01-01T00:00:00Z", "how": "h-g-i-g-o",
+    })
+    d = ET.SubElement(root, "detail")
+    ET.SubElement(d, "__group", {"name": "Cyan", "role": "Team Member"})
+    ET.SubElement(d, "contact", {"callsign": "GATEWAY"})
+    return ET.tostring(root, encoding="utf-8")
+
+
 def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
           bandwidth_hz, txpower_dbm, spreading_factor, coding_rate,
           epoch_path, duty, duty_link, on_frame=None):
@@ -117,6 +136,7 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
 
     server = tak_gateway.TakServer(host, port, tls=tls)
     server.connect()
+    server.send(_hello(node_id))
 
     downlink = tak_gateway.DownlinkGate(
         eligibility.lora_gate(duty_link),
@@ -171,15 +191,15 @@ def main(argv=None):
                     a.spreading_factor, a.coding_rate, a.epoch_path, a.duty, link)
 
     print("tak gateway up: mesh <-> %s:%d (uplink free, downlink %d%% duty)"
-          % (a.host, a.port, a.duty * 100))
+          % (a.host, a.port, a.duty * 100), flush=True)
     try:
         while True:
             for event in gateway.server.receive():
                 decision = gateway.on_server_event(event)
                 if not decision.ok:
-                    print("downlink refused: %s" % decision.reason)
+                    print("downlink refused: %s" % decision.reason, flush=True)
     except KeyboardInterrupt:
-        print("\nstopped")
+        print("\nstopped", flush=True)
     return 0
 
 
