@@ -63,6 +63,10 @@ number in them matters, it is repeated in the comment that cites them.
    `-PbuildPython=/path/to/python3.9`. If you skip the FM library, the app
    still builds and works, just without FM.
 
+   On first launch the app opens a setup guide: permissions, the radio link
+   and the ATAK server setting. It can be reopened from **Advanced → Setup
+   guide**.
+
 2. **Connect the radio.** Plug it in and accept Android's USB prompt (tick
    "always open"). For Bluetooth or a Meshtastic board, see
    [Connecting the radio](docs/USER-GUIDE.md#3-connecting-the-radio).

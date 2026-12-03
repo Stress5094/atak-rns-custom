@@ -56,6 +56,16 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
+    <!-- The setup guide offers an "Open ATAK" button on its last step. Since
+         Android 11 a package is invisible to getLaunchIntentForPackage unless
+         it is declared here; without this the guide told an operator with
+         ATAK installed that it was not installed (seen on the OnePlus,
+         2026-12-03). Only these two package names are visible. -->
+    <queries>
+        <package android:name="com.atakmap.app.civ" />
+        <package android:name="com.atakmap.app" />
+    </queries>
+
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -80,6 +90,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- First-run permissions and radio guide. Not exported: it is only
+             opened by MainActivity, on a new install or from Advanced. -->
+        <activity
+            android:name=".OnboardingActivity"
+            android:exported="false"
+            android:label="Setup" />
 
         <!-- Answers Android's USB_DEVICE_ATTACHED for the radios in
              device_filter.xml, invisibly, instead of MainActivity: a board

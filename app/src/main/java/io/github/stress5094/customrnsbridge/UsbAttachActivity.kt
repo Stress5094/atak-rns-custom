@@ -23,9 +23,14 @@ class UsbAttachActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!UsbSerialBridgeService.running) {
+        if (!UsbSerialBridgeService.running && !OnboardingActivity.active) {
             // The old behaviour, kept for the case it was for: plugging a
             // radio in starts the app when nothing is running yet.
+            //
+            // NOT while the setup guide is open: plugging the radio in is a
+            // step in that guide, and launching MainActivity here put the
+            // main screen on top of it (seen on the OnePlus, 2026-12-03).
+            // The guide's own attach receiver refreshes its USB row.
             packageManager.getLaunchIntentForPackage(packageName)?.let {
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(it)

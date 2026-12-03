@@ -12,7 +12,24 @@ list.
 
 ## Unreleased
 
-<!-- Add notes here as work lands. Do not tag until this heading is renamed. -->
+### Added
+
+- **First-run setup guide.** A new install opens a four-step guide before the
+  main screen: it asks for the permissions the radio and background service
+  need (with a plain reason on each row and a way out of a permanent refusal),
+  finds a USB RNode and lets Android grant this app access to it, opens the
+  Bluetooth picker, and shows the one ATAK server setting. It can be opened
+  again from **Advanced → Setup guide**. An install that already has a radio
+  chosen is not interrupted.
+
+### Fixed
+
+- Plugging the radio in during setup no longer launches the main screen over
+  the guide. `UsbAttachActivity` now stands aside while the guide is open, and
+  the guide's own USB row notices the attach.
+- The guide's **Open ATAK** button now finds ATAK. Android 11+ hides packages
+  from `getLaunchIntentForPackage` unless they are declared in `<queries>`;
+  without that the guide said ATAK-CIV was not installed on a phone that had it.
 
 ## [1.0.1] - 2026-12-03
 

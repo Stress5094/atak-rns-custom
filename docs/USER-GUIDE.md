@@ -8,6 +8,13 @@ Where a number is given, it is the value in the source code, and the Python
 module is named so you can check it. If this guide and the code ever disagree,
 the code is right.
 
+**First run.** A new install opens a setup guide before the main screen. It
+asks for the permissions the radio and the background service need, marks a
+refusal that Android will no longer prompt for, finds a USB radio or opens the
+Bluetooth picker, and shows the one ATAK server setting. The guide can be
+opened again from **Advanced → Setup guide**. An install that already has a
+radio chosen is not interrupted.
+
 **Contents**
 
 1. [What the app does](#1-what-the-app-does)

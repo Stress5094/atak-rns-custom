@@ -354,6 +354,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A genuinely new install gets the guided setup instead of a screen
+        // whose empty tiles cannot explain which permission or radio step is
+        // missing. An upgraded install has a stored link and is left alone.
+        //
+        // Debug builds can also open it explicitly, the same way FM_TEST is a
+        // debug-only hook: the guide is not exported, so adb cannot start it
+        // directly for a bench check.
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("onboarding", false)) {
+            // Not manual: Finish must exercise the same path a new install
+            // takes, starting MainActivity again.
+            startActivity(Intent(this, OnboardingActivity::class.java))
+            finish()
+            return
+        }
+        if (savedInstanceState == null && Onboarding.shouldShow(this)) {
+            startActivity(Intent(this, OnboardingActivity::class.java))
+            finish()
+            return
+        }
         setContentView(buildUi())
         PythonRnsService.startBridge(applicationContext)
         // Android 13+ drops every notification SILENTLY until the app asks,
@@ -1786,6 +1805,19 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = if (RadioLink.advancedEnabled(this@MainActivity)) View.VISIBLE else View.GONE
         }
+        // The same guide a new install sees. Kept here rather than on Status:
+        // it is a setup/troubleshooting action, and an operator who skipped it
+        // can find it again without reinstalling.
+        advancedBox.addView(sectionLabel("Setup"))
+        advancedBox.addView(sectionCaption("Permissions, radio link and ATAK in one place"))
+        advancedBox.addView(Ui.outlined(this, "Open setup guide").apply {
+            setOnClickListener {
+                startActivity(
+                    Intent(this@MainActivity, OnboardingActivity::class.java)
+                        .putExtra(OnboardingActivity.EXTRA_MANUAL, true)
+                )
+            }
+        })
         advancedBox.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = "Show detailed status on the Status tab"
             isChecked = RadioLink.statusDetails(this@MainActivity)

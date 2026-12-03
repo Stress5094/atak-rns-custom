@@ -173,6 +173,13 @@ object RadioLink {
 
     fun isBluetooth(context: Context) = transport(context) == TRANSPORT_BLE
 
+    /** Whether a link has ever been saved (or switched on) on this install.
+     *  The onboarding guide uses it to leave an upgraded install alone. */
+    fun hasStoredChoice(context: Context): Boolean {
+        val p = prefs(context)
+        return p.contains(KEY_ACTIVE_TRANSPORT) || p.contains(KEY_TRANSPORT)
+    }
+
     /** The firmware the LoRa board runs. ALWAYS "rnode" when FM is the
      * transport: a stored "meshtastic" survives a switch to FM (so switching
      * back does not lose it) but is not reported, because there is no LoRa
