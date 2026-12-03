@@ -69,6 +69,15 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Publishing $GITHUB_REF_NAME as versionName=$name versionCode=$code"
 
+      # The release body is the CHANGELOG section for this tag, not GitHub's
+      # generated commit list. Fail here, before the keystore is opened and
+      # the APK is built, if the section is missing or empty.
+      - name: Read the release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          python3 tools/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -178,4 +187,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "app/build/outputs/apk/release/app-release.apk#RTAK ${GITHUB_REF_NAME} (arm64)" \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-file "$RUNNER_TEMP/release-notes.md"

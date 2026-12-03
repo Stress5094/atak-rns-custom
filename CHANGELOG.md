@@ -1,11 +1,20 @@
 # Changelog
 
-Release notes for the public repository. The tag is still the version: a
-`v2.0` tag builds `versionName = 2.0`, and the release workflow publishes the
-signed APK. The heading below is the planned next release and can be renamed
-when the tag is chosen.
+Release notes for the public repository. The tag is the version: a `v1.0.1`
+tag builds `versionName = 1.0.1` and `versionCode = 10001`, and the release
+workflow publishes the signed APK.
 
-## Unreleased — planned v2.0
+The pattern for every release: add notes under **Unreleased** as work lands,
+then rename that heading to `## [X.Y.Z] - YYYY-MM-DD` when the tag is ready.
+The release workflow extracts that section and uses it as the GitHub release
+body; a tag with no section fails rather than publishing a generated commit
+list.
+
+## Unreleased
+
+<!-- Add notes here as work lands. Do not tag until this heading is renamed. -->
+
+## [1.0.1] - 2026-12-03
 
 This is the release that brings the standalone tracker into the project and
 puts everything on one local console.
@@ -71,7 +80,7 @@ puts everything on one local console.
 
 ### Verification
 
-- 2,513 desktop tests pass on the Python 3.9 the phone runs.
+- 2,517 desktop tests pass on the Python 3.9 the phone runs.
 - Every push builds the debug APK; the latest `tests` run built
   `app-debug-apk` successfully.
 - The `console-exe` workflow builds `RTAKConsole.exe` on Windows and runs its

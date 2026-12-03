@@ -14,6 +14,24 @@ nothing.
 Ordinary pushes are unchanged: they run the suite and keep a debug APK as a
 workflow artifact for 90 days. Only a tag produces a release.
 
+## Release notes are part of the release
+
+Write the notes in [CHANGELOG.md](../CHANGELOG.md) first. Every release has a
+section headed `## [X.Y.Z] - YYYY-MM-DD`. The workflow extracts the section
+for the tag and uses it as the GitHub release body — `--generate-notes` is not
+used. A tag with no matching section fails before the keystore is opened and
+the APK is built, so there is no release without written notes.
+
+The pattern:
+
+1. Add notes under `## Unreleased` as work lands.
+2. When the release is ready, rename that heading to
+   `## [X.Y.Z] - YYYY-MM-DD`, commit and push, and wait for CI.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+`tools/release_notes.py` does the extraction, and its tests pin the heading
+shape, including that `1.0.1` does not pick up a `1.0.10` section.
+
 ## One-time setup: the signing key
 
 Android will not install an unsigned APK, and an app can only be upgraded by
