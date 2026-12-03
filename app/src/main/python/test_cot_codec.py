@@ -95,7 +95,7 @@ GEOCHAT = (
     b'</__chat><link uid="ANDROID-990000111111111" type="a-f-G-U-C" relation="p-p"/>'
     b'<remarks source="BAO.F.ATAK.ANDROID-990000111111111" to="All Chat Rooms" '
     b'time="2026-07-30T18:30:02.415Z">moving to phase line bravo, eta 10 mikes</remarks>'
-    b'<__serverdestination destinations="192.168.77.5:4242:tcp:ANDROID-990000111111111"/>'
+    b'<__serverdestination destinations="192.0.2.5:4242:tcp:ANDROID-990000111111111"/>'
     b'</detail></event>'
 )
 
@@ -2225,7 +2225,7 @@ DIRECT_CHAT = (
     b'<remarks source="BAO.F.ATAK.ANDROID-0123456789abcdef" '
     b'to="ANDROID-fedcba9876543210" '
     b'time="2026-08-04T15:21:32.000Z">direct message test</remarks>'
-    b'<__serverdestination destinations="192.168.77.5:4242:tcp:ANDROID-0123456789abcdef"/>'
+    b'<__serverdestination destinations="192.0.2.5:4242:tcp:ANDROID-0123456789abcdef"/>'
     b'</detail></event>'
 )
 
