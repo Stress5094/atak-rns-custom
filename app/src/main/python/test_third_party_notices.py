@@ -15,6 +15,8 @@ FILES = (
     "THIRD-PARTY-NOTICES.md",
     "licenses/GPL-2.0.txt",
     "licenses/GPL-3.0.txt",
+    # rns is bundled into the APK and the Windows console exe.
+    "licenses/RETICULUM.txt",
 )
 
 

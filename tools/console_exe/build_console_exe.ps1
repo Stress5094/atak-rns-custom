@@ -38,8 +38,11 @@ function Invoke-Py {
     else { & $pyExe @PyArgs }
 }
 
-Write-Host "Installing PyInstaller, cryptography and pyserial..."
-Invoke-Py -PyArgs @("-m", "pip", "install", "--upgrade", "pip", "pyinstaller", "cryptography", "pyserial")
+# rns is pinned to the version the Android app installs
+# (app/build.gradle.kts), so the exe's gateway and the phone's RNS cannot
+# drift apart without someone choosing to change both.
+Write-Host "Installing PyInstaller, Reticulum, cryptography and pyserial..."
+Invoke-Py -PyArgs @("-m", "pip", "install", "--upgrade", "pip", "pyinstaller", "rns==1.5.7", "cryptography", "pyserial")
 if ($LASTEXITCODE -ne 0) { throw "pip install failed." }
 
 # -- firmware image ---------------------------------------------------------
@@ -67,6 +70,13 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
 $out = Join-Path $PSScriptRoot "dist\RTAKConsole.exe"
 if (-not (Test-Path -LiteralPath $out)) { throw "Build reported success but $out is missing." }
+
+# The exe bundles Reticulum. The licence text and the project notices must
+# travel with it; see THIRD-PARTY-NOTICES.md.
+$dist = Join-Path $PSScriptRoot "dist"
+Copy-Item (Join-Path $root "LICENSE") $dist -Force
+Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.md") $dist -Force
+Copy-Item (Join-Path $root "licenses\RETICULUM.txt") $dist -Force
 
 # -- smoke test -------------------------------------------------------------
 # The exe starts the real server on ephemeral ports and asks its own console

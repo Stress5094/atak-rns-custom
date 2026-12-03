@@ -359,8 +359,9 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
         <h2>TAK uplink</h2>
         <p class="muted">Bridge this machine's RNode mesh to an OpenTAK / TAK server, so the
           whole mesh shows up on the server and server clients can reach the mesh.
-          The gateway runs as a background process using the Reticulum interpreter
-          (<span class="key">$RTAK_GATEWAY_PYTHON</span>, default <span class="key">python3</span>
+          The gateway runs as a background process. The Windows exe uses its bundled
+          Reticulum; from a checkout it uses the interpreter named by
+          <span class="key">$RTAK_GATEWAY_PYTHON</span> (default <span class="key">python3</span>
           on Linux/macOS, <span class="key">python</span> on Windows).</p>
         <fieldset>
           <legend>Server</legend>
@@ -377,13 +378,17 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
             <label>Node id (6 hex)<input id="up-node" type="text" placeholder="abc123"></label>
           </div>
           <div class="grid">
-            <label>RNode port<input id="up-rnode" type="text" value="/dev/ttyUSB0"></label>
+            <label>RNode port<input id="up-rnode" type="text" list="rnode-ports"
+              value="/dev/ttyUSB0" placeholder="COM5 or /dev/ttyUSB0"></label>
             <label>Frequency (Hz)<input id="up-freq" inputmode="numeric" value="915000000"></label>
             <label>Bandwidth (Hz)<input id="up-bw" inputmode="numeric" value="250000"></label>
             <label>Spreading factor<input id="up-sf" inputmode="numeric" value="8"></label>
             <label>Coding rate<input id="up-cr" inputmode="numeric" value="5"></label>
             <label>TX power (dBm)<input id="up-txp" inputmode="numeric" value="22"></label>
           </div>
+          <datalist id="rnode-ports"></datalist>
+          <p class="muted" style="margin:6px 0 0">Ports are the same serial scan the
+            tracker board uses. Reload the page after plugging the RNode in.</p>
         </fieldset>
         <div class="row">
           <button id="up-start" class="primary">Start</button>
@@ -674,6 +679,23 @@ async function bootBoards() {
   fill($("image"), (r.images || []).map(p => p.split(/[\\/]/).slice(-3).join("/")),
        "no built image found");
   $("portnote").textContent = r.port_hint || "";
+  // The same pyserial list the board section uses, so a Windows COM port
+  // does not have to be typed. The field stays editable and the datalist
+  // offers every detected port; the first is only a starting point.
+  const ports = r.ports || [];
+  const rnode = $("up-rnode");
+  const rnodeList = $("rnode-ports");
+  if (rnodeList) {
+    rnodeList.innerHTML = "";
+    ports.forEach(p => {
+      const o = document.createElement("option");
+      o.value = p;
+      rnodeList.appendChild(o);
+    });
+  }
+  if (rnode && ports.length && (!rnode.value || rnode.value === "/dev/ttyUSB0")) {
+    rnode.value = ports[0];
+  }
   const tb = $("methods").querySelector("tbody");
   tb.innerHTML = "";
   (r.methods || []).forEach(m => {

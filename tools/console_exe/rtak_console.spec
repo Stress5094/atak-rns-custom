@@ -17,10 +17,18 @@ What is bundled
   child still needs an interpreter with `rns` and `cryptography`
   ($RTAK_GATEWAY_PYTHON); the launcher points it at the bundled copy.
 
+TAK uplink runs as the same exe with `--gateway`, so Reticulum (rns) itself is
+bundled. That is what removes the "install Python, then pip install rns" step
+on Windows. The gateway scripts are still shipped as data for the
+RTAK_GATEWAY_PYTHON override path.
+
 RTAK_ROOT and TRACKER_FIRMWARE come from the build script or CI. The fallbacks
 make `python -m PyInstaller rtak_console.spec` work from the repo root too.
 """
+import importlib.util
 import os
+
+from PyInstaller.utils.hooks import collect_all
 
 ROOT = os.environ.get("RTAK_ROOT") or os.path.abspath(
     os.path.join(SPECPATH, "..", ".."))
@@ -55,7 +63,7 @@ datas = [(FW, "firmware")]
 GATEWAY_FILES = (
     "tak_rns.py", "tak_gateway.py", "mesh.py", "mesh_view.py", "peers.py",
     "relay.py", "eligibility.py", "tx_policy.py", "cot_codec.py",
-    "compact_zdict.py",
+    "compact_zdict.py", "airtime.py",
 )
 for name in GATEWAY_FILES:
     path = os.path.join(APP_PY, name)
@@ -72,7 +80,22 @@ hiddenimports = [
     "flash_web", "esp_flash", "esp_stub", "fw_update", "provision",
     "passphrase_gen", "mesh",
     "serial", "serial.tools", "serial.tools.list_ports",
+    # The gateway modules, reached from the launcher's --gateway branch.
+    "tak_rns", "tak_gateway", "mesh_view", "peers", "relay",
+    "eligibility", "tx_policy", "cot_codec", "compact_zdict", "airtime",
 ]
+
+# The TAK gateway needs Reticulum. Bundling it is what makes the Windows exe
+# work with no Python install and no RTAK_GATEWAY_PYTHON. RNS is pure Python
+# (cryptography and pyserial are its only dependencies, both already here),
+# but it loads interface modules dynamically, so collect the whole package.
+if importlib.util.find_spec("RNS") is None:
+    raise SystemExit(
+        "Reticulum (rns) is not installed in the build environment. "
+        "Install it first: pip install rns")
+rns_datas, rns_binaries, rns_hidden = collect_all("RNS")
+datas += rns_datas
+hiddenimports += rns_hidden
 
 # Windows has no termios; flash_web falls back to pyserial there. Excluding
 # these keeps the build from failing on the missing POSIX module. Keep them on
@@ -84,7 +107,7 @@ if os.name == "nt":
 a = Analysis(
     [LAUNCHER],
     pathex=[APP_PY, TRACKER_TOOLS, SPECPATH],
-    binaries=[],
+    binaries=rns_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

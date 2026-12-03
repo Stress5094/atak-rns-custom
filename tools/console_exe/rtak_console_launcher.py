@@ -34,6 +34,7 @@ The tracker tree and the gateway
 
 import argparse
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -128,6 +129,21 @@ def _selftest():
             failures.append("bundled gateway script missing (RTAK_GATEWAY_SCRIPT)")
         else:
             print("selftest: gateway script %s" % gateway)
+        # Re-run this exe in its gateway mode. That is the path the TAK uplink
+        # uses on Windows, and it proves the bundled RNS really imports --
+        # --help alone would not, because tak_rns imports RNS lazily.
+        try:
+            proc = subprocess.run(
+                [sys.executable, "--gateway", "--bundle-selftest"],
+                capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or "").strip()
+                failures.append("bundled gateway import failed: %s" % detail)
+            else:
+                print("selftest: %s" % proc.stdout.strip())
+        except Exception as e:  # noqa: BLE001
+            failures.append("could not run the bundled gateway: %s: %s"
+                            % (type(e).__name__, e))
 
     state = tempfile.mkdtemp(prefix="rtak-console-selftest-")
     server = None
@@ -219,6 +235,27 @@ def _run(args):
 
 def main(argv=None):
     _prepare_environment()
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    # The console exe is also the gateway. TakUplink re-runs it with
+    # `--gateway` when no external interpreter is configured, so the Windows
+    # exe needs no Python install and no RTAK_GATEWAY_PYTHON.
+    if argv and argv[0] == "--gateway":
+        if len(argv) > 1 and argv[1] == "--bundle-selftest":
+            try:
+                import RNS
+                import cryptography
+                import serial
+                print("gateway bundle ok: RNS %s, cryptography %s, pyserial %s"
+                      % (getattr(RNS, "__version__", "?"),
+                         cryptography.__version__, serial.__version__))
+                return 0
+            except Exception as e:  # noqa: BLE001
+                print("gateway bundle FAILED: %s: %s" % (type(e).__name__, e),
+                      file=sys.stderr)
+                return 1
+        import tak_rns
+        return tak_rns.main(argv[1:])
 
     # Imported after the path is ready. In a frozen build these are already
     # bundled; from source they come from app/src/main/python.

@@ -18,13 +18,16 @@ additional conditions. Paraphrased, they are:
   models.
 
 The authoritative text ships in the library's own source files and in the
-upstream repository. **These conditions travel with any build of this app that
-is handed to someone else**, because Chaquopy installs `rns` into the APK — the
-app's MIT licence covers the code in this repository, not the bundled library.
-Any binary release must carry the Reticulum License text alongside this notice.
+upstream repository, and is reproduced in
+[licenses/RETICULUM.txt](licenses/RETICULUM.txt). **These conditions travel with
+any build of this app that is handed to someone else**, because Chaquopy
+installs `rns` into the APK and the Windows console exe bundles it — the app's
+MIT licence covers the code in this repository, not the bundled library. Any
+binary release must carry the Reticulum License text alongside this notice.
 
 Reticulum in turn pulls in `pyserial` (BSD 3-Clause) and `cryptography`
-(Apache-2.0 / BSD 3-Clause), which are likewise bundled into the APK.
+(Apache-2.0 / BSD 3-Clause), which are likewise bundled into the APK and the
+Windows console exe.
 
 ## Meshtastic Python client (`meshtastic` 2.7.11)
 

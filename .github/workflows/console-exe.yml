@@ -18,6 +18,8 @@ on:
       - 'app/src/main/assets/firmware/**'
       - 'tracker/rtak-mesh-relay/tools/**'
       - 'tools/console_exe/**'
+      - 'licenses/**'
+      - 'THIRD-PARTY-NOTICES.md'
       - '.github/workflows/console-exe.yml'
   pull_request:
     paths:
@@ -25,6 +27,8 @@ on:
       - 'app/src/main/assets/firmware/**'
       - 'tracker/rtak-mesh-relay/tools/**'
       - 'tools/console_exe/**'
+      - 'licenses/**'
+      - 'THIRD-PARTY-NOTICES.md'
       - '.github/workflows/console-exe.yml'
   workflow_dispatch:
 
@@ -68,9 +72,11 @@ jobs:
           "RTAKConsole.exe: {0:N1} MB" -f ($f.Length / 1MB) |
             Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      - name: Keep the exe
+      # The exe bundles Reticulum, so the licence text and notices go with it
+      # (THIRD-PARTY-NOTICES.md, "Any binary release must carry...").
+      - name: Keep the exe and its notices
         uses: actions/upload-artifact@v4
         with:
           name: RTAKConsole-windows
-          path: tools/console_exe/dist/RTAKConsole.exe
+          path: tools/console_exe/dist/
           if-no-files-found: error

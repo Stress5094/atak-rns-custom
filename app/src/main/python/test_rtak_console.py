@@ -52,6 +52,15 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("Tracker boards", page)
         self.assertIn("Push to allowed phones", page)
 
+    def test_page_offers_the_serial_scan_for_the_rnode(self):
+        # The same /api/env port list the board section uses feeds the RNode
+        # field, so a Windows COM port does not have to be typed.
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertIn('id="up-rnode"', page)
+        self.assertIn('list="rnode-ports"', page)
+        self.assertIn('id="rnode-ports"', page)
+
     def test_tracker_endpoints_need_the_key(self):
         for tok in (False, "wrong", self.token[:-1]):
             self.assertEqual(self.req("/api/env", token=tok)[0], 403)

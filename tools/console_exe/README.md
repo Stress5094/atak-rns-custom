@@ -68,27 +68,44 @@ RTAKConsole.exe --selftest
 ```
 
 `--selftest` starts the server on ephemeral ports, asks its own API for the
-board list, firmware and state, and exits. It needs no board, phone or browser;
-CI uses it to prove the bundle is complete.
+board list, firmware and state, then re-runs the exe in gateway mode to prove
+the bundled Reticulum imports. It needs no board, phone or browser; CI uses it
+to prove the bundle is complete.
 
-## What is inside, and what is not
+## What is inside
 
-Inside: the console modules, the settings/phones admin server, the tracker
-flasher tools, the pyserial transport, and one firmware image.
+The console modules, the settings/phones admin server, the tracker flasher
+tools, the pyserial transport, one firmware image, and **Reticulum (`rns`)**.
 
-Not inside: the firmware image for other boards, and the **TAK gateway's
-Reticulum dependency**. The gateway still runs as a child process, exactly as
-it does from the checkout, and needs an interpreter with `rns` and
-`cryptography`:
+That last one matters. The TAK gateway is still a child process, but when the
+console is frozen and no override is set, the child is the exe itself:
+
+```
+RTAKConsole.exe --gateway --host ... --rnode-port COM5 ...
+```
+
+So a clean Windows machine needs no Python install, no `pip install rns`, and
+no `RTAK_GATEWAY_PYTHON`. Only the mission settings in the page are needed:
+TAK server, passphrase, node id, and the RNode's COM port.
+
+To use a different Reticulum build, set an override and the bundled scripts
+under `gateway/` are used instead:
 
 ```
 set RTAK_GATEWAY_PYTHON=C:\path\to\venv\Scripts\python.exe
 RTAKConsole.exe
 ```
 
-The gateway scripts are bundled under `gateway/`, so that venv does not need a
-checkout. Without it the board flashing, mesh view and phones page all work;
-only *Start* on the TAK uplink tab will fail, with the interpreter error.
+Not inside: firmware images for other boards. Replace the one image with
+`-Image`, or drop a `.bin` beside the exe as below.
+
+## Redistributing
+
+The build copies `LICENSE`, `THIRD-PARTY-NOTICES.md` and
+`licenses\RETICULUM.txt` into `dist\` beside the exe, and the CI artifact
+contains all of them. Keep them together: the exe bundles Reticulum, whose
+licence conditions travel with any copy. See
+[THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
 
 ## Updating the firmware without rebuilding
 

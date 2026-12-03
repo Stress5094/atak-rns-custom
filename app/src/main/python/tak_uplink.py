@@ -9,6 +9,7 @@ free of both RNS and the web layer so it can be tested with a fake interpreter.
 
 import os
 import subprocess
+import sys
 import threading
 
 # The gateway script, next to this module. Run as `python tak_rns.py`, its own
@@ -51,11 +52,21 @@ class TakUplink(object):
     """One gateway child process: start, stop, and a live status."""
 
     def __init__(self, python=None, script=None, mesh_status_path=None):
-        # Windows installs "python" (or the py launcher), not "python3"; the
-        # frozen console on a Windows laptop must not fail on the name alone.
-        default_python = "python" if os.name == "nt" else "python3"
-        self.python = python or os.environ.get("RTAK_GATEWAY_PYTHON", default_python)
-        self.script = script or _GATEWAY_SCRIPT
+        # Three ways to run the gateway, in order:
+        #   1. an explicit interpreter (argument or RTAK_GATEWAY_PYTHON)
+        #   2. the frozen console exe itself, with --gateway; RNS is bundled
+        #   3. python3/python on PATH from a checkout, as on the bench
+        explicit_python = python or os.environ.get("RTAK_GATEWAY_PYTHON")
+        if explicit_python:
+            self.python = explicit_python
+            self.script = script or _GATEWAY_SCRIPT
+        elif getattr(sys, "frozen", False):
+            self.python = sys.executable
+            self.script = "--gateway"
+        else:
+            # Windows installs "python" (or the py launcher), not "python3".
+            self.python = "python" if os.name == "nt" else "python3"
+            self.script = script or _GATEWAY_SCRIPT
         self.mesh_status_path = mesh_status_path
         self._proc = None
         self._log = []
