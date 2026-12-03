@@ -1,0 +1,85 @@
+# Changelog
+
+Release notes for the public repository. The tag is still the version: a
+`v2.0` tag builds `versionName = 2.0`, and the release workflow publishes the
+signed APK. The heading below is the planned next release and can be renamed
+when the tag is chosen.
+
+## Unreleased — planned v2.0
+
+This is the release that brings the standalone tracker into the project and
+puts everything on one local console.
+
+### Added
+
+- **Standalone tracker firmware.** A bare LoRa board can join the phone app's
+  mesh with no phone attached: GPS fix to ATAK position report, beaconing,
+  relaying other nodes' frames, transmit policy, neighbour/seen caches, a
+  derived-key cache so a boot does not pay the KDF twice, and GNSS duty
+  cycling. The relay logic lives in `tracker/rtak-mesh-relay/` and builds into
+  the `microReticulum_Firmware` fork under `tracker/`.
+- **Tracker flashing and provisioning.** The app's Advanced → Flash tab writes
+  the bundled firmware image over USB, refuses a recognised board the image is
+  not for, and provisions a tracker's mesh key and node name. The same tools
+  run from a browser (`tools/flash_web.py`) or a Windows launcher, with no
+  Python install needed.
+- **One web console** on `http://127.0.0.1:47813/` (keyed link): tracker
+  boards, the phones admin page, the TAK uplink, and a live mesh view on one
+  page. It replaces the separate phone-admin page on 47812; the phone server
+  itself stays on 47812.
+- **TAK gateway.** A direct-TCP CoT client over the RNode/RNS mesh, so the mesh
+  appears on an OpenTAK/FreeTAKServer/TAK Server and server clients can reach
+  the mesh. Uplink and downlink carry the same frame types the mesh itself
+  relays; the downlink type filter is documented in
+  `docs/OPENTAK-INTEGRATION.md`. The gateway beacons like a phone, with a
+  hashed slot grid redrawn every cycle.
+- **Mesh view.** The console's Mesh tab shows the gateway's live peer table as
+  a table and a diagram: line colour is the radio (LoRa/FM/Meshtastic/WiFi),
+  solid is direct and dashed is via a relay, dot colour is link grade, and
+  faint lines are probable pairs. It reads `mesh_status.json`, written by the
+  gateway every 2 seconds.
+- **`RTAKConsole.exe`** — a single-file Windows build of the console, built by
+  the `console-exe` CI workflow and covered by a bundle selftest.
+
+### Changed
+
+- The console moved from 8080 to **47813**, in RTAK's own block next to the
+  phone server (47812) and its discovery beacon (47811), clear of every TAK
+  port.
+- The native daemon's KISS-over-WebSocket moved from a hard-coded 8080 to
+  **47814**, configurable as `kiss_ws_port` in `rnoded.conf`. The ESP32 board
+  firmware still uses 80/81.
+- The tracker source is part of this repository under `tracker/`; upstream
+  licensing and the GPL written offer are carried in `THIRD-PARTY-NOTICES.md`.
+
+### Fixed
+
+- The Windows console had no admin channel: CPython on Windows does not expose
+  `AF_UNIX`. It now uses a loopback TCP port with a random per-run token in
+  `control.json`; the Unix socket path is unchanged. The Windows bundle
+  selftest builds, starts and queries the console.
+- The bundled `THIRD-PARTY-NOTICES.md` is refreshed now that the tracker source
+  ships in this repository.
+- Publication scrub: the real node id and bench-subnet values are gone from
+  tests, the privacy checker and its allow list are restored, and the
+  unpushed history was rewritten to remove local build paths. See
+  `tools/privacy_check.sh`.
+
+### Verification
+
+- 2,511 desktop tests pass on the Python 3.9 the phone runs.
+- Every push builds the debug APK; the latest `tests` run built
+  `app-debug-apk` successfully.
+- The `console-exe` workflow builds `RTAKConsole.exe` on Windows and runs its
+  bundle selftest.
+
+### Notes
+
+- The debug APK is a bench build and is not for distribution; it registers the
+  `FM_TEST` receiver. Release APKs are signed only by the release workflow.
+- The TAK gateway needs an interpreter with `rns` and `cryptography`; the
+  Windows console bundles the scripts but not that interpreter. Set
+  `RTAK_GATEWAY_PYTHON` if `python`/`python3` is not the right one.
+- The native daemon's full binary was not rebuilt here (PlatformIO/Portduino
+  is not installed on this machine); `native/config.cpp` was compiled and its
+  default/override checked.

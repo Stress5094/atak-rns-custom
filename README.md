@@ -26,7 +26,7 @@ ATAK <-> this app <-> radio <-> [air] <-> radio <-> this app <-> ATAK
 Everything else is in the **[User guide](docs/USER-GUIDE.md)**: every screen
 and button, and the routing and repeating rules for RNodes and Meshtastic
 boards. [Releasing](docs/RELEASING.md) covers building and publishing a signed
-APK.
+APK. **What changed in each release is in [CHANGELOG.md](CHANGELOG.md).**
 
 Comments in the source sometimes cite "the bench notes" for a measurement.
 Those are the project's working records of seven weeks of radio testing, and
