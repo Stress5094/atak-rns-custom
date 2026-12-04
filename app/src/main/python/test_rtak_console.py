@@ -61,6 +61,54 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn('list="rnode-ports"', page)
         self.assertIn('id="rnode-ports"', page)
 
+    def test_page_has_rnode_firmware_section(self):
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertIn("RNode firmware", page)
+        self.assertIn('id="rport"', page)
+        self.assertIn('id="rgo"', page)
+
+    def test_rnode_env_and_guards(self):
+        self.assertEqual(self.req("/api/rnode/env", token="wrong")[0], 403)
+        self.assertEqual(self.req("/api/rnode/state", token=None)[0], 403)
+        code, env = self.req("/api/rnode/env")
+        self.assertEqual(code, 200)
+        for key in ("ports", "tool", "latest", "state", "note"):
+            self.assertIn(key, env)
+        self.assertIn("busy", env["state"])
+        self.assertEqual(self.req("/api/rnode/flash",
+                                  {"port_index": 999}, token="wrong")[0], 403)
+        self.assertEqual(self.req("/api/rnode/flash",
+                                  {"port_index": 999})[0], 400)
+
+    def test_rnode_update_worker_streams_without_a_board(self):
+        # A fake rnodeconf proves the backend runs the same command and keeps
+        # its output, without needing a real RNode or network in the test.
+        import stat
+        import time
+        script = os.path.join(self._tmp.name, "fake-rnodeconf")
+        with open(script, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "echo 'checking release'\n"
+                    "echo 'flashing /dev/fake0'\n"
+                    "exit 0\n")
+        os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+        old_ports, old_tool = rtak_console._rnode_ports, rtak_console._rnodeconf_path
+        rtak_console._rnode_ports = lambda: ["/dev/fake0"]
+        rtak_console._rnodeconf_path = lambda: script
+        try:
+            updater = rtak_console.RNodeUpdater()
+            updater.start("/dev/fake0")
+            deadline = time.time() + 10
+            while updater.state.snapshot()["busy"] and time.time() < deadline:
+                time.sleep(0.02)
+            state = updater.state.snapshot()
+        finally:
+            rtak_console._rnode_ports, rtak_console._rnodeconf_path = old_ports, old_tool
+        self.assertFalse(state["busy"])
+        self.assertTrue(state["done"])
+        self.assertIn("flashing /dev/fake0", "\n".join(state["log"]))
+
     def test_tracker_endpoints_need_the_key(self):
         for tok in (False, "wrong", self.token[:-1]):
             self.assertEqual(self.req("/api/env", token=tok)[0], 403)

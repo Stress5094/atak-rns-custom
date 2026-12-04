@@ -1,10 +1,12 @@
-"""The one web page: tracker boards and the settings server together.
+"""The one web page: tracker boards, RNode firmware and the settings server.
 
 `settings_server.py serve --web-port 47813` serves this instead of the
 phones-only page. It is the same page as `settings_web` (same token, same
 host check, same admin socket for the phones) plus a "Tracker boards" section
 that flashes and provisions a board over USB, reusing the flasher's own code
-(`flash_web`), so the page and the command line cannot disagree.
+(`flash_web`), so the page and the command line cannot disagree, and an
+"RNode firmware" section that runs `rnodeconf --update` against the selected
+serial port.
 
 WHY ONE PAGE. Flashing a board and pushing settings to the phones used to be
 two pages on two ports with two different keys. In the field the same person
@@ -17,9 +19,15 @@ serves this page: the boards section reports "tracker tools not bundled here"
 and everything else keeps working. The full console needs the checkout.
 """
 
+import glob
+import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
+import time
+import urllib.request
 
 import settings_web
 
@@ -46,6 +54,154 @@ except Exception:                                                # pragma: no co
     flash_web = None
 
 
+RNODE_LATEST_URL = (
+    "https://github.com/markqvist/rnode_firmware/releases/latest/download/release.json")
+RNODE_LATEST_TTL_S = 300
+
+
+def _rnode_ports():
+    """Serial ports the RNode updater may use.
+
+    The tracker flasher already owns the pyserial scan; reuse it so the page
+    and the board section cannot disagree. A packaged server without the
+    tracker tools falls back to the OS device list.
+    """
+    if flash_web is not None:
+        try:
+            return list(flash_web.esp_flash.candidate_ports())
+        except Exception:
+            pass
+    ports = []
+    for pattern in ("/dev/ttyUSB*", "/dev/ttyACM*", "/dev/cu.usbserial*",
+                    "/dev/cu.usbmodem*"):
+        ports.extend(glob.glob(pattern))
+    if os.name == "nt":
+        try:
+            import serial.tools.list_ports as list_ports
+            ports.extend(p.device for p in list_ports.comports())
+        except Exception:
+            pass
+    return sorted(set(ports))
+
+
+def _rnodeconf_path():
+    """The rnodeconf executable, if this install has one.
+
+    The Windows console bundles `rns` (the module) but not the console script,
+    so the page says what is missing rather than pretending an update can run.
+    """
+    path = os.environ.get("RTAK_RNODECONF") or shutil.which("rnodeconf")
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        return path
+    return None
+
+
+class RNodeState(object):
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = False
+        self.status = "idle"
+        self.log = []
+        self.done = None
+        self.port = None
+
+    def emit(self, msg):
+        with self.lock:
+            self.log.append(msg)
+            if len(self.log) > 400:
+                del self.log[:-400]
+            self.status = msg
+
+    def finish(self, ok):
+        with self.lock:
+            self.busy = False
+            self.done = bool(ok)
+            self.status = "done" if ok else "failed"
+
+    def snapshot(self):
+        with self.lock:
+            return {"busy": self.busy, "status": self.status,
+                    "log": list(self.log), "done": self.done,
+                    "port": self.port}
+
+
+class RNodeUpdater(object):
+    """Download and install the latest markqvist RNode firmware.
+
+    The actual update is `rnodeconf --update --force-update <port>`: the same
+    tool, release metadata and cache a person would use at the command line.
+    The console only selects a port from the serial scan and shows its output.
+    """
+
+    def __init__(self, log=None):
+        self.state = RNodeState()
+        self._log = log or (lambda m: None)
+        self._latest = None
+        self._latest_at = 0.0
+        self._lock = threading.Lock()
+
+    def latest(self, force=False):
+        now = time.time()
+        with self._lock:
+            if (not force and self._latest is not None
+                    and now - self._latest_at < RNODE_LATEST_TTL_S):
+                return dict(self._latest)
+        out = {"version": None, "boards": 0, "error": None}
+        try:
+            req = urllib.request.Request(
+                RNODE_LATEST_URL, headers={"User-Agent": "RTAK-console"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = json.load(r)
+            versions = sorted({
+                str(v.get("version")) for v in data.values()
+                if isinstance(v, dict) and v.get("version")
+            }, reverse=True)
+            out["version"] = versions[0] if versions else None
+            out["boards"] = len(data)
+        except Exception as e:
+            out["error"] = str(e)
+        with self._lock:
+            self._latest = dict(out)
+            self._latest_at = now
+        return out
+
+    def start(self, port):
+        ports = _rnode_ports()
+        if port not in ports:
+            raise ValueError("no such serial port")
+        tool = _rnodeconf_path()
+        if tool is None:
+            raise RuntimeError(
+                "rnodeconf is not installed on this machine; install it with "
+                "`pip install rns` or set RTAK_RNODECONF to the executable")
+        with self.state.lock:
+            if self.state.busy:
+                raise RuntimeError("an RNode update is already running")
+            self.state.busy = True
+            self.state.done = None
+            self.state.port = port
+            self.state.status = "starting"
+            self.state.log = ["updating %s to the latest RNode firmware" % port]
+        threading.Thread(target=self._run, args=(tool, port), daemon=True).start()
+
+    def _run(self, tool, port):
+        try:
+            proc = subprocess.Popen(
+                [tool, "--update", "--force-update", port],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1, errors="replace")
+            for line in proc.stdout:
+                line = line.rstrip()
+                if line:
+                    self.state.emit(line)
+            proc.stdout.close()
+            rc = proc.wait()
+            self.state.finish(rc == 0)
+        except Exception as e:
+            self.state.emit("error: %s" % e)
+            self.state.finish(False)
+
+
 class Console(settings_web.WebAdmin):
     """The phones admin page plus the tracker board section."""
 
@@ -54,6 +210,7 @@ class Console(settings_web.WebAdmin):
         super().__init__(state_dir, port=port, bind=bind, log=log)
         self.uplink = tak_uplink.TakUplink(
             mesh_status_path=os.path.join(state_dir, "mesh_status.json"))
+        self.rnode = RNodeUpdater(log=log)
 
     def page(self):
         return CONSOLE_PAGE
@@ -68,6 +225,12 @@ class Console(settings_web.WebAdmin):
             return 200, self._tracker_state()
         if method == "GET" and path == "/api/generate":
             return self._tracker_generate()
+        if method == "GET" and path == "/api/rnode/env":
+            return self._rnode_env()
+        if method == "GET" and path == "/api/rnode/state":
+            return 200, self.rnode.state.snapshot()
+        if method == "POST" and path == "/api/rnode/flash":
+            return self._rnode_flash(body)
         if method == "POST" and path == "/api/flash":
             return self._tracker_flash(body)
         if method == "POST" and path == "/api/provision":
@@ -98,6 +261,39 @@ class Console(settings_web.WebAdmin):
         except (OSError, ValueError):
             return {"ok": False, "me": {}, "nodes": [], "lines": [],
                     "probable": [], "kinds": []}
+
+    # -- RNode firmware --------------------------------------------------------
+
+    def _rnode_env(self):
+        ports = _rnode_ports()
+        return 200, {
+            "ports": ports,
+            "port_hint": ("select the RNode's serial port" if ports
+                          else "no serial port found — plug the RNode in and reload"),
+            "tool": _rnodeconf_path() is not None,
+            "latest": self.rnode.latest(),
+            "state": self.rnode.state.snapshot(),
+            "note": ("The board must be in normal (host-controlled) mode and "
+                     "already provisioned. A blank board needs "
+                     "`rnodeconf --autoinstall` on the command line."),
+        }
+
+    def _rnode_flash(self, body):
+        if flash_web is not None:
+            try:
+                if flash_web.STATE.busy:
+                    return 409, {"error": "a tracker flash or provision is running"}
+            except Exception:
+                pass
+        try:
+            port = _rnode_ports()[int(body["port_index"])]
+        except Exception:
+            return 400, {"error": "no such serial port"}
+        try:
+            self.rnode.start(port)
+        except (ValueError, RuntimeError) as e:
+            return 400, {"error": str(e)}
+        return 202, {"started": True, "port": port}
 
     # -- tracker board section -------------------------------------------------
 
@@ -132,6 +328,8 @@ class Console(settings_web.WebAdmin):
     def _tracker_flash(self, body):
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
+        if self.rnode.state.busy:
+            return 409, {"error": "an RNode update is running"}
         ports, imgs = flash_web.esp_flash.candidate_ports(), flash_web.images()
         try:
             port = ports[int(body["port_index"])]
@@ -153,6 +351,8 @@ class Console(settings_web.WebAdmin):
     def _tracker_provision(self, body):
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
+        if self.rnode.state.busy:
+            return 409, {"error": "an RNode update is running"}
         ports = flash_web.esp_flash.candidate_ports()
         try:
             port = ports[int(body["port_index"])]
@@ -182,6 +382,8 @@ class Console(settings_web.WebAdmin):
         questions, so it is finished in the time one HTTP request takes."""
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
+        if self.rnode.state.busy:
+            return 409, {"error": "an RNode update is running"}
         ports = flash_web.esp_flash.candidate_ports()
         try:
             port = ports[int(body["port_index"])]
@@ -288,6 +490,7 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
   <div id="app">
     <nav class="tabs">
       <button id="tab-boards" type="button" aria-pressed="true">Tracker boards</button>
+      <button id="tab-rnode" type="button" aria-pressed="false">RNode firmware</button>
       <button id="tab-uplink" type="button" aria-pressed="false">TAK uplink</button>
       <button id="tab-mesh" type="button" aria-pressed="false">Mesh</button>
       <button id="tab-phones" type="button" aria-pressed="false">Phones</button>
@@ -351,6 +554,28 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
       <section>
         <h2>Log</h2>
         <pre id="log"></pre>
+      </section>
+    </div>
+
+    <div id="rnode" hidden>
+      <section>
+        <h2>Update an RNode</h2>
+        <p class="muted">Download the latest RNode firmware from the
+          markqvist/RNode_Firmware release and write it to the board on the
+          selected serial port. The board must be in normal (host-controlled)
+          mode and already provisioned; a blank board needs
+          <span class="key">rnodeconf --autoinstall</span> on the command line.</p>
+        <div class="grid">
+          <label>Serial port<select id="rport"></select></label>
+        </div>
+        <div class="row">
+          <button id="rgo" class="primary">Update to latest</button>
+          <span class="muted" id="rversion"></span>
+        </div>
+        <div class="warnbox" id="rwarn">Updating. <b>Do not unplug the board.</b></div>
+        <div class="status" id="rstatus">idle</div>
+        <p class="note" id="rnote"></p>
+        <pre id="rlog"></pre>
       </section>
     </div>
 
@@ -533,7 +758,7 @@ function fill(sel, items, empty) {
 }
 
 // -- tabs ------------------------------------------------------------------
-const TABS = ["boards", "uplink", "mesh", "phones"];
+const TABS = ["boards", "rnode", "uplink", "mesh", "phones"];
 function show(which) {
   TABS.forEach(t => {
     $("tab-" + t).setAttribute("aria-pressed", String(t === which));
@@ -541,6 +766,7 @@ function show(which) {
   });
 }
 $("tab-boards").onclick = () => show("boards");
+$("tab-rnode").onclick = () => show("rnode");
 $("tab-uplink").onclick = () => show("uplink");
 $("tab-mesh").onclick = () => show("mesh");
 $("tab-phones").onclick = () => show("phones");
@@ -791,6 +1017,56 @@ async function pollBoards() {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+// -- RNode firmware --------------------------------------------------------
+async function bootRnode() {
+  const r = await api("/api/rnode/env");
+  fill($("rport"), r.ports || [], r.port_hint || "no serial port found");
+  $("rnote").textContent = r.note || "";
+  let v = "latest firmware unknown";
+  if (r.latest) {
+    if (r.latest.version) {
+      v = "latest RNode firmware " + r.latest.version +
+          " (" + r.latest.boards + " boards)";
+    } else if (r.latest.error) {
+      v = "latest firmware check failed: " + r.latest.error;
+    }
+  }
+  if (!r.tool) v += " · rnodeconf not installed";
+  $("rversion").textContent = v;
+  const ready = (r.ports || []).length > 0 && r.tool;
+  $("rgo").dataset.ready = ready ? "1" : "";
+  $("rgo").disabled = !ready;
+}
+
+$("rgo").onclick = async () => {
+  const sel = $("rport").selectedOptions[0];
+  const port = sel ? sel.text : "";
+  if (!confirm("Update " + port + " to the latest RNode firmware?\n\n" +
+               "Do not unplug the board until it finishes.")) return;
+  $("rgo").disabled = true;
+  const r = await api("/api/rnode/flash", {port_index: +$("rport").value});
+  if (r.error) {
+    alert(r.error);
+    $("rgo").disabled = !$("rgo").dataset.ready;
+  }
+};
+
+async function pollRnode() {
+  const s = await api("/api/rnode/state");
+  setStatus($("rstatus"), s);
+  $("rwarn").style.display = s.busy ? "block" : "none";
+  const log = $("rlog");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = (s.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  if (s.busy) {
+    $("go").disabled = true;
+    $("prov").disabled = true;
+    $("node").disabled = true;
+  }
+  if (!s.busy) $("rgo").disabled = !$("rgo").dataset.ready;
+}
+
 // -- phones ----------------------------------------------------------------
 const WORDS = {
   "waiting for the admin": ["waiting for you to allow it", "warn"],
@@ -911,8 +1187,8 @@ $("cardBtn").addEventListener("click", async () => {
 
 if (!token) { $("locked").style.display = "block"; $("app").style.display = "none"; }
 else {
-  bootBoards(); refresh(); uplinkStatus(); meshStatus();
-  setInterval(() => { pollBoards(); refresh(); uplinkStatus(); meshStatus(); }, 1500);
+  bootBoards(); bootRnode(); refresh(); uplinkStatus(); meshStatus();
+  setInterval(() => { pollBoards(); pollRnode(); refresh(); uplinkStatus(); meshStatus(); }, 1500);
 }
 </script>
 </body>

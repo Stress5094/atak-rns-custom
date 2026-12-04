@@ -107,6 +107,26 @@ contains all of them. Keep them together: the exe bundles Reticulum, whose
 licence conditions travel with any copy. See
 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
 
+## Updating an RNode
+
+The **RNode firmware** tab downloads the latest firmware from
+[markqvist/RNode_Firmware](https://github.com/markqvist/RNode_Firmware) and
+writes it to the selected serial port with:
+
+```
+rnodeconf --update --force-update <port>
+```
+
+The board must be in normal (host-controlled) mode and already provisioned.
+A blank board needs `rnodeconf --autoinstall` on the command line; the page
+does not try to guess a board identity.
+
+The console does not bundle an RNode image or the `rnodeconf` entry point.
+Install it with `pip install rns`, or point `RTAK_RNODECONF` at the executable.
+The page shows the latest release version fetched from GitHub and says when
+`rnodeconf` is missing. Updating can take a few minutes; do not unplug the
+board until it finishes.
+
 ## Updating the firmware without rebuilding
 
 Drop a `.bin` into a `firmware\` folder beside `RTAKConsole.exe`.

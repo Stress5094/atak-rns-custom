@@ -26,6 +26,11 @@ list.
   link. If more than one RNode is advertising it asks which one is on the
   cable instead of guessing by signal strength (two side-by-side radios made
   the strongest one the wrong one on 2026-12-03).
+- **Web console: RNode firmware updates.** The console's RNode firmware tab
+  downloads the latest firmware from markqvist/RNode_Firmware and writes it
+  with `rnodeconf --update --force-update`, after selecting the serial port.
+  The board must be provisioned and in normal mode; the page reports when
+  `rnodeconf` is not installed.
 
 ### Fixed
 
