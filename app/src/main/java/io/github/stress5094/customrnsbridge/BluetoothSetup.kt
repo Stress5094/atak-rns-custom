@@ -59,11 +59,32 @@ class BluetoothSetup(
     private var choiceDialog: AlertDialog? = null
 
     private var title = "Switch to Bluetooth"
+    // true when there is no cable: the radio must already be in pairing mode
+    // and the operator reads the code off its screen.
+    private var manualPairing = false
 
     fun start() {
+        manualPairing = false
+        title = "Switch to Bluetooth"
         showProgress()
         say("Turning on the radio's Bluetooth…")
         executor.execute { radioSteps() }
+    }
+
+    /**
+     * Pair a radio with no cable. Scanning comes first; the operator then gets
+     * one numbered instruction before Android's code box.
+     *
+     * This is the second of the setup guide's two Bluetooth paths. It does not
+     * touch the bridge: with no cable there is nothing to ask the radio.
+     */
+    fun pairNew() {
+        manualPairing = true
+        title = "Pair by Bluetooth"
+        showProgress()
+        say("Looking for RNode radios…\n\nTurn the radio on and make sure its " +
+            "Bluetooth is on.")
+        scan("")
     }
 
     /**
@@ -156,7 +177,10 @@ class BluetoothSetup(
             fail("Bluetooth is off on this phone. Switch it on and try again.")
             return
         }
-        say("Looking for the radio…")
+        say(if (manualPairing)
+            "Looking for RNode radios…\n\nIf several are nearby, pick the one " +
+                "whose screen shows the pairing code."
+        else "Looking for the radio…")
         seen.clear()
         scanner.startScan(null,
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
@@ -194,7 +218,10 @@ class BluetoothSetup(
         if (candidates.isEmpty()) {
             if (finalTry) {
                 stopScan()
-                fail("No RNode found. Check the radio is powered and on the cable, " +
+                fail(if (manualPairing)
+                    "No RNode found. Check the radio is powered and its Bluetooth " +
+                        "is on, then try again."
+                else "No RNode found. Check the radio is powered and on the cable, " +
                     "then try again.")
             }
             return
@@ -215,7 +242,7 @@ class BluetoothSetup(
             finish(device, name)
             return
         }
-        bond(device, name, pin)
+        if (manualPairing) bondManual(device, name) else bond(device, name, pin)
     }
 
     /** Two or more RNodes are advertising: the cable only tells us the PIN for
@@ -224,15 +251,19 @@ class BluetoothSetup(
     private fun askWhich(candidates: List<Triple<BluetoothDevice, Int, String>>, pin: String) {
         dialog?.dismiss()
         val labels = candidates.map { (_, rssi, name) ->
-            "$name  ·  $rssi dBm"
+            val id = Ui.rnodeNodeId(name)
+            (if (id != null) "Node ID $id" else name) + "  ·  $rssi dBm"
         }.toTypedArray()
         choiceDialog = MaterialAlertDialogBuilder(activity)
-            .setTitle("Which radio is on the cable?")
+            .setTitle(if (manualPairing) "Which radio is showing the code?"
+                      else "Which radio is on the cable?")
             .setItems(labels) { _, index ->
                 choiceDialog = null
                 val (device, _, name) = candidates[index]
                 if (device.bondState == BluetoothDevice.BOND_BONDED) {
                     finish(device, name)
+                } else if (manualPairing) {
+                    bondManual(device, name)
                 } else {
                     title = "Pair with $name"
                     showProgress()
@@ -243,6 +274,37 @@ class BluetoothSetup(
                 choiceDialog = null
                 cancel()
             }
+            .setCancelable(false)
+            .show()
+    }
+
+    /**
+     * No cable: one short numbered step before Android takes over.
+     *
+     * The radio's own screen is the only place the code exists in this path,
+     * so say exactly where it is typed. Android's dialog is not ours to draw;
+     * this is the last screen we control before it appears.
+     */
+    private fun bondManual(device: BluetoothDevice, name: String) {
+        dialog?.dismiss()
+        val id = Ui.rnodeNodeId(name)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Pair with " + (if (id != null) "Node ID $id" else name))
+            .setMessage(
+                "1. Hold the radio's button for 5 seconds. Its screen shows a " +
+                    "6-digit code.\n\n" +
+                "2. Tap Pair below.\n\n" +
+                "3. Android shows a box asking for a code. Type those 6 digits " +
+                    "there. It is the radio's code, not your phone's PIN.\n\n" +
+                "The radio stays in pairing mode for about a minute."
+            )
+            .setPositiveButton("Pair") { _, _ ->
+                title = "Pair with $name"
+                showProgress()
+                say("Pairing with $name…")
+                bond(device, name, "")
+            }
+            .setNegativeButton("Cancel") { _, _ -> cancel() }
             .setCancelable(false)
             .show()
     }

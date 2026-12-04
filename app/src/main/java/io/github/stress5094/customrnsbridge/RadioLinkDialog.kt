@@ -769,9 +769,11 @@ class RadioLinkDialog(
         shown.forEach { (address, name) ->
             val device = try { adapter?.getRemoteDevice(address) } catch (e: Exception) { null }
             val bonded = device?.bondState == BluetoothDevice.BOND_BONDED
+            val id = Ui.rnodeNodeId(name)
             deviceBox.addView(deviceRow(
-                label = name,
-                detail = if (bonded) "$address · paired" else "$address · tap to pair",
+                label = if (id != null) "Node ID $id" else name,
+                detail = (if (id != null) "$name · " else "") + address +
+                    (if (bonded) " · paired" else " · tap to pair"),
                 selected = address == chosenAddress,
                 bonded = bonded,
             ) {
@@ -833,13 +835,16 @@ class RadioLinkDialog(
         MaterialAlertDialogBuilder(activity)
             .setTitle("Pair with $name")
             .setMessage(if (overCable)
-                    "If this is the radio on this phone's cable, the app puts it into " +
-                        "pairing mode and fills in the code.\n\nIf it is a different " +
-                        "radio, hold its button for 5 seconds first and type the code " +
-                        "from its screen when Android asks."
-                else "Hold the radio's button for 5 seconds to put it into pairing " +
-                    "mode, then tap Pair and type the code from its screen when " +
-                    "Android asks.")
+                    "1. Keep this radio on the phone's USB cable.\n" +
+                        "2. Tap Pair below. The app turns on its Bluetooth and puts " +
+                        "it into pairing mode.\n" +
+                        "3. Android may ask for a 6-digit code. The app fills it in; " +
+                        "if it cannot, the code is shown here to type."
+                else "1. Hold the radio's button for 5 seconds. Its screen shows a " +
+                    "6-digit code.\n" +
+                        "2. Tap Pair below.\n" +
+                        "3. Android shows a code box: type those 6 digits there. " +
+                        "That is the radio's pairing code, not your phone's PIN.")
             .setNegativeButton("Not now", null)
             .setPositiveButton("Pair") { _, _ ->
                 BluetoothSetup(activity) { _, _ -> renderDevices() }

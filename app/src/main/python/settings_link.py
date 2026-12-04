@@ -334,6 +334,17 @@ def status(kotlin_json=""):
     return _call(kotlin_json, run)
 
 
+def local_info():
+    """Kotlin entry point for the setup guide: the two answers it needs
+    before the mesh starts -- whether a settings PIN exists, and this phone's
+    settings id for a server's admin to allow. Deliberately does not call
+    _get_host()/_get_receiver().status: no node name, no network client."""
+    def run():
+        r = _get_receiver()
+        return {"has_pin": r.has_pin(), "phone_id": r.phone_id}
+    return _call("", run)
+
+
 def set_pin(new, old=""):
     return _call("", lambda: (_get_receiver().set_pin(new, old or None), {"ok": True})[1])
 

@@ -120,6 +120,16 @@ class SettingsLinkTest(_Fixture):
         self.assertEqual(rb._load_passphrase()[0], "old pass")
         self.assertEqual(back["coverage"]["fm_mhz"], "146.000")
 
+    def test_local_info_answers_the_setup_guide_without_starting_the_mesh(self):
+        # The guide asks before the bridge exists: has_pin decides whether to
+        # show the PIN form, and phone_id is what a server's admin allowlists.
+        out = self._j(sl.local_info())
+        self.assertFalse(out["has_pin"])
+        self.assertTrue(out["phone_id"])
+        self._j(sl.set_pin(PIN))
+        self.assertTrue(self._j(sl.local_info())["has_pin"])
+        self.assertEqual(self._j(sl.local_info())["phone_id"], out["phone_id"])
+
     def test_trust_on_approval_then_the_next_change_applies_by_itself(self):
         self._j(sl.set_pin(PIN))
         qr = self._share_team_settings(lora=True)

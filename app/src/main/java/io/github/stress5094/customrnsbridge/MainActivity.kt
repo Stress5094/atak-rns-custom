@@ -88,6 +88,16 @@ class MainActivity : AppCompatActivity() {
          *  arrive over WiFi (SettingsShareUi.onEvent). Null otherwise. */
         @Volatile var visible: MainActivity? = null
 
+        /** Where the setup guide asks the main screen to open after it closes:
+         *  "network" (Network settings), "scan" (the settings QR scanner), or
+         *  "share" (the Share tab). */
+        const val EXTRA_OPEN = "io.github.stress5094.customrnsbridge.OPEN"
+
+        /** The same request when the guide was opened from Advanced and is
+         *  merely finishing back onto an existing main screen, where there is
+         *  no new Intent to carry it. */
+        @Volatile var pendingOpen: String? = null
+
         /** How long Quit waits for the services' onDestroy (which unkeys PTT) before
          *  ending the process. See quitApp(). */
         private const val QUIT_GRACE_MS = 1500L
@@ -395,6 +405,30 @@ class MainActivity : AppCompatActivity() {
         LogRecorder.start(applicationContext)
         Log.i(TAG, "log recording resumed: ${LogRecorder.currentLogFile()?.name}")
         renderLog()
+        if (savedInstanceState == null) openFromGuide(intent.getStringExtra(EXTRA_OPEN))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFromGuide(intent.getStringExtra(EXTRA_OPEN))
+    }
+
+    /**
+     * The setup guide's last page offers direct buttons instead of leaving the
+     * operator to find the Status tab. A short delay lets the bridge's first
+     * read of the radio config answer, so Network settings is not shown as
+     * unavailable for the second it takes Python to start.
+     */
+    private fun openFromGuide(open: String?) {
+        if (open.isNullOrEmpty()) return
+        handler.postDelayed({
+            when (open) {
+                "network" -> showNetworkSettings()
+                "scan" -> shareUi.scanQr()
+                "share" -> showShareTab()
+            }
+        }, 700)
     }
 
     override fun onResume() {
@@ -409,6 +443,10 @@ class MainActivity : AppCompatActivity() {
         registerCoverageFixHook()
         if (currentTab == 4) shareUi.pageVisible(true)
         visible = this
+        pendingOpen?.let {
+            pendingOpen = null
+            openFromGuide(it)
+        }
         // Opened from the "settings are waiting" notification, or came back
         // after one arrived: show it.
         if (SettingsShareUi.unseenOffer) showSharedSettingsOffers()

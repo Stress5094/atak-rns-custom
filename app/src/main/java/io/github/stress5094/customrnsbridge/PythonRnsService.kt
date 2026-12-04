@@ -94,6 +94,22 @@ object PythonRnsService {
         fmTestReceiver = receiver
     }
 
+    /**
+     * Start the Python interpreter without starting the mesh or its services.
+     *
+     * The setup guide needs three small answers before the bridge exists --
+     * whether a settings PIN is set, this phone's settings id, and the node id
+     * it can show on the radio's screen. Importing rns_bridge for these is
+     * harmless; bringing up Reticulum and the radio is not, because the guide
+     * may still be asking whether there is a radio at all. MainActivity starts
+     * the full bridge when the guide closes.
+     */
+    fun startPython(context: Context) {
+        if (!Python.isStarted()) {
+            Python.start(AndroidPlatform(context))
+        }
+    }
+
     fun startBridge(context: Context) {
         // Before anything else, so the radio parameters and the negotiated
         // bitrate are in the file rather than only in a ring buffer that will

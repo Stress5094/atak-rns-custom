@@ -39,6 +39,11 @@ class RestartActivity : Activity() {
             relaunch.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             )
+            // The setup guide may have asked for Network settings or the
+            // scanner after the restart; the new process is what opens it.
+            intent.getStringExtra(EXTRA_OPEN)?.let {
+                relaunch.putExtra(MainActivity.EXTRA_OPEN, it)
+            }
             startActivity(relaunch)
         }
 
@@ -50,5 +55,6 @@ class RestartActivity : Activity() {
 
     companion object {
         const val EXTRA_PID = "io.github.stress5094.customrnsbridge.RESTART_PID"
+        const val EXTRA_OPEN = MainActivity.EXTRA_OPEN
     }
 }

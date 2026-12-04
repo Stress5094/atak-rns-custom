@@ -14,13 +14,28 @@ list.
 
 ### Added
 
-- **First-run setup guide.** A new install opens a four-step guide before the
-  main screen: it asks for the permissions the radio and background service
-  need (with a plain reason on each row and a way out of a permanent refusal),
-  finds a USB RNode and lets Android grant this app access to it, pairs an
-  RNode over Bluetooth, and shows the one ATAK server setting. It can be
-  opened again from **Advanced → Setup guide**. An install that already has a
-  radio chosen is not interrupted.
+- **First-run setup guide.** A new install opens a seven-step guide before the
+  main screen: permissions (with a plain reason on each row and a way out of a
+  permanent refusal), a radio connection, optional settings from a team server,
+  a PIN for accepting settings, the one ATAK server setting, and where the
+  LoRa/network settings live afterwards. It can be opened again from
+  **Advanced → Setup guide**. An install that already has a radio chosen is
+  not interrupted.
+- **Guided radio connection.** USB and Bluetooth are now two separate paths
+  with numbered steps instead of one column of text. The Bluetooth page names
+  the code box Android shows and says to type the six digits from the radio's
+  screen there, not the phone's PIN. The cable path still fills the code in.
+  Scanned and paired RNodes show **Node ID** so several radios on a table are
+  easy to tell apart, and the guide offers to put the node ID on the radio's
+  screen.
+- **Audio and location from the start.** The guide now asks for microphone
+  access for the FM backup link and the audio bench, and for location so the
+  Coverage map works without a separate detour.
+- **PIN and team settings during setup.** The guide can set the 4–12 digit
+  settings PIN, add a settings server by scanned code or address, and shows
+  this phone's ID for the server's admin. The last page explains
+  **Status → Network settings**, **Share settings**, and **Scan QR**, with
+  buttons that open Network settings or the scanner.
 - **Bluetooth pairing from the guide.** The guide starts the bridge only for
   the pairing commands, then hands off through a clean restart with the new
   link. If more than one RNode is advertising it asks which one is on the

@@ -54,7 +54,8 @@ class SettingsShareUi(
         private const val NOTIF_ID = 5094
         private const val ROSTER_REFRESH_MS = 2000L
         // settings_net.CARD_PREFIX: a server's code rather than settings.
-        private const val SERVER_CODE_PREFIX = "RTAKSRV1."
+        // Public: the setup guide's server step scans the same code.
+        const val SERVER_CODE_PREFIX = "RTAKSRV1."
 
         /** An offer arrived over WiFi and nobody has looked at it yet: the
          *  main screen opens it on its next resume. */

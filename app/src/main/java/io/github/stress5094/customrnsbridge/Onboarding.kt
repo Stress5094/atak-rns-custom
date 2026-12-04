@@ -50,7 +50,7 @@ object Onboarding {
      * location item as well on those phones would put the same permission on
      * screen twice.
      */
-    fun plan(sdk: Int, fm: Boolean = false, coverage: Boolean = false): List<Item> {
+    fun plan(sdk: Int, fm: Boolean = true, coverage: Boolean = true): List<Item> {
         val items = mutableListOf<Item>()
         if (sdk >= 33) {
             items += Item(
@@ -85,10 +85,11 @@ object Onboarding {
         if (fm) {
             items += Item(
                 GROUP_MICROPHONE,
-                "Microphone",
-                "Only for the FM backup link: the app records from the USB sound " +
-                    "card to hear the handheld.",
-                "Optional · FM",
+                "Audio for the radio",
+                "Lets the FM backup link hear the handheld through the USB sound " +
+                    "card, and lets the audio bench check the cable. The LoRa " +
+                    "radio itself does not need it.",
+                "For the radio",
                 listOf(Manifest.permission.RECORD_AUDIO),
             )
         }
@@ -96,9 +97,9 @@ object Onboarding {
             items += Item(
                 GROUP_LOCATION,
                 "Location",
-                "Only for the Coverage map: it plots range from this phone's " +
-                    "position. The radio link does not use it.",
-                "Optional · Coverage",
+                "Lets the Coverage map plot range from this phone's position. It " +
+                    "is on by default once allowed; the radio link does not use it.",
+                "For the Coverage map",
                 listOf(Manifest.permission.ACCESS_FINE_LOCATION,
                        Manifest.permission.ACCESS_COARSE_LOCATION),
             )

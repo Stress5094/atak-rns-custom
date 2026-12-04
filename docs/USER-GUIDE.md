@@ -8,12 +8,15 @@ Where a number is given, it is the value in the source code, and the Python
 module is named so you can check it. If this guide and the code ever disagree,
 the code is right.
 
-**First run.** A new install opens a setup guide before the main screen. It
-asks for the permissions the radio and the background service need, marks a
-refusal that Android will no longer prompt for, finds a USB radio or opens the
-Bluetooth picker, and shows the one ATAK server setting. The guide can be
-opened again from **Advanced → Setup guide**. An install that already has a
-radio chosen is not interrupted.
+**First run.** A new install opens a seven-step setup guide before the main
+screen. It asks for the permissions the radio and the background service need
+(including audio for the FM link and location for the Coverage map), marks a
+refusal that Android will no longer prompt for, connects the radio by USB or
+Bluetooth with numbered steps, can add a settings server, sets the PIN used to
+accept shared settings, shows the one ATAK server setting, and ends by showing
+where **Status → Network settings** and **Status → Scan QR** are. The guide
+can be opened again from **Advanced → Setup guide**. An install that already
+has a radio chosen is not interrupted.
 
 **Contents**
 
@@ -101,11 +104,15 @@ The dialog asks two questions:
   about a minute.
 
   **Pairing by hand** (no cable): pick **Bluetooth** under Connection, tap
-  **Scan for radios**, then tap the radio and **Pair**.
+  **Scan for radios**, then tap the radio and **Pair**. Each radio is listed
+  with its **Node ID** (for example `7CD4`), so several radios on a table are
+  easy to tell apart.
   - If that radio is on this phone's cable, the app puts it into pairing
     mode and fills in the code, as above.
   - Otherwise, first hold the radio's button for 5 seconds to put it into
-    pairing mode, and type the code from its screen when Android asks.
+    pairing mode. Android will show a code box: type the six digits from the
+    radio's screen there. That is the radio's pairing code, not the phone's
+    settings PIN.
   - Then tap **Save** and restart.
 
   Bluetooth radios don't appear in Android's own Bluetooth settings, which is

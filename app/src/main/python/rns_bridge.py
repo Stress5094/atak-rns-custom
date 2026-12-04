@@ -6299,6 +6299,17 @@ def _load_display_enabled():
         return enabled
 
 
+def get_node_id():
+    """Kotlin entry point: this phone's mesh node id.
+
+    Used by the setup guide before the bridge starts, so the radio's screen
+    can show the id that tells one node from another on a table full of them.
+    Reading it is also what creates the id on a fresh install, which the
+    bridge would do at startup anyway.
+    """
+    return _NODE_ID
+
+
 def get_radio_display():
     """Kotlin entry point. "on" when the radio is showing our status."""
     return "on" if _load_display_enabled() else "off"

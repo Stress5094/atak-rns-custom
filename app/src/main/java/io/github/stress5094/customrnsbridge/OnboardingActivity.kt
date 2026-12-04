@@ -11,8 +11,13 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,15 +28,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialProber
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
- * The first-run guide: permissions, the radio link, and ATAK, in the order
- * they actually fail.
+ * The first-run guide: permissions, the radio, getting settings from the team,
+ * a PIN, ATAK, and where the settings live afterwards.
  *
  * It is deliberately separate from MainActivity. MainActivity starts Python
  * and the bridge services in onCreate; the guide must be able to run before
@@ -43,6 +51,12 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
  * is false both before the first ask and after a permanent refusal; the
  * remembered `asked` flag is what tells them apart. Without it a "Blocked" row
  * offers a button that silently does nothing.
+ *
+ * RADIO PAIRING IS DELIBERATELY TWO BUTTONS. The old page mixed USB, the
+ * radio picker and Bluetooth setup in one column of text, which is a lot to
+ * read while holding a radio. USB and Bluetooth now lead to their own short
+ * steps. The Bluetooth path also names the code box: Android asks for the
+ * six digits on the radio's screen, not the phone's own PIN.
  */
 class OnboardingActivity : AppCompatActivity() {
     companion object {
@@ -57,8 +71,11 @@ class OnboardingActivity : AppCompatActivity() {
         private const val STEP_WELCOME = 0
         private const val STEP_PERMISSIONS = 1
         private const val STEP_RADIO = 2
-        private const val STEP_ATAK = 3
-        private const val STEPS = 4
+        private const val STEP_SERVER = 3
+        private const val STEP_PIN = 4
+        private const val STEP_ATAK = 5
+        private const val STEP_SETTINGS = 6
+        private const val STEPS = 7
 
         private const val ACTION_USB_PERMISSION =
             "io.github.stress5094.customrnsbridge.ONBOARDING_USB_PERMISSION"
@@ -69,20 +86,48 @@ class OnboardingActivity : AppCompatActivity() {
         private const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
     }
 
+    private enum class RadioMode { NONE, USB, BLUETOOTH, FM }
+
     private var step = STEP_WELCOME
     private var manual = false
-    private var wantsFm = false
-    private var wantsCoverage = false
     private var pendingGroup: String? = null
-    private var openRadioAfterGrant = false
+    private var pairAfterGrant: String? = null
     private var awaitingUsbName: String? = null
     // The radio step may have to start the bridge for the one-tap
-    // "Switch to Bluetooth" path: it asks Python to put the radio into pairing
+    // "pair over the cable" path: it asks Python to put the radio into pairing
     // mode and read its PIN over the USB cable. If we start it, or if the
     // chosen transport changes, finish hands off through RestartActivity so
     // the new link is born in a fresh process.
     private var startedBridge = false
     private var radioChanged = false
+    private var radioMode = RadioMode.NONE
+    private var openOnMain: String? = null
+
+    // Shared by the PIN step, the server step, and the node-ID line: one
+    // settings_link call answers has_pin and phone_id without starting the
+    // mesh. Loaded once, in the background.
+    private var localInfo: JSONObject? = null
+    private var localInfoLoading = false
+    private var localInfoTried = false
+    private var pinSetLocally = false
+    private var pinMessage: String? = null
+    private var pinBusy = false
+    private var pinField: EditText? = null
+    private var pinConfirmField: EditText? = null
+    private var pinStatusView: TextView? = null
+    private var pinButton: MaterialButton? = null
+
+    private var serverMessage: String? = null
+    private var serverBusy = false
+    private var serverStatusView: TextView? = null
+
+    private var nodeId: String? = null
+    private var nodeIdLoading = false
+    private var nodeIdTried = false
+    private var screenWanted = true
+
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
 
     private lateinit var titleView: TextView
     private lateinit var progressText: TextView
@@ -97,17 +142,32 @@ class OnboardingActivity : AppCompatActivity() {
         getSystemService(Context.USB_SERVICE) as UsbManager
     }
 
+    // A launcher registered after onCreate throws, so it is a property. A
+    // server's code is the only thing this guide scans; settings from another
+    // phone are handled on the Status tab's own Scan QR, after setup.
+    private val qrScan = registerForActivityResult(ScanContract()) { r ->
+        val text = r.contents ?: return@registerForActivityResult
+        if (text.startsWith(SettingsShareUi.SERVER_CODE_PREFIX)) {
+            addServer(text)
+        } else {
+            serverMessage = "That code is not a settings server. To take settings " +
+                "from another phone, use Status → Scan QR after this guide."
+            if (step == STEP_SERVER) render(preserveScroll = true)
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         val group = pendingGroup
         pendingGroup = null
-        if (group == Onboarding.GROUP_BLUETOOTH && openRadioAfterGrant) {
-            openRadioAfterGrant = false
+        if (group == Onboarding.GROUP_BLUETOOTH && pairAfterGrant != null) {
+            val action = pairAfterGrant
+            pairAfterGrant = null
             if (RadioLinkDialog.hasPermissions(this)) {
-                openRadioPicker()
+                if (action == "cable") startCablePairing() else startManualPairing()
             } else {
-                toast("Bluetooth permission is still needed to choose a radio. " +
+                toast("Bluetooth permission is still needed to pair a radio. " +
                     "USB still works.")
             }
         }
@@ -167,6 +227,8 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         active = false
+        io.shutdownNow()
+        main.removeCallbacksAndMessages(null)
         try {
             unregisterReceiver(usbReceiver)
         } catch (e: Exception) {
@@ -253,28 +315,37 @@ class OnboardingActivity : AppCompatActivity() {
             STEP_WELCOME -> "Set up ATAK Radio Bridge"
             STEP_PERMISSIONS -> "Allow the phone to use the radio"
             STEP_RADIO -> "Connect your radio"
-            else -> "Point ATAK at this app"
+            STEP_SERVER -> "Get settings from your team"
+            STEP_PIN -> "Set a PIN for settings changes"
+            STEP_ATAK -> "Point ATAK at this app"
+            else -> "Radio settings and sharing"
         }
         backButton.visibility = if (step > STEP_WELCOME) View.VISIBLE else View.GONE
-        skipButton.visibility = if (step == STEP_ATAK) View.GONE else View.VISIBLE
+        skipButton.visibility = if (step == STEP_SETTINGS) View.GONE else View.VISIBLE
         nextButton.text = when (step) {
             STEP_WELCOME -> "Start"
-            STEP_ATAK -> "Finish"
+            STEP_SETTINGS -> "Finish"
             else -> "Continue"
         }
         body.removeAllViews()
+        pinStatusView = null
+        serverStatusView = null
+        pinButton = null
         when (step) {
             STEP_WELCOME -> renderWelcome()
             STEP_PERMISSIONS -> renderPermissions()
             STEP_RADIO -> renderRadio()
-            else -> renderAtak()
+            STEP_SERVER -> renderServer()
+            STEP_PIN -> renderPin()
+            STEP_ATAK -> renderAtak()
+            else -> renderSettingsHelp()
         }
         if (preserveScroll) scroller.post { scroller.scrollTo(0, scrollY) }
     }
 
     private fun advance() {
         when (step) {
-            STEP_ATAK -> finishSetup()
+            STEP_SETTINGS -> finishSetup()
             STEP_RADIO -> {
                 if (!RadioLink.hasStoredChoice(this)) {
                     MaterialAlertDialogBuilder(this)
@@ -282,17 +353,31 @@ class OnboardingActivity : AppCompatActivity() {
                         .setMessage("The bridge cannot reach ATAK without one. You can " +
                             "choose it later in Advanced → Radio link.")
                         .setPositiveButton("Continue anyway") { _, _ ->
-                            step = STEP_ATAK
+                            step = STEP_SERVER
                             render()
                         }
-                        .setNegativeButton("Choose now") { _, _ -> openRadioPicker() }
+                        .setNegativeButton("Choose now") { _, _ -> render(preserveScroll = true) }
                         .show()
                     return
                 }
-                step++
+                applyScreenSetting()
+                step = STEP_SERVER
+                render()
+            }
+            STEP_PIN -> {
+                if (pinBusy) return
+                val hasPin = pinSetLocally || localInfo?.optBoolean("has_pin") == true
+                val newPin = pinField?.text?.toString().orEmpty()
+                val again = pinConfirmField?.text?.toString().orEmpty()
+                if (!hasPin && (newPin.isNotEmpty() || again.isNotEmpty())) {
+                    savePin(advanceAfter = true)
+                    return
+                }
+                step = STEP_ATAK
                 render()
             }
             else -> {
+                if (step == STEP_ATAK) applyScreenSetting()
                 step++
                 render()
             }
@@ -306,16 +391,25 @@ class OnboardingActivity : AppCompatActivity() {
             return
         }
         if (!manual) {
-            startActivity(Intent(this, MainActivity::class.java))
+            startActivity(mainIntent())
+        } else if (openOnMain != null) {
+            // Advanced → Setup guide runs on top of the main screen. No new
+            // Intent will be created, so leave the request where its onResume
+            // will find it.
+            MainActivity.pendingOpen = openOnMain
         }
         finish()
+    }
+
+    private fun mainIntent(): Intent = Intent(this, MainActivity::class.java).apply {
+        openOnMain?.let { putExtra(MainActivity.EXTRA_OPEN, it) }
     }
 
     /**
      * Hand off through the restart trampoline, not just start MainActivity.
      * Python was initialised with whatever transport the guide started (USB,
      * so the pairing commands could reach the radio), and the radio-link
-     * dialog may have saved Bluetooth since. A process that is started fresh
+     * choice may have saved Bluetooth since. A process that is started fresh
      * with the saved choice is the only state the normal app trusts after a
      * transport change; MainActivity's own restart button does the same.
      */
@@ -327,6 +421,7 @@ class OnboardingActivity : AppCompatActivity() {
             Intent(this, RestartActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid())
+                .putExtra(RestartActivity.EXTRA_OPEN, openOnMain)
         )
         finish()
     }
@@ -335,21 +430,16 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun renderWelcome() {
         body.addView(paragraph(
-            "This guide sets up the two things that decide whether the bridge " +
-                "works: Android permissions, and the radio link."
+            "This guide connects the radio, sets a PIN for settings changes, " +
+                "and points ATAK at the app. It takes about two minutes."
         ))
+        body.addView(section("You need"))
+        body.addView(bullet("This phone and an RNode radio."))
+        body.addView(bullet("A USB data cable, or the radio's Bluetooth."))
+        body.addView(bullet("ATAK-CIV installed."))
         body.addView(paragraph(
-            "You need this phone, an RNode radio (USB cable or Bluetooth), and " +
-                "ATAK-CIV installed. The guide takes about two minutes."
-        ))
-        body.addView(section("What it will do"))
-        body.addView(bullet("Ask for the permissions the radio and the background service need."))
-        body.addView(bullet("Find the radio and let Android grant this app access to it."))
-        body.addView(bullet("Show the one ATAK setting that makes the map work."))
-        body.addView(paragraph(
-            "USB does not need a runtime permission. Android will still ask once " +
-                "for the radio itself, and you can tick “Always open ATAK Radio " +
-                "Bridge” so it reconnects without asking again."
+            "Everything can be changed later. The same guide is under " +
+                "Advanced → Setup guide."
         ))
     }
 
@@ -357,51 +447,33 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun renderPermissions() {
         body.addView(paragraph(
-            "Android asks for these one at a time. Each row says what it is for; " +
-                "none of them is used for anything else."
+            "Allow each row. Android asks one at a time; each row says what it " +
+                "is for and nothing is used for anything else."
+        ))
+        body.addView(paragraph(
+            "Audio is for the FM backup link and the audio bench. Location makes " +
+                "the Coverage map work, and it is ready to use once allowed."
         ))
 
-        body.addView(MaterialCheckBox(this).apply {
-            text = "I also use an FM handheld as a backup"
-            isChecked = wantsFm
-            setOnCheckedChangeListener { _, on ->
-                if (on != wantsFm) {
-                    wantsFm = on
-                    render(preserveScroll = true)
-                }
-            }
-        })
-        body.addView(MaterialCheckBox(this).apply {
-            text = "I want the Coverage map"
-            isChecked = wantsCoverage
-            setOnCheckedChangeListener { _, on ->
-                if (on != wantsCoverage) {
-                    wantsCoverage = on
-                    render(preserveScroll = true)
-                }
-            }
-        })
-
-        val plan = Onboarding.plan(Build.VERSION.SDK_INT, wantsFm, wantsCoverage)
+        val plan = Onboarding.plan(Build.VERSION.SDK_INT)
         plan.forEach { body.addView(permissionRow(it)) }
 
         body.addView(full(Ui.outlined(this, "Re-check permissions").apply {
             setOnClickListener { render(preserveScroll = true) }
         }))
 
-        if (!RadioLinkDialog.hasPermissions(this)) {
+        body.addView(paragraph(
+            "A USB cable does not need Nearby devices; Bluetooth does."
+        ))
+        if (!isGranted(Manifest.permission.RECORD_AUDIO)) {
             body.addView(warning(
-                "Needed only if the radio is connected over Bluetooth. " +
-                    "A USB cable does not use it."
+                "Without audio the FM backup link can transmit but will never " +
+                    "hear the handheld."
             ))
         }
-        if (wantsFm && !isGranted(Manifest.permission.RECORD_AUDIO)) {
-            body.addView(warning(
-                "Without the microphone permission the FM link can transmit but " +
-                    "will never hear anything."
-            ))
-        }
-        if (wantsCoverage && !isGranted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            !isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
             body.addView(warning("Without location the Coverage map cannot plot a range."))
         }
     }
@@ -482,69 +554,117 @@ class OnboardingActivity : AppCompatActivity() {
     // -- step 3: radio ---------------------------------------------------------
 
     private fun renderRadio() {
-        body.addView(paragraph(
-            "Choose how this phone reaches the radio. USB is the simplest; " +
-                "Bluetooth needs one pairing first. The full radio settings are " +
-                "in the same picker when you need them."
-        ))
-
-        val chosen = RadioLink.hasStoredChoice(this)
-        body.addView(TextView(this).apply {
-            text = when {
-                !chosen -> "No radio chosen yet."
-                RadioLink.isFm(this@OnboardingActivity) -> "FM handheld only."
-                RadioLink.isBluetooth(this@OnboardingActivity) ->
-                    "Bluetooth: " + (RadioLink.bleName(this@OnboardingActivity)
-                        ?: RadioLink.bleAddress(this@OnboardingActivity)
-                        ?: "no device chosen")
-                else -> "USB cable."
+        if (radioMode == RadioMode.NONE && RadioLink.hasStoredChoice(this)) {
+            radioMode = when {
+                RadioLink.isFm(this) -> RadioMode.FM
+                RadioLink.isBluetooth(this) -> RadioMode.BLUETOOTH
+                else -> RadioMode.USB
             }
-            Ui.style(this, Ui.Type.TITLE_SMALL)
-            setPadding(0, dp(4), 0, dp(8))
-        })
+        }
+        paragraph("Choose one way to connect. You can change it later in " +
+            "Status → Radio link.").also { body.addView(it) }
 
-        body.addView(full(Ui.filled(this, "Choose radio (USB or Bluetooth)…").apply {
-            setOnClickListener { openRadioPicker() }
-        }))
-        body.addView(full(Ui.outlined(this, "Use the USB cable").apply {
+        radioChoice(
+            "USB cable",
+            "Plug the radio in. Android asks once and then reconnects by itself.",
+            RadioMode.USB
+        )
+        radioChoice(
+            "Bluetooth",
+            "Pair once, then unplug. The radio needs its own battery.",
+            RadioMode.BLUETOOTH
+        )
+
+        when (radioMode) {
+            RadioMode.USB -> renderUsbRadio()
+            RadioMode.BLUETOOTH -> renderBluetoothRadio()
+            RadioMode.FM -> body.addView(paragraph(
+                "This phone is set to FM only. Use Status → Radio link to " +
+                    "return to an RNode."
+            ))
+            RadioMode.NONE -> body.addView(paragraph(
+                "Tap USB cable or Bluetooth above to start."
+            ))
+        }
+
+        body.addView(section("Telling nodes apart"))
+        body.addView(paragraph(
+            "The radio's screen can show this phone's node ID. With several " +
+                "nodes on the table, that is what tells them apart."
+        ))
+        body.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "Show this phone's node ID on the radio's screen"
+            isChecked = screenWanted
+            setOnCheckedChangeListener { _, on ->
+                screenWanted = on
+                applyScreenSetting()
+            }
+        })
+        nodeId?.let {
+            body.addView(paragraph("This phone's node ID: $it"))
+        } ?: run {
+            if (!nodeIdLoading) loadNodeId()
+        }
+    }
+
+    private fun radioChoice(title: String, detail: String, mode: RadioMode) {
+        val selected = radioMode == mode
+        val button = if (selected) Ui.filled(this, "✓ $title") else Ui.outlined(this, title)
+        body.addView(full(button.apply {
             setOnClickListener {
-                RadioLink.setTransport(this@OnboardingActivity, RadioLink.TRANSPORT_USB)
+                if (radioMode == mode) return@setOnClickListener
+                radioMode = mode
+                when (mode) {
+                    RadioMode.USB -> {
+                        if (RadioLink.transport(this@OnboardingActivity) !=
+                            RadioLink.TRANSPORT_USB) {
+                            RadioLink.setTransport(
+                                this@OnboardingActivity, RadioLink.TRANSPORT_USB)
+                            radioChanged = true
+                        }
+                        RadioLink.setRadioFirmware(
+                            this@OnboardingActivity, RadioLink.RADIO_RNODE)
+                    }
+                    RadioMode.BLUETOOTH -> {
+                        RadioLink.setRadioFirmware(
+                            this@OnboardingActivity, RadioLink.RADIO_RNODE)
+                    }
+                    else -> {}
+                }
                 render(preserveScroll = true)
             }
         }))
+        body.addView(TextView(this).apply {
+            text = detail
+            textSize = 12f
+            setTextColor(Ui.onSurfaceVariant(this@OnboardingActivity))
+            setPadding(dp(4), dp(2), 0, dp(12))
+        })
+    }
 
-        body.addView(section("USB"))
-        val drivers = usbDrivers()
+    private fun renderUsbRadio() {
+        body.addView(section("USB steps"))
+        body.addView(bullet("1. Plug the RNode into this phone with a USB data cable."))
+        body.addView(bullet("2. When Android asks, tap Allow. Tick “Always open ATAK " +
+            "Radio Bridge” so it reconnects without asking again."))
+        body.addView(bullet("3. Check that the radio below says Ready."))
+
         if (awaitingUsbName != null) {
             body.addView(paragraph("Waiting for Android's permission dialog for " +
                 "$awaitingUsbName…"))
         }
+        val drivers = usbDrivers()
         if (drivers.isEmpty()) {
             body.addView(paragraph(
-                "No USB radio found. Plug the RNode in with a data cable, then " +
-                    "tap Check again."
+                "No USB radio found yet. Plug it in, then tap Check again. A " +
+                    "charge-only cable will not work."
             ))
         } else {
-            drivers.forEach { driver ->
-                body.addView(usbRow(driver))
-            }
+            drivers.forEach { driver -> body.addView(usbRow(driver)) }
         }
         body.addView(full(Ui.outlined(this, "Check again").apply {
             setOnClickListener { render(preserveScroll = true) }
         }))
-        body.addView(paragraph(
-            "In Android's USB dialog, tick “Always open ATAK Radio Bridge”. That " +
-                "lets the radio reconnect without another prompt."
-        ))
-
-        body.addView(section("Bluetooth"))
-        body.addView(paragraph(
-            if (RadioLink.isBluetooth(this) && RadioLink.bleAddress(this) != null)
-                "Bluetooth radio: " + (RadioLink.bleName(this) ?: RadioLink.bleAddress(this))
-            else
-                "No Bluetooth radio chosen. Choose one with the button above; the " +
-                    "radio has to be paired once."
-        ))
     }
 
     private fun usbRow(driver: UsbSerialDriver): View {
@@ -564,7 +684,7 @@ class OnboardingActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         row.addView(TextView(this).apply {
-            text = if (has) "USB access granted" else "USB access needed"
+            text = if (has) "Ready" else "Waiting for USB access"
             textSize = 12f
             setTextColor(
                 if (has) Ui.res(this@OnboardingActivity, R.color.status_good)
@@ -582,6 +702,94 @@ class OnboardingActivity : AppCompatActivity() {
         return box
     }
 
+    private fun renderBluetoothRadio() {
+        val address = RadioLink.bleAddress(this)
+        val name = RadioLink.bleName(this)
+        if (address != null) {
+            val id = Ui.rnodeNodeId(name)
+            body.addView(paragraph("Paired: ${name ?: address}" +
+                if (id != null) "  ·  node ID $id" else ""))
+        } else {
+            body.addView(paragraph("Not paired yet. Use one of the two paths below."))
+        }
+
+        body.addView(section("Keep the cable in (recommended)"))
+        body.addView(bullet("1. Keep the RNode on this phone's USB cable."))
+        body.addView(bullet("2. Tap Pair over the cable. The app turns on the radio's " +
+            "Bluetooth and puts it into pairing mode."))
+        body.addView(bullet("3. Android may ask for a 6-digit code. The app fills it in; " +
+            "if it cannot, the code is shown here to type."))
+        body.addView(full(Ui.filled(this, "Pair over the cable").apply {
+            setOnClickListener { startCablePairing() }
+        }))
+
+        body.addView(section("No cable"))
+        body.addView(bullet("1. On the radio, turn Bluetooth on."))
+        body.addView(bullet("2. Hold the radio's button for 5 seconds. Its screen shows " +
+            "a 6-digit code."))
+        body.addView(bullet("3. Tap Scan for radios and pick the one with that node ID."))
+        body.addView(bullet("4. Android shows a code box. Type those 6 digits there — " +
+            "that is the pairing code, not your phone's PIN."))
+        body.addView(full(Ui.outlined(this, "Scan for radios").apply {
+            setOnClickListener { startManualPairing() }
+        }))
+
+        if (address != null) {
+            body.addView(paragraph(
+                "To use a different radio, pair it with Scan for radios. Only one " +
+                    "Bluetooth radio is used at a time."
+            ))
+        }
+    }
+
+    private fun startCablePairing() {
+        if (!RadioLinkDialog.hasPermissions(this)) {
+            val item = Onboarding.plan(Build.VERSION.SDK_INT)
+                .first { it.id == Onboarding.GROUP_BLUETOOTH }
+            pairAfterGrant = "cable"
+            requestGroup(item)
+            return
+        }
+        if (usbDrivers().none { usbManager.hasPermission(it.device) }) {
+            toast("Plug the radio in and allow USB access first; the cable path " +
+                "needs the radio on this phone's cable.")
+            return
+        }
+        // BluetoothSetup talks to the radio over the cable. The bridge may not
+        // be running yet in a first-run guide, so start it only when the
+        // cabled radio is already permitted.
+        if (RadioLink.transport(this) != RadioLink.TRANSPORT_USB) {
+            RadioLink.setTransport(this, RadioLink.TRANSPORT_USB)
+            radioChanged = true
+        }
+        if (!startedBridge && !UsbSerialBridgeService.running) {
+            startedBridge = true
+            PythonRnsService.startBridge(applicationContext)
+        }
+        BluetoothSetup(this) { address, name -> onBluetoothPaired(address, name) }.start()
+    }
+
+    private fun startManualPairing() {
+        if (!RadioLinkDialog.hasPermissions(this)) {
+            val item = Onboarding.plan(Build.VERSION.SDK_INT)
+                .first { it.id == Onboarding.GROUP_BLUETOOTH }
+            pairAfterGrant = "manual"
+            requestGroup(item)
+            return
+        }
+        BluetoothSetup(this) { address, name -> onBluetoothPaired(address, name) }.pairNew()
+    }
+
+    private fun onBluetoothPaired(address: String, name: String) {
+        RadioLink.setTransport(this, RadioLink.TRANSPORT_BLE)
+        RadioLink.setBleDevice(this, address, name)
+        RadioLink.setRadioFirmware(this, RadioLink.RADIO_RNODE)
+        radioChanged = true
+        radioMode = RadioMode.BLUETOOTH
+        toast("Paired with $name")
+        render(preserveScroll = true)
+    }
+
     private fun usbDrivers(): List<UsbSerialDriver> =
         UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
 
@@ -596,44 +804,238 @@ class OnboardingActivity : AppCompatActivity() {
         render(preserveScroll = true)
     }
 
-    private fun openRadioPicker() {
-        if (!RadioLinkDialog.hasPermissions(this)) {
-            val item = Onboarding.plan(Build.VERSION.SDK_INT)
-                .first { it.id == Onboarding.GROUP_BLUETOOTH }
-            openRadioAfterGrant = true
-            requestGroup(item)
-            return
+    // -- step 4: settings from a server ---------------------------------------
+
+    private fun renderServer() {
+        loadLocalInfo()
+        body.addView(paragraph(
+            "Optional. If your team runs a settings server, add it now. Its " +
+                "admin can push LoRa and network settings to phones it allows; " +
+                "this phone still asks your PIN before changing anything."
+        ))
+        body.addView(paragraph(
+            "The server admin needs this phone's ID to allow it."
+        ))
+        val id = localInfo?.optString("phone_id").orEmpty()
+        if (id.isNotEmpty()) {
+            body.addView(paragraph("This phone's ID: " + SettingsShareUi.fingerprint(id)))
+        } else if (localInfoLoading) {
+            body.addView(paragraph("Reading this phone's ID…"))
         }
-        // The one-tap "Switch to Bluetooth" asks Python to turn the radio's
-        // Bluetooth on and read its pairing code over the USB cable. That
-        // needs the bridge running, and a first-run guide starts before
-        // MainActivity would have started it. Start it only when the radio is
-        // actually on the cable and already permitted, so the button is not
-        // offered a dead end. BluetoothSetup waits for the link to come up.
-        if (!startedBridge && !UsbSerialBridgeService.running &&
-            RadioLink.transport(this) == RadioLink.TRANSPORT_USB &&
-            usbDrivers().any { usbManager.hasPermission(it.device) }
-        ) {
-            startedBridge = true
-            PythonRnsService.startBridge(applicationContext)
+
+        serverStatusView = TextView(this).apply {
+            text = serverMessage ?: if (serverBusy) "Adding the server…" else ""
+            textSize = 12f
+            setTextColor(
+                if (serverMessage?.startsWith("Added") == true)
+                    Ui.res(this@OnboardingActivity, R.color.status_good)
+                else Ui.res(this@OnboardingActivity, R.color.status_bad)
+            )
+            setPadding(0, dp(6), 0, dp(6))
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
-        RadioLinkDialog(this) { changed ->
-            if (changed) radioChanged = true
-            if (step == STEP_RADIO) render(preserveScroll = true)
-        }.show()
+        body.addView(serverStatusView)
+
+        body.addView(full(Ui.filled(this, "Scan the server's code").apply {
+            isEnabled = !serverBusy
+            setOnClickListener {
+                qrScan.launch(ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt("Scan the settings server's code")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false))
+            }
+        }))
+        body.addView(full(Ui.outlined(this, "Type the address instead").apply {
+            isEnabled = !serverBusy
+            setOnClickListener { askServerAddress() }
+        }))
+        body.addView(paragraph(
+            "No server? That is fine. Another phone can share its settings by " +
+                "QR code later from Status → Scan QR."
+        ))
     }
 
-    // -- step 4: ATAK ----------------------------------------------------------
+    private fun askServerAddress() {
+        val field = EditText(this).apply {
+            hint = "settings.example.org, or 192.168.1.20:47812"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+            addView(field)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Add a settings server")
+            .setView(box)
+            .setPositiveButton("Add") { _, _ -> addServer(field.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun addServer(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        serverBusy = true
+        serverMessage = null
+        render(preserveScroll = true)
+        io.execute {
+            ensurePython()
+            val raw = PythonRnsService.callModule("settings_link", "server_add", trimmed)
+            val obj = parseJson(raw)
+            main.post {
+                serverBusy = false
+                serverMessage = if (obj == null || obj.has("error")) {
+                    "Could not add the server: " +
+                        (obj?.optString("error")?.ifEmpty { null } ?: "no answer")
+                } else {
+                    val s = obj.optJSONObject("server")
+                    "Added " + (s?.optString("name")?.ifEmpty { null }
+                        ?: s?.optString("addr") ?: "the server") +
+                        ". It connects in the background; its settings arrive on " +
+                        "the Share tab."
+                }
+                if (step == STEP_SERVER) render(preserveScroll = true)
+            }
+        }
+    }
+
+    // -- step 5: PIN -----------------------------------------------------------
+
+    private fun renderPin() {
+        loadLocalInfo()
+        val hasPin = pinSetLocally || localInfo?.optBoolean("has_pin") == true
+        if (hasPin) {
+            body.addView(paragraph(
+                "A PIN is already set on this phone. A settings host or server " +
+                    "must ask for it before changing this phone's LoRa or network " +
+                    "settings."
+            ))
+            body.addView(paragraph(
+                "Change it later in Share → PIN and trusted hosts."
+            ))
+            return
+        }
+
+        body.addView(paragraph(
+            "Choose a 4–12 digit PIN. When another phone or a settings server " +
+                "offers new settings, you review the change and type this PIN to " +
+                "accept it."
+        ))
+        body.addView(paragraph(
+            "This is not the phone's lock screen. It only guards shared settings."
+        ))
+        val newField = pinEntry("New PIN (4–12 digits)")
+        pinField = newField
+        body.addView(newField)
+        val againField = pinEntry("Type the PIN again")
+        pinConfirmField = againField
+        body.addView(againField)
+        if (localInfoLoading) {
+            body.addView(paragraph("Checking whether this phone already has a PIN…"))
+        }
+
+        pinStatusView = TextView(this).apply {
+            text = pinMessage.orEmpty()
+            textSize = 12f
+            setTextColor(
+                if (pinMessage?.startsWith("PIN set") == true)
+                    Ui.res(this@OnboardingActivity, R.color.status_good)
+                else Ui.res(this@OnboardingActivity, R.color.status_bad)
+            )
+            setPadding(0, dp(6), 0, dp(6))
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        body.addView(pinStatusView)
+
+        pinButton = Ui.filled(this, if (pinBusy) "Saving…" else "Set PIN").apply {
+            isEnabled = !pinBusy
+            setOnClickListener { savePin(advanceAfter = false) }
+        }
+        body.addView(full(pinButton!!))
+    }
+
+    private fun pinEntry(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        setSingleLine()
+        // setSingleLine() resets the transformation; without this the digits
+        // showed in clear on the OnePlus (2026-10-20).
+        transformationMethod = PasswordTransformationMethod.getInstance()
+    }
+
+    private fun savePin(advanceAfter: Boolean) {
+        val newPin = pinField?.text?.toString().orEmpty()
+        val again = pinConfirmField?.text?.toString().orEmpty()
+        if (!Regex("^\\d{4,12}$").matches(newPin)) {
+            pinMessage = "The PIN must be 4 to 12 digits."
+            pinStatusView?.apply {
+                text = pinMessage
+                setTextColor(Ui.res(this@OnboardingActivity, R.color.status_bad))
+                visibility = View.VISIBLE
+            }
+            return
+        }
+        if (newPin != again) {
+            pinMessage = "The two PINs do not match."
+            pinStatusView?.apply {
+                text = pinMessage
+                setTextColor(Ui.res(this@OnboardingActivity, R.color.status_bad))
+                visibility = View.VISIBLE
+            }
+            return
+        }
+        pinBusy = true
+        pinMessage = null
+        pinButton?.apply {
+            isEnabled = false
+            text = "Saving…"
+        }
+        pinStatusView?.text = ""
+        io.execute {
+            ensurePython()
+            val raw = PythonRnsService.callModule("settings_link", "set_pin", newPin, "")
+            val obj = parseJson(raw)
+            main.post {
+                pinBusy = false
+                if (obj == null || obj.has("error")) {
+                    pinMessage = "Could not set the PIN: " +
+                        (obj?.optString("error")?.ifEmpty { null } ?: "no answer")
+                    pinButton?.apply {
+                        isEnabled = true
+                        text = "Set PIN"
+                    }
+                    pinStatusView?.apply {
+                        text = pinMessage
+                        setTextColor(Ui.res(this@OnboardingActivity, R.color.status_bad))
+                        visibility = View.VISIBLE
+                    }
+                } else {
+                    pinSetLocally = true
+                    pinMessage = "PIN set."
+                    if (advanceAfter) {
+                        step = STEP_ATAK
+                        render()
+                    } else {
+                        render(preserveScroll = true)
+                    }
+                }
+            }
+        }
+    }
+
+    // -- step 6: ATAK ----------------------------------------------------------
 
     private fun renderAtak() {
         body.addView(paragraph(
-            "The app is the TAK server; ATAK is the client. Add it once, and the " +
-                "Status tab should show Radio ok and ATAK ok."
+            "The app is the TAK server; ATAK is the client. Add it once."
         ))
-        body.addView(bullet("Open ATAK."))
-        body.addView(bullet("Settings → Network Preferences → Add server (streaming)."))
-        body.addView(bullet("Host 127.0.0.1, port $ATAK_PORT, protocol TCP, no TLS."))
-        body.addView(bullet("Return here and tap Finish."))
+        body.addView(bullet("1. Open ATAK."))
+        body.addView(bullet("2. Settings → Network Preferences → Add server (streaming)."))
+        body.addView(bullet("3. Host 127.0.0.1, port $ATAK_PORT, protocol TCP, no TLS."))
+        body.addView(bullet("4. Come back here and tap Continue."))
 
         atakIntent()?.let { intent ->
             body.addView(full(Ui.outlined(this, "Open ATAK").apply {
@@ -655,7 +1057,107 @@ class OnboardingActivity : AppCompatActivity() {
         packageManager.getLaunchIntentForPackage(ATAK_CIV)
             ?: packageManager.getLaunchIntentForPackage(ATAK)
 
+    // -- step 7: where the settings are ---------------------------------------
+
+    private fun renderSettingsHelp() {
+        body.addView(paragraph(
+            "You are set up. These are the two places to change radio settings " +
+                "later; both are on the Status tab."
+        ))
+
+        body.addView(section("Change LoRa and network settings"))
+        body.addView(bullet("Status → Network settings: passphrase, LoRa preset, " +
+            "frequency and transmit power. Every phone must match all of them."))
+        body.addView(bullet("Status → Radio link: which radio, USB or Bluetooth, and " +
+            "FM backup."))
+
+        body.addView(section("Take settings from another phone"))
+        body.addView(bullet("On the phone that has the right settings: Status → " +
+            "Share settings, and show its QR code."))
+        body.addView(bullet("On this phone: Status → Scan QR. It shows what will " +
+            "change and asks for your PIN."))
+
+        body.addView(section("Coverage map"))
+        body.addView(paragraph(
+            "Network → Coverage is ready: it uses the location you allowed, and " +
+                "plots how far the radio reaches from here."
+        ))
+
+        body.addView(full(Ui.filled(this, "Open Network settings").apply {
+            setOnClickListener {
+                openOnMain = "network"
+                finishSetup()
+            }
+        }))
+        body.addView(full(Ui.outlined(this, "Scan settings from another phone").apply {
+            setOnClickListener {
+                openOnMain = "scan"
+                finishSetup()
+            }
+        }))
+    }
+
     // -- small pieces ----------------------------------------------------------
+
+    private fun ensurePython() {
+        // A Python interpreter is enough for the PIN, server and node-id
+        // calls; the mesh and its bridge services are started later by
+        // MainActivity unless cable pairing needed them first.
+        PythonRnsService.startPython(applicationContext)
+    }
+
+    private fun loadLocalInfo() {
+        if (localInfo != null || localInfoLoading || localInfoTried) return
+        localInfoLoading = true
+        localInfoTried = true
+        io.execute {
+            ensurePython()
+            val raw = PythonRnsService.callModule("settings_link", "local_info")
+            val obj = parseJson(raw)
+            main.post {
+                localInfoLoading = false
+                if (obj != null && !obj.has("error")) localInfo = obj
+                // Do not redraw the PIN step over an answer the operator has
+                // already started typing into it.
+                val typingPin = pinField?.text?.isNullOrEmpty() == false ||
+                    pinConfirmField?.text?.isNullOrEmpty() == false
+                if (step == STEP_SERVER || (step == STEP_PIN && !typingPin)) {
+                    render(preserveScroll = true)
+                }
+            }
+        }
+    }
+
+    private fun loadNodeId() {
+        if (nodeId != null || nodeIdLoading || nodeIdTried) return
+        nodeIdLoading = true
+        nodeIdTried = true
+        io.execute {
+            ensurePython()
+            val id = PythonRnsService.call("get_node_id")
+            main.post {
+                nodeIdLoading = false
+                if (!id.isNullOrBlank()) {
+                    nodeId = id
+                    if (step == STEP_RADIO) render(preserveScroll = true)
+                }
+            }
+        }
+    }
+
+    private fun applyScreenSetting() {
+        val want = screenWanted
+        io.execute {
+            ensurePython()
+            PythonRnsService.call("set_radio_display", if (want) "on" else "off")
+        }
+    }
+
+    private fun parseJson(raw: String?): JSONObject? = try {
+        raw?.let { JSONObject(it) }
+    } catch (e: Exception) {
+        null
+    }
 
     private fun registerUsbReceiver() {
         val filter = IntentFilter(ACTION_USB_PERMISSION).apply {

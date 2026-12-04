@@ -54,6 +54,21 @@ object Ui {
         return cleaned.ifEmpty { fallback }
     }
 
+    /**
+     * The short id an RNode advertises after "RNode " ("RNode 7CD4" -> "7CD4").
+     *
+     * With several RNodes on a table the name alone is easy to miss, and
+     * "RNode " is the same on every one of them. Showing the id separately
+     * makes the radio the operator is holding easy to match to the row.
+     * Null for a name that is not an RNode.
+     */
+    fun rnodeNodeId(name: String?): String? {
+        val clean = usbName(name, "")
+        if (!clean.startsWith(BleSerialBridgeService.RNODE_NAME_PREFIX)) return null
+        return clean.removePrefix(BleSerialBridgeService.RNODE_NAME_PREFIX)
+            .trim().ifEmpty { null }
+    }
+
     fun attr(c: Context, attr: Int, fallback: Int = 0xFF000000.toInt()) =
         MaterialColors.getColor(c, attr, fallback)
 
