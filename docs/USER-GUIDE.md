@@ -945,6 +945,28 @@ For a field problem, use *Advanced → Start log*, reproduce the problem, then
   relayed as fragments by the middle phone
 - **auto-erase**, fired on a phone: keys, node id, radio settings, counter and
   logs all gone, and the feature disarmed itself afterwards
+- **fragment repair**, 2026-12-04: a 15,266-byte route split into four
+  fragments; the receiver reported `missing [1]`; the sender retransmitted
+  **only fragment 1**, and the receiver rebuilt the full CoT.
+- **duplicate suppression on a retried one-shot**, 2026-12-04: a marker was
+  retried three times; the receiver re-injected it once and logged
+  `duplicate … not re-injected` on every retry.
+- **retry under bursty loss**, 2026-12-04: 35% frame loss in 12-second fades;
+  32 of 33 offered messages delivered, 27 retries, one message undelivered
+  after four transmissions, repairs taking up to 14.9 s.
+- **the repeating airtime budget**, 2026-12-04: at 10 chats/min the 2.0 s
+  bucket held 1.8/2.0; at 20/min it emptied and produced 16 over-budget
+  refusals. A single five-fragment route cannot cross the bucket at all.
+- **markers and routes end to end**: a two-packet route crossed the current
+  radio mesh, was repaired after a dropped fragment, and rendered. The earlier
+  project also exercised markers, drawings and routes on two phones with real
+  ATAK.
+- **FM settings sharing on two phones (Phase C)**: a Pixel host pushed
+  `fast → narrow`; the OnePlus reviewed the offer and applied it with its PIN.
+- **unencrypted FM**: a one-shot crossed with both phones set to send in the
+  clear.
+- **Morse station ID**: a 4,480 ms test callsign was keyed, received on a
+  separate receiver, and identified from the 800 Hz audio.
 
 **Load figures** come from two to four nodes. Behaviour at sixteen nodes is
 modelled, not measured.
@@ -953,36 +975,28 @@ modelled, not measured.
 
 | Test | Link | Result |
 |---|---|---|
-| Bench (radios close together) | LoRa | Everything above. LoRa range at distance is **not yet tested**. |
+| Earlier project, 2026-08-21 | LoRa | 599 m decoded at SNR −11.25 dB; 666 m floor. No maximum found. |
+| Earlier project, 2026-09-27 | LoRa | Walk to 4,000 ft (~1.2 km); 30% loss and 3 undelivered at the far end. |
+| Bench (radios close together) | LoRa | Everything above; desk range only. |
 | Walk, 2026-11-07 | FM | 69–77% of bursts delivered depending on direction, out to 298 m |
 | Three drives, 2026-11-08 | FM | One way: decoded at **1384 m**. Other way: 846 m. Both ways at once: about 456 m. |
 
 The stronger FM direction flipped between drives. A receive volume set too
 high is the likely cause; that is inferred, not proven.
 
+**Model-only, not a field measurement**
+
+- the FM weak-link ranking: 2026-12-04 put **2.35 s with two copies** first,
+  **2.95 s with one copy** last, and 5.55 s with two copies between them, at
+  both the 2026-11-05 and 2026-12-04 passband responses. The current chain
+  measured 7.2 dB A→B and 6.3 dB B→A across the modem tones, weakest 2200 Hz.
+- The field walk for this margin was removed from scope on 2026-12-04, so no
+  distance figure is claimed.
+
 **Built and desktop-tested only**
 
 - the gateway between FM and LoRa (not switched on)
 - the newest frame-size savings
-- FM settings sharing between two radios
-- the Morse station ID and *Send FM unencrypted* — the station ID has never
-  keyed a radio in a test, and unencrypted FM has been decoded by a laptop
-  listener but not between two phones
-- repairing a part-received message: a receiver that is missing fragments does
-  report exactly which ones, and that was watched happen on the air; the
-  sender's answer to it is covered by tests but has not been reproduced on
-  radios since it was fixed
-
-**Not exercised at all yet**
-
-- markers, drawings and routes end to end — chat is the only one-shot traffic
-  that has been driven through ATAK on both phones
-- duplicate suppression and the retry schedule. Every message on the bench so
-  far has been acknowledged on its first transmission at a few metres, so
-  nothing has ever had to retry, and no duplicate has ever arrived to be
-  suppressed. These need a degraded link, not another run on a desk.
-- the repeating airtime budget's ceiling. The budget is charged and recovers
-  as designed, but no run has come near spending it.
 
 **First guesses, not measurements**
 

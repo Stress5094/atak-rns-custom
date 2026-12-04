@@ -36,6 +36,13 @@ list.
   from `getLaunchIntentForPackage` unless they are declared in `<queries>`;
   without that the guide said ATAK-CIV was not installed on a phone that had it.
 
+### Changed
+
+- The user guide's test-status section now records the 2026-12-04 LoRa and FM
+  bench results: fragment repair, duplicate suppression, retry under bursty
+  loss, the relay ceiling, Phase C FM sharing, clear FM, the Morse station ID,
+  and the model-only weak-link ranking.
+
 ## [1.0.1] - 2026-12-03
 
 This is the release that brings the standalone tracker into the project and
