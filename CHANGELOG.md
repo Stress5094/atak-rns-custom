@@ -17,10 +17,15 @@ list.
 - **First-run setup guide.** A new install opens a four-step guide before the
   main screen: it asks for the permissions the radio and background service
   need (with a plain reason on each row and a way out of a permanent refusal),
-  finds a USB RNode and lets Android grant this app access to it, opens the
-  Bluetooth picker, and shows the one ATAK server setting. It can be opened
-  again from **Advanced → Setup guide**. An install that already has a radio
-  chosen is not interrupted.
+  finds a USB RNode and lets Android grant this app access to it, pairs an
+  RNode over Bluetooth, and shows the one ATAK server setting. It can be
+  opened again from **Advanced → Setup guide**. An install that already has a
+  radio chosen is not interrupted.
+- **Bluetooth pairing from the guide.** The guide starts the bridge only for
+  the pairing commands, then hands off through a clean restart with the new
+  link. If more than one RNode is advertising it asks which one is on the
+  cable instead of guessing by signal strength (two side-by-side radios made
+  the strongest one the wrong one on 2026-12-03).
 
 ### Fixed
 

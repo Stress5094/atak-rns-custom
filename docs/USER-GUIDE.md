@@ -90,8 +90,9 @@ The dialog asks two questions:
 - **Bluetooth (RNode):** with the radio connected by cable and working, tap
   **Switch to Bluetooth** at the top of Radio link. In one go, the app:
   1. turns on the radio's Bluetooth and puts it into pairing mode,
-  2. finds the radio (the strongest RNode signal, which is the one on the
-     cable) and shows its name,
+  2. finds the radio. If more than one RNode is advertising it lists them and
+     asks which one is on the cable — signal strength is not a reliable clue
+     when two radios are side by side,
   3. pairs it, typing the six-digit code into Android's prompt for you,
   4. asks to restart the bridge. Tap **Restart**, then unplug the cable.
 
@@ -99,9 +100,8 @@ The dialog asks two questions:
   the code is shown to type in by hand. The radio stays in pairing mode for
   about a minute.
 
-  **Pairing by hand** (no cable, or two radios side by side): pick
-  **Bluetooth** under Connection, tap **Scan for radios**, then tap the radio
-  and **Pair**.
+  **Pairing by hand** (no cable): pick **Bluetooth** under Connection, tap
+  **Scan for radios**, then tap the radio and **Pair**.
   - If that radio is on this phone's cable, the app puts it into pairing
     mode and fills in the code, as above.
   - Otherwise, first hold the radio's button for 5 seconds to put it into

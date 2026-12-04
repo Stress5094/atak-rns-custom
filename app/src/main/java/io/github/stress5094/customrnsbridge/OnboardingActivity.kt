@@ -76,6 +76,13 @@ class OnboardingActivity : AppCompatActivity() {
     private var pendingGroup: String? = null
     private var openRadioAfterGrant = false
     private var awaitingUsbName: String? = null
+    // The radio step may have to start the bridge for the one-tap
+    // "Switch to Bluetooth" path: it asks Python to put the radio into pairing
+    // mode and read its PIN over the USB cable. If we start it, or if the
+    // chosen transport changes, finish hands off through RestartActivity so
+    // the new link is born in a fresh process.
+    private var startedBridge = false
+    private var radioChanged = false
 
     private lateinit var titleView: TextView
     private lateinit var progressText: TextView
@@ -294,9 +301,33 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun finishSetup() {
         Onboarding.markDone(this)
+        if (startedBridge || radioChanged) {
+            restartBridge()
+            return
+        }
         if (!manual) {
             startActivity(Intent(this, MainActivity::class.java))
         }
+        finish()
+    }
+
+    /**
+     * Hand off through the restart trampoline, not just start MainActivity.
+     * Python was initialised with whatever transport the guide started (USB,
+     * so the pairing commands could reach the radio), and the radio-link
+     * dialog may have saved Bluetooth since. A process that is started fresh
+     * with the saved choice is the only state the normal app trusts after a
+     * transport change; MainActivity's own restart button does the same.
+     */
+    private fun restartBridge() {
+        RadioLink.stopBridgeServices(this)
+        stopService(Intent(this, CotTakServerBridgeService::class.java))
+        LogRecorder.stop()
+        startActivity(
+            Intent(this, RestartActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid())
+        )
         finish()
     }
 
@@ -573,7 +604,21 @@ class OnboardingActivity : AppCompatActivity() {
             requestGroup(item)
             return
         }
-        RadioLinkDialog(this) {
+        // The one-tap "Switch to Bluetooth" asks Python to turn the radio's
+        // Bluetooth on and read its pairing code over the USB cable. That
+        // needs the bridge running, and a first-run guide starts before
+        // MainActivity would have started it. Start it only when the radio is
+        // actually on the cable and already permitted, so the button is not
+        // offered a dead end. BluetoothSetup waits for the link to come up.
+        if (!startedBridge && !UsbSerialBridgeService.running &&
+            RadioLink.transport(this) == RadioLink.TRANSPORT_USB &&
+            usbDrivers().any { usbManager.hasPermission(it.device) }
+        ) {
+            startedBridge = true
+            PythonRnsService.startBridge(applicationContext)
+        }
+        RadioLinkDialog(this) { changed ->
+            if (changed) radioChanged = true
             if (step == STEP_RADIO) render(preserveScroll = true)
         }.show()
     }

@@ -56,6 +56,7 @@ class BluetoothSetup(
     private val seen = LinkedHashMap<String, Triple<BluetoothDevice, Int, String>>()
     private var bondReceiver: BroadcastReceiver? = null
     private var pinReceiver: BroadcastReceiver? = null
+    private var choiceDialog: AlertDialog? = null
 
     private var title = "Switch to Bluetooth"
 
@@ -103,9 +104,34 @@ class BluetoothSetup(
 
     private fun say(text: String) = handler.post { if (::status.isInitialized) status.text = text }
 
+    /**
+     * Wait for the bridge's USB link before sending the first command.
+     *
+     * `enable_rnode_bluetooth` answers "No link to the radio right now" while
+     * the link is still coming up, and returns nothing at all until Python is
+     * started. Both are retryable for a few seconds; a real refusal (a
+     * Meshtastic board, an unknown mode) is not. This is what makes the
+     * first-run guide's pairing step work when it starts the bridge itself.
+     */
+    private fun enableRadioBluetooth(): String {
+        val deadline = System.currentTimeMillis() + BRIDGE_WAIT_MS
+        var last = ""
+        while (!cancelled && System.currentTimeMillis() < deadline) {
+            last = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
+            if (last.startsWith("Bluetooth switched on")) return last
+            val retryable = last.isEmpty() ||
+                last.startsWith("No link to the radio right now") ||
+                last.startsWith("Could not reach the radio")
+            if (!retryable) return last
+            Thread.sleep(400)
+        }
+        return last
+    }
+
     /** Background thread: the two commands over the cable. */
     private fun radioSteps() {
-        val on = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
+        say("Waiting for the radio link…")
+        val on = enableRadioBluetooth()
         if (cancelled) return
         if (!on.startsWith("Bluetooth switched on")) {
             fail(on.ifEmpty { "The bridge is not running, so the radio cannot be reached." } +
@@ -164,8 +190,8 @@ class BluetoothSetup(
     @SuppressLint("MissingPermission")
     private fun pick(pin: String, finalTry: Boolean) {
         if (cancelled || !scanning) return
-        val strongest = seen.values.maxByOrNull { it.second }
-        if (strongest == null) {
+        val candidates = seen.values.sortedByDescending { it.second }
+        if (candidates.isEmpty()) {
             if (finalTry) {
                 stopScan()
                 fail("No RNode found. Check the radio is powered and on the cable, " +
@@ -175,13 +201,50 @@ class BluetoothSetup(
         }
         stopScan()
         handler.removeCallbacksAndMessages(null)
-        val device = strongest.first
-        val name = strongest.third
+        // With two radios on a bench, the strongest is not necessarily the one
+        // on this phone's cable: measured 2026-12-03, when the cabled radio was
+        // 7CD4 and the stronger advertisement was A591. Guessing paired the
+        // wrong one and the PIN from the cable did not match. Ask instead.
+        if (candidates.size > 1) {
+            askWhich(candidates, pin)
+            return
+        }
+        val device = candidates[0].first
+        val name = candidates[0].third
         if (device.bondState == BluetoothDevice.BOND_BONDED) {
             finish(device, name)
             return
         }
         bond(device, name, pin)
+    }
+
+    /** Two or more RNodes are advertising: the cable only tells us the PIN for
+     *  one of them, so the operator has to say which one is plugged in. */
+    @SuppressLint("MissingPermission")
+    private fun askWhich(candidates: List<Triple<BluetoothDevice, Int, String>>, pin: String) {
+        dialog?.dismiss()
+        val labels = candidates.map { (_, rssi, name) ->
+            "$name  ·  $rssi dBm"
+        }.toTypedArray()
+        choiceDialog = MaterialAlertDialogBuilder(activity)
+            .setTitle("Which radio is on the cable?")
+            .setItems(labels) { _, index ->
+                choiceDialog = null
+                val (device, _, name) = candidates[index]
+                if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                    finish(device, name)
+                } else {
+                    title = "Pair with $name"
+                    showProgress()
+                    bond(device, name, pin)
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                choiceDialog = null
+                cancel()
+            }
+            .setCancelable(false)
+            .show()
     }
 
     @SuppressLint("MissingPermission")
@@ -293,6 +356,8 @@ class BluetoothSetup(
     private fun cleanup() {
         stopScan()
         handler.removeCallbacksAndMessages(null)
+        choiceDialog?.dismiss()
+        choiceDialog = null
         for (r in listOfNotNull(bondReceiver, pinReceiver)) {
             try { activity.unregisterReceiver(r) } catch (e: Exception) { }
         }
@@ -308,5 +373,10 @@ class BluetoothSetup(
         private const val SCAN_MS = 5_000L
         private const val SCAN_GIVE_UP_MS = 15_000L
         private const val PIN_WAIT_MS = 5_000L
+        // The first-run guide starts the bridge just before this dialog, and
+        // Python plus the USB port take a few seconds to come up. Retrying the
+        // first command is cheaper and less error-prone than making every
+        // caller know when the bridge is ready.
+        private const val BRIDGE_WAIT_MS = 12_000L
     }
 }
