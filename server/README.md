@@ -35,7 +35,8 @@ internet.
 (`http://127.0.0.1:47813/#token=...`). The page shows the phones live, with
 Allow and Revoke, a push form, and the server's code as a QR code (with
 `qrencode` installed). It does what the commands below do, through the same
-admin socket.
+admin socket. The code form starts with this machine's address on its default
+network; edit it if phones reach the server another way.
 
 It answers on this machine only. From another computer, tunnel to it:
 

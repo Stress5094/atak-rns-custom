@@ -5,6 +5,7 @@ which answers "no server running" when there is none."""
 
 import json
 import os
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -75,6 +76,14 @@ class ConsoleTest(unittest.TestCase):
         style = page.split("pre#log, pre#rlog, pre#uplog", 1)[1].split("}", 1)[0]
         self.assertIn("max-height:260px", style)
         self.assertIn("overflow:auto", style)
+
+    def test_server_card_address_is_prefilled_but_editable(self):
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertNotIn("__LAN_ADDR__", page)
+        m = re.search(r'<input id="addr"[^>]*value="([^"]*)"', page)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), rtak_console.settings_web.lan_ipv4())
 
     def test_rnode_env_and_guards(self):
         self.assertEqual(self.req("/api/rnode/env", token="wrong")[0], 403)

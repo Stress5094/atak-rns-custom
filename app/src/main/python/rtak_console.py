@@ -393,7 +393,7 @@ class Console(settings_web.WebAdmin):
         self.rnode = RNodeUpdater(log=log)
 
     def page(self):
-        return CONSOLE_PAGE
+        return CONSOLE_PAGE.replace("__LAN_ADDR__", settings_web.lan_ipv4())
 
     def api(self, method, path, body):
         # Tracker routes first; everything else falls through to the phones
@@ -943,7 +943,7 @@ pre#log, pre#rlog, pre#uplog { background:var(--bg); border:1px solid var(--line
       <section>
         <h2>Add this server on a phone</h2>
         <div class="row">
-          <input id="addr" placeholder="The address phones reach this server at" style="max-width:360px">
+          <input id="addr" placeholder="The address phones reach this server at" value="__LAN_ADDR__" style="max-width:360px">
           <button id="cardBtn">Show code</button>
         </div>
         <p class="note">On the phone: Share settings &rarr; Servers &rarr; Scan a server code.</p>

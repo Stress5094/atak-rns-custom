@@ -26,6 +26,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 
@@ -52,6 +53,31 @@ def load_token(state_dir):
             f.write(secrets.token_urlsafe(24))
     with open(path) as f:
         return f.read().strip()
+
+
+def lan_ipv4():
+    """This machine's address on the network phones are likely to reach.
+
+    A UDP socket that never sends anything asks the routing table which local
+    address the default route uses; that is the address to put in a server
+    card. Falls back to the hostname, then to "" so the field stays editable
+    and the admin can type the right one.
+    """
+    ip = ""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))          # TEST-NET-1: route lookup only
+        ip = s.getsockname()[0]
+    except OSError:
+        pass
+    finally:
+        s.close()
+    if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+        try:
+            ip = socket.gethostbyname(socket.gethostname())
+        except OSError:
+            ip = ""
+    return ip if ip and not ip.startswith(("127.", "169.254.")) else ""
 
 
 def qr_svg(text):
@@ -84,7 +110,7 @@ class WebAdmin(object):
 
     def page(self):
         """The admin page, as a string. Overridden by the full console."""
-        return PAGE
+        return PAGE.replace("__LAN_ADDR__", lan_ipv4())
 
     def start(self):
         admin = self
@@ -324,7 +350,7 @@ legend { font-size:13px; color:var(--muted); padding:0 4px }
   <section>
     <h2>Add this server on a phone</h2>
     <div class="row">
-      <input id="addr" placeholder="The address phones reach this server at" style="max-width:360px">
+      <input id="addr" placeholder="The address phones reach this server at" value="__LAN_ADDR__" style="max-width:360px">
       <button id="cardBtn">Show code</button>
     </div>
     <p class="note">On the phone: Share settings → Servers → Scan a server code.</p>

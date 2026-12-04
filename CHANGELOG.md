@@ -46,6 +46,10 @@ list.
 
 ### Changed
 
+- The console's **Add this server on a phone** field now starts with this
+  machine's address on its default network, so a stale or mistyped IP is no
+  longer the first thing to fix. The field is still editable for another
+  interface or a name.
 - The user guide's test-status section now records the 2026-12-04 LoRa and FM
   bench results: fragment repair, duplicate suppression, retry under bursty
   loss, the relay ceiling, Phase C FM sharing, clear FM, the Morse station ID,

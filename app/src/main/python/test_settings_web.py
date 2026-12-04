@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import stat
 import tempfile
 import unittest
@@ -75,6 +76,19 @@ class SettingsWebTest(unittest.TestCase):
             self.assertNotIn("roster", out)
         code, out, _ = self.req("/api/status")
         self.assertEqual((code, out["name"]), (200, "Team server"))
+
+    def test_the_address_field_starts_with_this_machine(self):
+        # The card form opens on the address phones are likely to reach, but
+        # it is still an editable text field, not a fixed choice.
+        code, page, _ = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertNotIn("__LAN_ADDR__", page)
+        m = re.search(r'<input id="addr"[^>]*value="([^"]*)"', page)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), sw.lan_ipv4())
+        ip = sw.lan_ipv4()
+        if ip:
+            self.assertFalse(ip.startswith(("127.", "169.254.")))
 
     def test_the_key_file_is_owner_only_and_web_url_prints_it(self):
         path = os.path.join(self.state, sw.TOKEN_FILE)
