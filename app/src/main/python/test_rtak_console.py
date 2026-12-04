@@ -67,19 +67,43 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("RNode firmware", page)
         self.assertIn('id="rport"', page)
         self.assertIn('id="rgo"', page)
+        self.assertIn('id="iboard"', page)
+        self.assertIn('id="iband"', page)
+        self.assertIn('id="igo"', page)
 
     def test_rnode_env_and_guards(self):
         self.assertEqual(self.req("/api/rnode/env", token="wrong")[0], 403)
         self.assertEqual(self.req("/api/rnode/state", token=None)[0], 403)
         code, env = self.req("/api/rnode/env")
         self.assertEqual(code, 200)
-        for key in ("ports", "tool", "latest", "state", "note"):
+        for key in ("ports", "tool", "latest", "boards", "state", "note"):
             self.assertIn(key, env)
         self.assertIn("busy", env["state"])
         self.assertEqual(self.req("/api/rnode/flash",
                                   {"port_index": 999}, token="wrong")[0], 403)
         self.assertEqual(self.req("/api/rnode/flash",
                                   {"port_index": 999})[0], 400)
+        self.assertEqual(self.req("/api/rnode/install",
+                                  {"port_index": 999, "board": "heltec-v4",
+                                   "band": 2}, token="wrong")[0], 403)
+        self.assertEqual(self.req("/api/rnode/install",
+                                  {"port_index": 999, "board": "heltec-v4",
+                                   "band": 2})[0], 400)
+
+    def test_board_catalogue_matches_rnodeconf(self):
+        # Every board must name a model and at least one band; the menu
+        # numbers are what rnodeconf reads, so duplicates would be a bug.
+        ids = [b["id"] for b in rtak_console.RNODE_BOARDS]
+        self.assertEqual(len(ids), len(set(ids)))
+        for b in rtak_console.RNODE_BOARDS:
+            self.assertTrue(b["bands"], b["id"])
+            values = [x["value"] for x in b["bands"]]
+            self.assertEqual(len(values), len(set(values)), b["id"])
+            self.assertEqual(min(values), 1, b["id"])
+            self.assertEqual(max(values), len(values), b["id"])
+        v4 = [b for b in rtak_console.RNODE_BOARDS if b["id"] == "heltec-v4"][0]
+        self.assertEqual(v4["product"], 9)
+        self.assertEqual([x["value"] for x in v4["bands"]], [1, 2, 3])
 
     def test_rnode_update_worker_streams_without_a_board(self):
         # A fake rnodeconf proves the backend runs the same command and keeps
@@ -108,6 +132,62 @@ class ConsoleTest(unittest.TestCase):
         self.assertFalse(state["busy"])
         self.assertTrue(state["done"])
         self.assertIn("flashing /dev/fake0", "\n".join(state["log"]))
+
+    def test_rnode_install_worker_feeds_board_and_band(self):
+        # The installer is interactive-only, so the test proves the exact
+        # answers and command order, still without a board or network.
+        import stat
+        import time
+        log = os.path.join(self._tmp.name, "fake.log")
+        script = os.path.join(self._tmp.name, "fake-rnodeconf")
+        with open(script, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "{ echo \"ARGS:$*\"; cat; echo \"END\"; } >> \"$FAKE_RNODECONF_LOG\"\n"
+                    "exit 0\n")
+        os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+        old_ports, old_tool = rtak_console._rnode_ports, rtak_console._rnodeconf_path
+        rtak_console._rnode_ports = lambda: ["/dev/fake0"]
+        rtak_console._rnodeconf_path = lambda: script
+        os.environ["FAKE_RNODECONF_LOG"] = log
+        try:
+            updater = rtak_console.RNodeUpdater()
+            updater.install("/dev/fake0", "heltec-v4", 2, wipe=True)
+            deadline = time.time() + 10
+            while updater.state.snapshot()["busy"] and time.time() < deadline:
+                time.sleep(0.02)
+            state = updater.state.snapshot()
+        finally:
+            rtak_console._rnode_ports, rtak_console._rnodeconf_path = old_ports, old_tool
+            del os.environ["FAKE_RNODECONF_LOG"]
+        self.assertFalse(state["busy"])
+        self.assertTrue(state["done"])
+        with open(log, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("ARGS:--eeprom-wipe /dev/fake0", text)
+        # 9 = Heltec v4, blank line = its "hit enter" warning, 2 = 915 MHz, y.
+        self.assertIn("ARGS:--autoinstall /dev/fake0\n9\n\n2\ny\nEND", text)
+
+    def test_install_plan_matches_rnodeconf_prompts(self):
+        # Product, its warning line where the menu has one, band, confirm.
+        _b, label, plan = rtak_console.rnode_install_plan("heltec-v4", 2)
+        self.assertEqual(label, "915 MHz")
+        self.assertEqual(plan, ["9", "", "2", "y"])
+        # The plain RNode menu has no warning line.
+        _b, _label, plan = rtak_console.rnode_install_plan("rnode", 4)
+        self.assertEqual(plan, ["1", "4", "y"])
+
+    def test_rnode_install_refuses_unknown_board_or_band(self):
+        old_ports, old_tool = rtak_console._rnode_ports, rtak_console._rnodeconf_path
+        rtak_console._rnode_ports = lambda: ["/dev/fake0"]
+        rtak_console._rnodeconf_path = lambda: "/bin/true"
+        try:
+            updater = rtak_console.RNodeUpdater()
+            for board, band in (("no-such-board", 1), ("heltec-v4", 9)):
+                with self.assertRaises(ValueError):
+                    updater.install("/dev/fake0", board, band)
+            self.assertFalse(updater.state.snapshot()["busy"])
+        finally:
+            rtak_console._rnode_ports, rtak_console._rnodeconf_path = old_ports, old_tool
 
     def test_tracker_endpoints_need_the_key(self):
         for tok in (False, "wrong", self.token[:-1]):

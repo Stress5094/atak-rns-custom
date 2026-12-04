@@ -107,25 +107,33 @@ contains all of them. Keep them together: the exe bundles Reticulum, whose
 licence conditions travel with any copy. See
 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
 
-## Updating an RNode
+## Updating or installing an RNode
 
 The **RNode firmware** tab downloads the latest firmware from
-[markqvist/RNode_Firmware](https://github.com/markqvist/RNode_Firmware) and
-writes it to the selected serial port with:
+[markqvist/RNode_Firmware](https://github.com/markqvist/RNode_Firmware). Pick
+the serial port, then one of:
 
-```
-rnodeconf --update --force-update <port>
-```
+- **Update to latest** — `rnodeconf --update --force-update <port>`. The board
+  must already be provisioned and in normal (host-controlled) mode.
+- **Install firmware** — `rnodeconf --autoinstall <port>` with the board model
+  and frequency band chosen on the page. This is for a blank board: it flashes
+  the band's firmware and writes a fresh EEPROM. For an already-provisioned
+  board tick **Wipe the EEPROM first** to force a full reinstall; that replaces
+  the board's serial number and keys.
 
-The board must be in normal (host-controlled) mode and already provisioned.
-A blank board needs `rnodeconf --autoinstall` on the command line; the page
-does not try to guess a board identity.
+The band picks the hardware range and therefore which 433 MHz or 868/915 MHz
+image is written (for example a Heltec v4 is 868/915/923 MHz). It does not
+store a channel: RNode normal mode takes frequency, bandwidth, spreading
+factor and coding rate from the host, so the app sets the channel after
+installation.
 
 The console does not bundle an RNode image or the `rnodeconf` entry point.
 Install it with `pip install rns`, or point `RTAK_RNODECONF` at the executable.
 The page shows the latest release version fetched from GitHub and says when
-`rnodeconf` is missing. Updating can take a few minutes; do not unplug the
-board until it finishes.
+`rnodeconf` is missing. Flashing can take a few minutes; do not unplug the
+board until it finishes. A first install also needs a working internet
+connection, because `rnodeconf` downloads the firmware package and its own
+`esptool`.
 
 ## Updating the firmware without rebuilding
 

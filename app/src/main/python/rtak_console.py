@@ -5,8 +5,9 @@ phones-only page. It is the same page as `settings_web` (same token, same
 host check, same admin socket for the phones) plus a "Tracker boards" section
 that flashes and provisions a board over USB, reusing the flasher's own code
 (`flash_web`), so the page and the command line cannot disagree, and an
-"RNode firmware" section that runs `rnodeconf --update` against the selected
-serial port.
+"RNode firmware" section that runs `rnodeconf --update` on a provisioned board
+or `rnodeconf --autoinstall` on a blank one, after choosing the board model and
+band.
 
 WHY ONE PAGE. Flashing a board and pushing settings to the phones used to be
 two pages on two ports with two different keys. In the field the same person
@@ -57,6 +58,125 @@ except Exception:                                                # pragma: no co
 RNODE_LATEST_URL = (
     "https://github.com/markqvist/rnode_firmware/releases/latest/download/release.json")
 RNODE_LATEST_TTL_S = 300
+
+# Board types rnodeconf's installer offers, in the order it lists them.
+# `product` is the answer to "What kind of device is this?", and each `bands`
+# value is the answer to its band question. rnodeconf's installer has no
+# non-interactive switch for a blank board, so these numbers are sent on its
+# stdin in exactly this order. Keep them in step with `rnodeconf --autoinstall`
+# (RNS/Utilities/rnodeconf.py). `pause` records whether that menu entry shows
+# an "Hit enter to continue" warning first, which consumes one more line.
+RNODE_BOARDS = [
+    {"id": "heltec-v4", "label": "Heltec LoRa32 v4 (SX1262, 28 dBm)",
+     "product": 9, "bands": [
+         {"value": 1, "label": "868 MHz"},
+         {"value": 2, "label": "915 MHz"},
+         {"value": 3, "label": "923 MHz"}]},
+    {"id": "heltec-v3", "label": "Heltec LoRa32 v3", "product": 8, "bands": [
+         {"value": 1, "label": "433 MHz (SX1268)"},
+         {"value": 2, "label": "868 MHz (SX1262)"},
+         {"value": 3, "label": "915 MHz (SX1262)"},
+         {"value": 4, "label": "923 MHz (SX1262)"}]},
+    {"id": "heltec-v2", "label": "Heltec LoRa32 v2", "product": 7, "bands": [
+         {"value": 1, "label": "433 MHz (SX1278)"},
+         {"value": 2, "label": "868 MHz (SX1276)"},
+         {"value": 3, "label": "915 MHz (SX1276)"},
+         {"value": 4, "label": "923 MHz (SX1276)"}]},
+    {"id": "rak4631", "label": "RAK4631 (nRF52)", "product": 11, "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"},
+         {"value": 3, "label": "915 MHz"},
+         {"value": 4, "label": "923 MHz"}]},
+    {"id": "tbeam", "label": "LilyGO T-Beam", "product": 6, "bands": [
+         {"value": 1, "label": "433 MHz (SX1278)"},
+         {"value": 2, "label": "868/915/923 MHz (SX1276)"},
+         {"value": 3, "label": "433 MHz (SX1268)"},
+         {"value": 4, "label": "868/915/923 MHz (SX1262)"}]},
+    {"id": "tbeam-supreme", "label": "LilyGO T-Beam Supreme", "product": 13,
+     "bands": [
+         {"value": 1, "label": "433 MHz (SX1268)"},
+         {"value": 2, "label": "868/915/923 MHz (SX1262)"}]},
+    {"id": "tdeck", "label": "LilyGO T-Deck", "product": 14, "bands": [
+         {"value": 1, "label": "433 MHz (SX1268)"},
+         {"value": 2, "label": "868/915/923 MHz (SX1262)"}]},
+    {"id": "lora32-v21", "label": "LilyGO LoRa32 v2.1 (T3 v1.6)", "product": 3,
+     "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868/915/923 MHz"},
+         {"value": 3, "label": "433 MHz, TCXO"},
+         {"value": 4, "label": "868/915/923 MHz, TCXO"}]},
+    {"id": "lora32-v20", "label": "LilyGO LoRa32 v2.0", "product": 4, "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"},
+         {"value": 3, "label": "915 MHz"},
+         {"value": 4, "label": "923 MHz"}]},
+    {"id": "lora32-v10", "label": "LilyGO LoRa32 v1.0", "product": 5, "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"},
+         {"value": 3, "label": "915 MHz"},
+         {"value": 4, "label": "923 MHz"}]},
+    {"id": "t3s3", "label": "LilyGO LoRa T3S3", "product": 10, "bands": [
+         {"value": 1, "label": "433 MHz (SX1278)"},
+         {"value": 2, "label": "868/915/923 MHz (SX1276)"},
+         {"value": 3, "label": "433 MHz (SX1268)"},
+         {"value": 4, "label": "868/915/923 MHz (SX1262)"},
+         {"value": 5, "label": "2.4 GHz (SX1280 + PA)"}]},
+    {"id": "techo", "label": "LilyGO T-Echo (nRF52)", "product": 12, "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"},
+         {"value": 3, "label": "915 MHz"},
+         {"value": 4, "label": "923 MHz"}]},
+    {"id": "heltec-t114", "label": "Heltec Mesh Node T114 (nRF52)", "product": 15,
+     "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"},
+         {"value": 3, "label": "915 MHz"},
+         {"value": 4, "label": "923 MHz"}]},
+    {"id": "xiao-s3", "label": "Seeed XIAO ESP32S3 + Wio-SX1262", "product": 16,
+     "bands": [
+         {"value": 1, "label": "433 MHz"},
+         {"value": 2, "label": "868 MHz"}]},
+    {"id": "rnode", "label": "RNode (handheld / original / prototype)", "product": 1,
+     "pause": False, "bands": [
+         {"value": 1, "label": "Handheld v2.1, 410–525 MHz"},
+         {"value": 2, "label": "Handheld v2.1, 820–1020 MHz"},
+         {"value": 3, "label": "Original v1.x, 410–525 MHz"},
+         {"value": 4, "label": "Original v1.x, 820–1020 MHz"},
+         {"value": 5, "label": "Prototype v2.2, 410–525 MHz"},
+         {"value": 6, "label": "Prototype v2.2, 820–1020 MHz"}]},
+]
+
+
+def rnode_boards():
+    """The installer catalogue, without the internal stdin details."""
+    return [{"id": b["id"], "label": b["label"],
+             "bands": [{"value": x["value"], "label": x["label"]}
+                       for x in b["bands"]]}
+            for b in RNODE_BOARDS]
+
+
+def rnode_install_plan(board_id, band):
+    """Translate a board and band into rnodeconf's installer answers.
+
+    Returns (board, band_label, answers). The answers are, in order: the
+    product menu number, a blank line when that entry shows its warning, the
+    band number, and "y" for the final confirmation.
+    """
+    board = next((b for b in RNODE_BOARDS if b["id"] == board_id), None)
+    if board is None:
+        raise ValueError("unknown board type")
+    try:
+        band = int(band)
+    except (TypeError, ValueError):
+        raise ValueError("unknown band for this board")
+    labels = [b["label"] for b in board["bands"] if b["value"] == band]
+    if not labels:
+        raise ValueError("unknown band for this board")
+    answers = [str(board["product"])]
+    if board.get("pause", True):
+        answers.append("")
+    answers.extend([str(band), "y"])
+    return board, labels[0], answers
 
 
 def _rnode_ports():
@@ -126,11 +246,13 @@ class RNodeState(object):
 
 
 class RNodeUpdater(object):
-    """Download and install the latest markqvist RNode firmware.
+    """Update a provisioned RNode, or install one from scratch, with rnodeconf.
 
-    The actual update is `rnodeconf --update --force-update <port>`: the same
-    tool, release metadata and cache a person would use at the command line.
-    The console only selects a port from the serial scan and shows its output.
+    An update is `rnodeconf --update --force-update <port>`. A fresh install is
+    `rnodeconf --autoinstall <port>`, which has no non-interactive switch: it
+    asks for the board type, the band and a confirmation, so those answers are
+    written to its stdin. Either way the release metadata, downloads, checks
+    and flashing are rnodeconf's own, and its output is streamed to the page.
     """
 
     def __init__(self, log=None):
@@ -165,7 +287,7 @@ class RNodeUpdater(object):
             self._latest_at = now
         return out
 
-    def start(self, port):
+    def _tool(self, port):
         ports = _rnode_ports()
         if port not in ports:
             raise ValueError("no such serial port")
@@ -174,32 +296,90 @@ class RNodeUpdater(object):
             raise RuntimeError(
                 "rnodeconf is not installed on this machine; install it with "
                 "`pip install rns` or set RTAK_RNODECONF to the executable")
+        return tool
+
+    def _begin(self, port, first_line):
         with self.state.lock:
             if self.state.busy:
-                raise RuntimeError("an RNode update is already running")
+                raise RuntimeError("an RNode update or install is already running")
             self.state.busy = True
             self.state.done = None
             self.state.port = port
             self.state.status = "starting"
-            self.state.log = ["updating %s to the latest RNode firmware" % port]
+            self.state.log = [first_line]
+
+    def start(self, port):
+        tool = self._tool(port)
+        self._begin(port, "updating %s to the latest RNode firmware" % port)
         threading.Thread(target=self._run, args=(tool, port), daemon=True).start()
+
+    def install(self, port, board_id, band, wipe=False):
+        """Install stock RNode firmware and a fresh EEPROM on a blank board.
+
+        `board_id` and `band` index RNODE_BOARDS; `wipe` clears an existing
+        EEPROM first, which is what rnodeconf needs for a full reinstall of an
+        already-provisioned board.
+        """
+        tool = self._tool(port)
+        board, band_label, plan = rnode_install_plan(board_id, band)
+        self._begin(port, "installing %s on %s" % (board["label"], port))
+        self.state.emit("band: %s" % band_label)
+        if wipe:
+            self.state.emit("wiping the existing EEPROM first (serial and keys are lost)")
+        threading.Thread(target=self._run_install, args=(tool, port, plan, wipe),
+                         daemon=True).start()
 
     def _run(self, tool, port):
         try:
-            proc = subprocess.Popen(
-                [tool, "--update", "--force-update", port],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1, errors="replace")
+            rc = self._call(tool, ["--update", "--force-update", port], None)
+            self.state.finish(rc == 0)
+        except Exception as e:
+            self.state.emit("error: %s" % e)
+            self.state.finish(False)
+
+    def _run_install(self, tool, port, plan, wipe):
+        try:
+            if wipe:
+                rc = self._call(tool, ["--eeprom-wipe", port], None)
+                if rc != 0:
+                    self.state.emit("EEPROM wipe failed (exit %d); nothing was installed" % rc)
+                    self.state.finish(False)
+                    return
+                time.sleep(2.0)
+            self.state.emit("running rnodeconf --autoinstall (answers: %s)"
+                            % " / ".join(a if a else "enter" for a in plan))
+            rc = self._call(tool, ["--autoinstall", port], "\n".join(plan) + "\n")
+            self.state.finish(rc == 0)
+        except Exception as e:
+            self.state.emit("error: %s" % e)
+            self.state.finish(False)
+
+    def _call(self, tool, argv, stdin_text):
+        """Run rnodeconf, stream its output and return its exit code.
+
+        Its prompts do not end in a newline, so the child is told not to buffer
+        stdout; otherwise the page would stay silent until the install ends.
+        """
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        stdin = subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL
+        proc = subprocess.Popen(
+            [tool] + argv, stdin=stdin, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace",
+            env=env)
+        try:
+            if stdin_text is not None:
+                proc.stdin.write(stdin_text)
+                proc.stdin.flush()
+                proc.stdin.close()
             for line in proc.stdout:
                 line = line.rstrip()
                 if line:
                     self.state.emit(line)
             proc.stdout.close()
-            rc = proc.wait()
-            self.state.finish(rc == 0)
-        except Exception as e:
-            self.state.emit("error: %s" % e)
-            self.state.finish(False)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        return proc.wait()
 
 
 class Console(settings_web.WebAdmin):
@@ -231,6 +411,8 @@ class Console(settings_web.WebAdmin):
             return 200, self.rnode.state.snapshot()
         if method == "POST" and path == "/api/rnode/flash":
             return self._rnode_flash(body)
+        if method == "POST" and path == "/api/rnode/install":
+            return self._rnode_install(body)
         if method == "POST" and path == "/api/flash":
             return self._tracker_flash(body)
         if method == "POST" and path == "/api/provision":
@@ -272,25 +454,49 @@ class Console(settings_web.WebAdmin):
                           else "no serial port found — plug the RNode in and reload"),
             "tool": _rnodeconf_path() is not None,
             "latest": self.rnode.latest(),
+            "boards": rnode_boards(),
             "state": self.rnode.state.snapshot(),
-            "note": ("The board must be in normal (host-controlled) mode and "
-                     "already provisioned. A blank board needs "
-                     "`rnodeconf --autoinstall` on the command line."),
+            "note": ("Updating needs a provisioned board in normal "
+                     "(host-controlled) mode. Installing works on a blank "
+                     "board: the band you pick is the board's radio range; "
+                     "the exact channel is set by the app afterwards."),
         }
 
-    def _rnode_flash(self, body):
+    def _rnode_port(self, body):
         if flash_web is not None:
             try:
                 if flash_web.STATE.busy:
-                    return 409, {"error": "a tracker flash or provision is running"}
+                    raise RuntimeError("a tracker flash or provision is running")
+            except RuntimeError:
+                raise
             except Exception:
                 pass
+        return _rnode_ports()[int((body or {})["port_index"])]
+
+    def _rnode_flash(self, body):
         try:
-            port = _rnode_ports()[int(body["port_index"])]
-        except Exception:
+            port = self._rnode_port(body)
+        except (ValueError, IndexError, KeyError, TypeError):
             return 400, {"error": "no such serial port"}
+        except RuntimeError as e:
+            return 409, {"error": str(e)}
         try:
             self.rnode.start(port)
+        except (ValueError, RuntimeError) as e:
+            return 400, {"error": str(e)}
+        return 202, {"started": True, "port": port}
+
+    def _rnode_install(self, body):
+        try:
+            port = self._rnode_port(body)
+        except (ValueError, IndexError, KeyError, TypeError):
+            return 400, {"error": "no such serial port"}
+        except RuntimeError as e:
+            return 409, {"error": str(e)}
+        body = body or {}
+        try:
+            self.rnode.install(port, body.get("board"), body.get("band"),
+                               bool(body.get("wipe")))
         except (ValueError, RuntimeError) as e:
             return 400, {"error": str(e)}
         return 202, {"started": True, "port": port}
@@ -559,20 +765,44 @@ pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-
 
     <div id="rnode" hidden>
       <section>
-        <h2>Update an RNode</h2>
-        <p class="muted">Download the latest RNode firmware from the
-          markqvist/RNode_Firmware release and write it to the board on the
-          selected serial port. The board must be in normal (host-controlled)
-          mode and already provisioned; a blank board needs
-          <span class="key">rnodeconf --autoinstall</span> on the command line.</p>
+        <h2>RNode firmware</h2>
+        <p class="muted">Both actions use
+          <span class="key">rnodeconf</span> and the latest release from
+          markqvist/RNode_Firmware. Select the board's serial port once, then
+          update or install.</p>
         <div class="grid">
           <label>Serial port<select id="rport"></select></label>
         </div>
-        <div class="row">
-          <button id="rgo" class="primary">Update to latest</button>
-          <span class="muted" id="rversion"></span>
-        </div>
-        <div class="warnbox" id="rwarn">Updating. <b>Do not unplug the board.</b></div>
+
+        <fieldset>
+          <legend>Update a provisioned board</legend>
+          <p class="muted">Writes the latest firmware and keeps the board's
+            identity. The board must be in normal (host-controlled) mode.</p>
+          <div class="row">
+            <button id="rgo" class="primary">Update to latest</button>
+            <span class="muted" id="rversion"></span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Install on a new board</legend>
+          <p class="muted">Flashes stock RNode firmware and writes a fresh
+            EEPROM, which is what a blank board needs. The band is the board's
+            radio range (it also picks the 433 MHz or 868/915 MHz firmware);
+            the exact channel is set by the app afterwards. This replaces
+            whatever firmware the board has now.</p>
+          <div class="grid">
+            <label>Board model<select id="iboard"></select></label>
+            <label>Frequency band<select id="iband"></select></label>
+          </div>
+          <label style="margin-top:8px"><input id="iwipe" type="checkbox" style="width:auto;margin-right:6px">Wipe the EEPROM first (full reinstall; the board's serial number and keys are replaced)</label>
+          <div class="row">
+            <button id="igo" class="primary">Install firmware</button>
+            <span class="muted" id="ibandnote"></span>
+          </div>
+        </fieldset>
+
+        <div class="warnbox" id="rwarn">Working. <b>Do not unplug the board.</b></div>
         <div class="status" id="rstatus">idle</div>
         <p class="note" id="rnote"></p>
         <pre id="rlog"></pre>
@@ -1018,10 +1248,43 @@ async function pollBoards() {
 }
 
 // -- RNode firmware --------------------------------------------------------
+let RNODE_BOARDS = [];
+let RNODE_READY = false;
+let RNODE_BUSY = false;
+
+function selectedBoard() {
+  return RNODE_BOARDS.find(b => b.id === $("iboard").value) || null;
+}
+
+function fillBands() {
+  const b = selectedBoard();
+  const sel = $("iband");
+  sel.innerHTML = "";
+  if (!b) return;
+  b.bands.forEach(x => {
+    const o = document.createElement("option");
+    o.value = x.value; o.textContent = x.label; sel.appendChild(o);
+  });
+}
+
+function setRnodeReady(ready) {
+  RNODE_READY = !!ready;
+  $("rgo").disabled = !RNODE_READY || RNODE_BUSY;
+  $("igo").disabled = !RNODE_READY || RNODE_BUSY;
+}
+
 async function bootRnode() {
   const r = await api("/api/rnode/env");
   fill($("rport"), r.ports || [], r.port_hint || "no serial port found");
   $("rnote").textContent = r.note || "";
+  RNODE_BOARDS = r.boards || [];
+  const bs = $("iboard");
+  bs.innerHTML = "";
+  RNODE_BOARDS.forEach(b => {
+    const o = document.createElement("option");
+    o.value = b.id; o.textContent = b.label; bs.appendChild(o);
+  });
+  fillBands();
   let v = "latest firmware unknown";
   if (r.latest) {
     if (r.latest.version) {
@@ -1033,10 +1296,10 @@ async function bootRnode() {
   }
   if (!r.tool) v += " · rnodeconf not installed";
   $("rversion").textContent = v;
-  const ready = (r.ports || []).length > 0 && r.tool;
-  $("rgo").dataset.ready = ready ? "1" : "";
-  $("rgo").disabled = !ready;
+  setRnodeReady((r.ports || []).length > 0 && r.tool);
 }
+
+$("iboard").onchange = fillBands;
 
 $("rgo").onclick = async () => {
   const sel = $("rport").selectedOptions[0];
@@ -1047,24 +1310,53 @@ $("rgo").onclick = async () => {
   const r = await api("/api/rnode/flash", {port_index: +$("rport").value});
   if (r.error) {
     alert(r.error);
-    $("rgo").disabled = !$("rgo").dataset.ready;
+    setRnodeReady(RNODE_READY);
+  }
+};
+
+$("igo").onclick = async () => {
+  const board = selectedBoard();
+  const portSel = $("rport").selectedOptions[0];
+  const port = portSel ? portSel.text : "";
+  const bandSel = $("iband").selectedOptions[0];
+  const band = bandSel ? bandSel.textContent : "";
+  const wipe = $("iwipe").checked;
+  if (!board) { alert("choose a board model first"); return; }
+  let msg = "Install " + board.label + " on " + port + "?\n\n" +
+            "Band: " + band + "\n\nThis replaces the board's firmware";
+  msg += wipe
+    ? " and wipes the EEPROM, so its serial number and keys change."
+    : ".";
+  msg += "\n\nDo not unplug the board until it finishes.";
+  if (!confirm(msg)) return;
+  $("igo").disabled = true;
+  const r = await api("/api/rnode/install", {
+    port_index: +$("rport").value,
+    board: board.id,
+    band: bandSel ? +bandSel.value : 0,
+    wipe: wipe
+  });
+  if (r.error) {
+    alert(r.error);
+    setRnodeReady(RNODE_READY);
   }
 };
 
 async function pollRnode() {
   const s = await api("/api/rnode/state");
+  RNODE_BUSY = !!s.busy;
   setStatus($("rstatus"), s);
-  $("rwarn").style.display = s.busy ? "block" : "none";
+  $("rwarn").style.display = RNODE_BUSY ? "block" : "none";
   const log = $("rlog");
   const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
   log.textContent = (s.log || []).join("\n");
   if (atEnd) log.scrollTop = log.scrollHeight;
-  if (s.busy) {
+  if (RNODE_BUSY) {
     $("go").disabled = true;
     $("prov").disabled = true;
     $("node").disabled = true;
   }
-  if (!s.busy) $("rgo").disabled = !$("rgo").dataset.ready;
+  setRnodeReady(RNODE_READY);
 }
 
 // -- phones ----------------------------------------------------------------
