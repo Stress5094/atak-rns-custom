@@ -669,7 +669,7 @@ legend { font-size:13px; color:var(--muted); padding:0 4px }
        overflow:hidden; margin:10px 0 6px }
 .bar>i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s }
 .status { font-variant-numeric:tabular-nums; min-height:1.2em }
-pre#log, pre#uplog { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
+pre#log, pre#rlog, pre#uplog { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px;
           max-height:260px; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace,monospace;
           margin:0 }
 #meshsgv svg { width:100%; height:auto; max-height:420px; display:block;

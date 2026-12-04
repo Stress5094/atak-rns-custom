@@ -70,6 +70,11 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn('id="iboard"', page)
         self.assertIn('id="iband"', page)
         self.assertIn('id="igo"', page)
+        # The RNode log scrolls instead of stretching the page forever.
+        self.assertIn("pre#log, pre#rlog, pre#uplog", page)
+        style = page.split("pre#log, pre#rlog, pre#uplog", 1)[1].split("}", 1)[0]
+        self.assertIn("max-height:260px", style)
+        self.assertIn("overflow:auto", style)
 
     def test_rnode_env_and_guards(self):
         self.assertEqual(self.req("/api/rnode/env", token="wrong")[0], 403)
