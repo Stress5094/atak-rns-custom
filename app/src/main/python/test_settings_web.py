@@ -77,6 +77,21 @@ class SettingsWebTest(unittest.TestCase):
         code, out, _ = self.req("/api/status")
         self.assertEqual((code, out["name"]), (200, "Team server"))
 
+    def test_the_page_can_generate_a_mesh_passphrase(self):
+        code, page, _ = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertIn('id="genpass"', page)
+        self.assertIn('id="passbits"', page)
+        self.assertEqual(self.req("/api/passphrase", token=False)[0], 403)
+        code, one, _ = self.req("/api/passphrase")
+        self.assertEqual(code, 200)
+        self.assertRegex(one["phrase"], r"^[a-z]+(-[a-z]+){5}$")
+        self.assertEqual(one["words"], 6)
+        self.assertFalse(one["weak"])
+        self.assertGreater(one["bits"], 60)
+        code, two, _ = self.req("/api/passphrase")
+        self.assertNotEqual(one["phrase"], two["phrase"])
+
     def test_the_address_field_starts_with_this_machine(self):
         # The card form opens on the address phones are likely to reach, but
         # it is still an editable text field, not a fixed choice.

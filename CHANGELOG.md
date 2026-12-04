@@ -26,6 +26,10 @@ list.
   link. If more than one RNode is advertising it asks which one is on the
   cable instead of guessing by signal strength (two side-by-side radios made
   the strongest one the wrong one on 2026-12-03).
+- **Web console: generate a mesh passphrase.** The push form's Network
+  passphrase row can generate six everyday words with the same generator the
+  phone's dialog uses, show the estimated strength, and leave them as a
+  suggestion until the admin presses Push. Generating sends nothing.
 - **Web console: RNode firmware updates and fresh installs.** The console's
   RNode firmware tab downloads the latest firmware from
   markqvist/RNode_Firmware. A provisioned board is updated with

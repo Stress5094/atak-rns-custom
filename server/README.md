@@ -38,6 +38,11 @@ Allow and Revoke, a push form, and the server's code as a QR code (with
 admin socket. The code form starts with this machine's address on its default
 network; edit it if phones reach the server another way.
 
+The push form's **Network passphrase** row has **Generate a passphrase**: six
+everyday words from the same generator the phone uses (about 62 bits), shown
+in the field so it can be read out. It is only a suggestion until **Push to
+allowed phones** is pressed.
+
 It answers on this machine only. From another computer, tunnel to it:
 
     ssh -L 47813:localhost:47813 you@server

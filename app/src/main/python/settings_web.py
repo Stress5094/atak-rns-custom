@@ -32,10 +32,20 @@ import threading
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import passphrase_gen
 import settings_share as ss
 
 TOKEN_FILE = "web_token"
 MAX_BODY = 16 * 1024
+
+
+def new_passphrase(n_words=passphrase_gen.DEFAULT_WORDS):
+    """A fresh mesh passphrase, the same six-word kind the phone's dialog
+    makes. Only suggested: nothing is sent until the admin presses Push."""
+    phrase = passphrase_gen.generate(n_words)
+    strength = passphrase_gen.estimate_bits(phrase)
+    return {"phrase": phrase, "words": n_words, "bits": round(strength, 1),
+            "weak": strength < passphrase_gen.WEAK_BELOW_BITS}
 
 # The console's own port, in the same 4781x block as the phone server (47812)
 # and its discovery beacon (47811). Deliberately nowhere near a TAK server's
@@ -135,6 +145,8 @@ class WebAdmin(object):
         import settings_server as srv
         if method == "GET" and path == "/api/status":
             return 200, srv.call(self.dir, {"cmd": "status"})
+        if method == "GET" and path == "/api/passphrase":
+            return 200, new_passphrase()
         if method == "POST" and path == "/api/push":
             return 200, srv.call(self.dir, {"cmd": "push",
                                             "settings": body.get("settings") or {},
@@ -335,6 +347,10 @@ legend { font-size:13px; color:var(--muted); padding:0 4px }
         <label>New passphrase<input id="pass" type="password" autocomplete="off"></label>
         <label>Again<input id="pass2" type="password" autocomplete="off"></label>
       </div>
+      <div class="row">
+        <button id="genpass" type="button">Generate a passphrase</button>
+        <span class="muted" id="passbits"></span>
+      </div>
       <p class="note bad">Only phones that chose to accept the passphrase over the network take
         it; it is encrypted to each phone separately and never written to the server's disk.
         A phone that switches alone stops hearing the others.</p>
@@ -452,6 +468,16 @@ $("aheadBtn").addEventListener("click", async () => {
   refresh();
 });
 
+$("genpass").addEventListener("click", async () => {
+  const r = await api("/api/passphrase");
+  if (r.error) { $("passbits").textContent = r.error; return; }
+  // Shown so it can be read out; it is only a suggestion until Push.
+  $("pass").type = $("pass2").type = "text";
+  $("pass").value = $("pass2").value = r.phrase;
+  $("passbits").textContent = "≈" + Math.round(r.bits) + " bits (" + r.words +
+    " words) — not sent until you push";
+});
+
 $("pushBtn").addEventListener("click", async () => {
   const s = {};
   if ($("preset").value) s.lora_preset = $("preset").value;
@@ -484,6 +510,8 @@ $("pushBtn").addEventListener("click", async () => {
   $("pushBtn").disabled = false;
   if (r.error) return say(r.error, "bad");
   $("pass").value = $("pass2").value = "";
+  $("pass").type = $("pass2").type = "password";
+  if ($("passbits")) $("passbits").textContent = "";
   say("Pushed revision " + r.rev + ".", "good");
   refresh();
 });

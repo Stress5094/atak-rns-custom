@@ -77,6 +77,17 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("max-height:260px", style)
         self.assertIn("overflow:auto", style)
 
+    def test_console_can_generate_a_mesh_passphrase(self):
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        self.assertIn('id="genpass"', page)
+        self.assertIn('id="passbits"', page)
+        self.assertEqual(self.req("/api/passphrase", token=None)[0], 403)
+        code, out = self.req("/api/passphrase")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(out["phrase"].split("-")), 6)
+        self.assertFalse(out["weak"])
+
     def test_server_card_address_is_prefilled_but_editable(self):
         code, page = self.req("/", token=False)
         self.assertEqual(code, 200)

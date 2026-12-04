@@ -928,6 +928,10 @@ pre#log, pre#rlog, pre#uplog { background:var(--bg); border:1px solid var(--line
             <label>New passphrase<input id="pass" type="password" autocomplete="off"></label>
             <label>Again<input id="pass2" type="password" autocomplete="off"></label>
           </div>
+          <div class="row">
+            <button id="genpass" type="button">Generate a passphrase</button>
+            <span class="muted" id="passbits"></span>
+          </div>
           <p class="note bad">Only phones that chose to accept the passphrase over the network
             take it; it is encrypted to each phone separately and never written to the server's
             disk. A phone that switches alone stops hearing the others.</p>
@@ -1433,6 +1437,16 @@ $("aheadBtn").addEventListener("click", async () => {
   refresh();
 });
 
+$("genpass").addEventListener("click", async () => {
+  const r = await api("/api/passphrase");
+  if (r.error) { $("passbits").textContent = r.error; return; }
+  // Shown so it can be read out; it is only a suggestion until Push.
+  $("pass").type = $("pass2").type = "text";
+  $("pass").value = $("pass2").value = r.phrase;
+  $("passbits").textContent = "≈" + Math.round(r.bits) + " bits (" + r.words +
+    " words) — not sent until you push";
+});
+
 $("pushBtn").addEventListener("click", async () => {
   const s = {};
   if ($("preset").value) s.lora_preset = $("preset").value;
@@ -1465,6 +1479,8 @@ $("pushBtn").addEventListener("click", async () => {
   $("pushBtn").disabled = false;
   if (r.error) return say(r.error, "bad");
   $("pass").value = $("pass2").value = "";
+  $("pass").type = $("pass2").type = "password";
+  if ($("passbits")) $("passbits").textContent = "";
   say("Pushed revision " + r.rev + ".", "good");
   refresh();
 });
