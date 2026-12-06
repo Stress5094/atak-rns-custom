@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationManager
@@ -29,6 +30,8 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -117,6 +120,11 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_LOCATION = 45
         // Notifications (Android 13+). Same "never reuse" rule.
         private const val REQ_NOTIFICATIONS = 46
+
+        // Action-bar search. A plain menu item rather than a SearchView: the
+        // results list needs more room than the action bar gives it, and a
+        // dialog can show where each setting lives.
+        private const val MENU_SEARCH = 9001
 
         // Coverage following: recompute after this much movement. Smaller is
         // just churn -- the result is a 2 km picture and a fix wanders ~10 m.
@@ -243,6 +251,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var meshNote: TextView
     private lateinit var coveragePage: View
     private lateinit var sharePage: View
+    // The whole page's scroller, for jumping a search result into view.
+    private lateinit var pageScroll: ScrollView
+    // Search target key -> (tab it lives on, the view to scroll to).
+    private val searchTargets = mutableMapOf<String, Pair<Int, View>>()
     // Built always, shown only when Advanced settings turns tracker flashing
     // on: building it lazily would mean the first tap on a newly enabled tab
     // opened nothing.
@@ -431,6 +443,103 @@ class MainActivity : AppCompatActivity() {
         }, 700)
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(Menu.NONE, MENU_SEARCH, Menu.NONE, "Search settings")
+            .setIcon(R.drawable.ic_search)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == MENU_SEARCH) {
+            showSettingsSearch()
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
+    private fun showSettingsSearch() {
+        SettingsSearchDialog(this) { hit -> openSearchHit(hit) }.show()
+    }
+
+    /**
+     * A search result names a setting; this opens the same screen its normal
+     * button would. For a control that lives on a page rather than in a
+     * dialog, the target map built with that page says which tab and view.
+     */
+    private fun openSearchHit(hit: SettingsSearch.Hit) {
+        when (hit.action) {
+            SettingsSearch.ACTION_NETWORK -> showNetworkSettings()
+            SettingsSearch.ACTION_RADIO_LINK -> showRadioLinkDialog()
+            SettingsSearch.ACTION_COVERAGE_MODEL -> showCoverageSettings()
+            SettingsSearch.ACTION_SHARE_QR -> shareUi.showQrShare()
+            SettingsSearch.ACTION_SCAN_QR -> shareUi.scanQr()
+            SettingsSearch.ACTION_PIN -> shareUi.showPinAndTrusted()
+            SettingsSearch.ACTION_SERVERS -> shareUi.showServersAndHosts()
+            SettingsSearch.ACTION_HOST -> shareUi.showHostSettings()
+            SettingsSearch.ACTION_PUSH -> shareUi.showPushSettings()
+            SettingsSearch.ACTION_SETUP_GUIDE -> startActivity(
+                Intent(this, OnboardingActivity::class.java)
+                    .putExtra(OnboardingActivity.EXTRA_MANUAL, true)
+            )
+            SettingsSearch.ACTION_SHARE_TAB -> {
+                // The Share tab is optional. If it is hidden, show the switch
+                // that adds it rather than a page the bottom bar cannot select.
+                if (RadioLink.shareTabEnabled(this)) showTab(4)
+                else goToSearchTarget("adv_share_tab")
+            }
+            SettingsSearch.ACTION_TAB ->
+                hit.target.toIntOrNull()?.let { showTab(it) }
+            SettingsSearch.ACTION_GOTO -> goToSearchTarget(hit.target)
+        }
+    }
+
+    /**
+     * Jump to a view on a page. Some advanced settings are inside a box that
+     * is hidden until "Show advanced features" is on; there is no view to
+     * scroll to then, so send the operator to that switch instead.
+     */
+    private fun goToSearchTarget(key: String) {
+        val advancedOnly = setOf(
+            "adv_status_details", "adv_share_tab", "adv_tracker_flash",
+            "adv_auto_erase", "adv_link"
+        )
+        if (key in advancedOnly && !RadioLink.advancedEnabled(this)) {
+            showTab(1)
+            searchTargets["adv_advanced_features"]?.let {
+                pageScroll.post { scrollToSetting(it.second) }
+            }
+            Toast.makeText(this, "Turn on Show advanced features to reach this setting",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        val target = searchTargets[key] ?: return
+        showTab(target.first)
+        pageScroll.post { scrollToSetting(target.second) }
+    }
+
+    /** Scroll the page to [view] and briefly mark it, so the eye can find it. */
+    private fun scrollToSetting(view: View) {
+        if (!::pageScroll.isInitialized || view.parent == null) return
+        var y = 0
+        var v: View? = view
+        while (v != null && v !== pageScroll) {
+            y += v.top
+            val parent = v.parent
+            v = if (parent is View) parent else null
+        }
+        pageScroll.smoothScrollTo(0, (y - dp(20)).coerceAtLeast(0))
+        val was = view.foreground
+        view.foreground = ColorDrawable(Color.argb(56, 51, 64, 51))
+        handler.postDelayed({ view.foreground = was }, 1800)
+    }
+
+    /** Register a page control for search without keeping a second copy of it. */
+    private fun rememberSearchTarget(key: String, tab: Int, view: View): View {
+        searchTargets[key] = tab to view
+        return view
+    }
+
     override fun onResume() {
         super.onResume()
         // Only poll while visible. The bridge itself is unaffected either way.
@@ -560,16 +669,17 @@ class MainActivity : AppCompatActivity() {
         //
         // Replaces the inner ScrollView rather than nesting inside it: two
         // scrolling containers on one axis fight each other for the gesture.
-        val scroll = ScrollView(this).apply { addView(pages) }
+        pageScroll = ScrollView(this).apply { addView(pages) }
 
         // Material 3's navigation bar, at the bottom, for the five top-level
         // destinations (Google's guidelines, 2026-10-22: a bar for 3-5
         // destinations, icon AND label, within reach of a thumb). Outside the
         // ScrollView so it never scrolls away.
-        scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        pageScroll.layoutParams =
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(scroll)
+            addView(pageScroll)
             addView(buildNavBar())
         }
     }
@@ -750,7 +860,7 @@ class MainActivity : AppCompatActivity() {
         pickerRow.addView(Ui.textButton(this, "Model…").apply {
             setOnClickListener { showCoverageSettings() }
         })
-        box.addView(pickerRow)
+        box.addView(rememberSearchTarget("coverage_radio", 3, pickerRow))
 
         // Less side padding than a lone button, so a label stays whole
         // instead of breaking mid-word.
@@ -768,28 +878,29 @@ class MainActivity : AppCompatActivity() {
         // after a failed run. A pick made while a run is going is queued, not
         // raced -- see coverageRecomputeWanted.
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(smallButton("My location") {
+        row1.addView(rememberSearchTarget("coverage_location", 3, smallButton("My location") {
             coverageTx = null
             // Start again from the system's own fix: a held live fix may be a
             // debug test fix, or simply stale.
             coverageFix = null
             refreshCoverage()
-        })
+        }))
         // Hybrid (satellite + street names) is the default view; the choice
         // is kept across reboots.
-        row1.addView(smallButton(
-            if (CoverageSettings.satellite(this)) "Streets view" else "Satellite view") {}.apply {
-            setOnClickListener {
-                coverageMap.satellite = !coverageMap.satellite
-                CoverageSettings.setSatellite(this@MainActivity, coverageMap.satellite)
-                text = if (coverageMap.satellite) "Streets view" else "Satellite view"
-            }
-        })
+        val satelliteButton = smallButton(
+            if (CoverageSettings.satellite(this)) "Streets view" else "Satellite view") {}
+        satelliteButton.setOnClickListener {
+            coverageMap.satellite = !coverageMap.satellite
+            CoverageSettings.setSatellite(this@MainActivity, coverageMap.satellite)
+            satelliteButton.text =
+                if (coverageMap.satellite) "Streets view" else "Satellite view"
+        }
+        row1.addView(rememberSearchTarget("coverage_satellite", 3, satelliteButton))
         box.addView(row1)
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         coverageDownloadButton = smallButton("Download an area for offline use") { onDownloadButton() }
-        row2.addView(coverageDownloadButton)
+        row2.addView(rememberSearchTarget("coverage_download", 3, coverageDownloadButton))
         box.addView(row2)
 
         coverageStatus = TextView(this).apply {
@@ -812,7 +923,7 @@ class MainActivity : AppCompatActivity() {
                 if (on) refreshPeers()
             }
         }
-        box.addView(coveragePeerToggle)
+        box.addView(rememberSearchTarget("coverage_peers", 3, coveragePeerToggle))
         coveragePeerStatus = TextView(this).apply {
             textSize = 12f
             setTextColor(COLOR_IDLE)
@@ -1830,7 +1941,7 @@ class MainActivity : AppCompatActivity() {
             // the page showing with no way back to it.
             if (!on && currentTab == 5) showTab(1)
         }
-        box.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+        val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = "Show advanced features"
             isChecked = RadioLink.advancedEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
@@ -1838,7 +1949,8 @@ class MainActivity : AppCompatActivity() {
                 advancedBox.visibility = if (on) View.VISIBLE else View.GONE
                 renderFlashTab()
             }
-        })
+        }
+        box.addView(rememberSearchTarget("adv_advanced_features", 1, advancedSwitch))
         advancedBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (RadioLink.advancedEnabled(this@MainActivity)) View.VISIBLE else View.GONE
@@ -1848,22 +1960,25 @@ class MainActivity : AppCompatActivity() {
         // can find it again without reinstalling.
         advancedBox.addView(sectionLabel("Setup"))
         advancedBox.addView(sectionCaption("Permissions, radio link and ATAK in one place"))
-        advancedBox.addView(Ui.outlined(this, "Open setup guide").apply {
-            setOnClickListener {
-                startActivity(
-                    Intent(this@MainActivity, OnboardingActivity::class.java)
-                        .putExtra(OnboardingActivity.EXTRA_MANUAL, true)
-                )
+        advancedBox.addView(rememberSearchTarget("adv_setup_guide", 1,
+            Ui.outlined(this, "Open setup guide").apply {
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@MainActivity, OnboardingActivity::class.java)
+                            .putExtra(OnboardingActivity.EXTRA_MANUAL, true)
+                    )
+                }
+            }))
+        val statusDetailsSwitch =
+            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                text = "Show detailed status on the Status tab"
+                isChecked = RadioLink.statusDetails(this@MainActivity)
+                setOnCheckedChangeListener { _, on ->
+                    RadioLink.setStatusDetails(this@MainActivity, on)
+                }
             }
-        })
-        advancedBox.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Show detailed status on the Status tab"
-            isChecked = RadioLink.statusDetails(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                RadioLink.setStatusDetails(this@MainActivity, on)
-            }
-        })
-        advancedBox.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+        advancedBox.addView(rememberSearchTarget("adv_status_details", 1, statusDetailsSwitch))
+        val shareTabSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = "Show the Share tab"
             isChecked = RadioLink.shareTabEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
@@ -1871,7 +1986,8 @@ class MainActivity : AppCompatActivity() {
                 nav.menu.findItem(4).isVisible = on
                 if (!on && currentTab == 4) showTab(0)
             }
-        })
+        }
+        advancedBox.addView(rememberSearchTarget("adv_share_tab", 1, shareTabSwitch))
         advancedBox.addView(TextView(this).apply {
             text = "The Share tab sends radio settings to the team over WiFi, or " +
                 "from a settings server: LoRa preset, frequency and power, FM " +
@@ -1887,14 +2003,16 @@ class MainActivity : AppCompatActivity() {
         // Tracker flashing: off inside Advanced, and off by default even
         // there. It overwrites the firmware of whatever is plugged in, so it
         // is deliberately two taps away from anyone looking for the map.
-        advancedBox.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Tracker flashing"
-            isChecked = TrackerFlashUi.enabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                TrackerFlashUi.setEnabled(this@MainActivity, on)
-                renderFlashTab()
+        val trackerFlashSwitch =
+            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                text = "Tracker flashing"
+                isChecked = TrackerFlashUi.enabled(this@MainActivity)
+                setOnCheckedChangeListener { _, on ->
+                    TrackerFlashUi.setEnabled(this@MainActivity, on)
+                    renderFlashTab()
+                }
             }
-        })
+        advancedBox.addView(rememberSearchTarget("adv_tracker_flash", 1, trackerFlashSwitch))
         advancedBox.addView(TextView(this).apply {
             text = "Adds a Flash tab for writing firmware to a tracker board " +
                 "over USB. It overwrites whatever is on the board, and an " +
@@ -1915,7 +2033,8 @@ class MainActivity : AppCompatActivity() {
         }
         // Auto-erase (security): wipe every setting and key on a timer, for a
         // phone that may be lost or captured.
-        advancedBox.addView(sectionLabel("Auto-erase"))
+        advancedBox.addView(rememberSearchTarget("adv_auto_erase", 1,
+            sectionLabel("Auto-erase")))
         advancedBox.addView(sectionCaption("Erases every setting and key on this phone after the " +
             "chosen time, or after that long with no peer heard. For a phone that may be lost."))
         var wipeLoading = true
@@ -2016,7 +2135,7 @@ class MainActivity : AppCompatActivity() {
             overrideButtons.add(Triple(label, value, b))
             overrideRow.addView(b)
         }
-        advancedBox.addView(overrideRow)
+        advancedBox.addView(rememberSearchTarget("adv_link", 1, overrideRow))
         overrideNote = TextView(this).apply {
             textSize = 12f
             setTextColor(COLOR_IDLE)
@@ -2044,9 +2163,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        box.addView(row(logToggle, Ui.outlined(this, "Export").apply {
-            setOnClickListener { exportLog() }
-        }))
+        box.addView(rememberSearchTarget("adv_log", 1,
+            row(logToggle, Ui.outlined(this, "Export").apply {
+                setOnClickListener { exportLog() }
+            })))
         logLine = TextView(this).apply {
             text = "Log …"
             textSize = 13f
@@ -2063,7 +2183,7 @@ class MainActivity : AppCompatActivity() {
         rangeButton = Ui.tonal(this, "Range test").apply {
             setOnClickListener { toggleRangeTest() }
         }
-        box.addView(row(surveyButton, rangeButton))
+        box.addView(rememberSearchTarget("adv_diagnostics", 1, row(surveyButton, rangeButton)))
         // No separate Export button (2026-11-10): stopping a range test saves
         // the CSV to Downloads by itself. The CSV is app-private, and the
         // walking phone -- the one whose own GPS makes its distances the
@@ -2116,9 +2236,10 @@ class MainActivity : AppCompatActivity() {
         // app offers a restart itself whenever a change needs one.
         box.addView(sectionLabel("Bridge"))
         box.addView(sectionCaption("Stops the radio, ATAK connection and mesh, then starts again"))
-        box.addView(Ui.danger(this, "Restart bridge").apply {
-            setOnClickListener { confirmRestart() }
-        })
+        box.addView(rememberSearchTarget("adv_bridge", 1,
+            Ui.danger(this, "Restart bridge").apply {
+                setOnClickListener { confirmRestart() }
+            }))
 
         return box
     }

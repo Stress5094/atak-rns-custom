@@ -426,6 +426,22 @@ class SettingsShareUi(
     /** The camera, for another phone's settings QR or a server's code. */
     fun scanQr() = startScan()
 
+    // -- search shortcuts ----------------------------------------------------
+    // The settings search opens the same dialogs the Share tab does, so a
+    // result lands on the real control rather than only on the page above it.
+
+    fun showPinAndTrusted() {
+        py("status", SettingsShareUi.kotlinJson(activity)) { st ->
+            if (st.has("error")) toast(st.optString("error")) else showSecurity(st)
+        }
+    }
+
+    fun showServersAndHosts() = showServers()
+
+    fun showHostSettings() = showHost()
+
+    fun showPushSettings() = showPushOptions()
+
     /** The Status tab's button, and the Share tab's. */
     fun showQrShare() {
         val col = column()

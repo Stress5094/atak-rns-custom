@@ -14,6 +14,12 @@ list.
 
 ### Added
 
+- **Search settings.** The magnifier in the top bar opens a search box in the
+  shape of Word's Navigation pane: type a word and every matching setting is
+  listed with where it lives. Tapping a result opens that setting's dialog, or
+  switches to its tab and scrolls to the control. The index knows the words
+  people use as well as the labels (password for passphrase, wifi for mesh,
+  spreading factor for preset), and the query is highlighted in each result.
 - **First-run setup guide.** A new install opens a seven-step guide before the
   main screen: permissions (with a plain reason on each row and a way out of a
   permanent refusal), a radio connection, optional settings from a team server,

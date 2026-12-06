@@ -203,6 +203,13 @@ fourth tab, **Share**, appears when you turn on *Advanced → Show advanced
 features → Show the Share tab*. A fifth, **Flash**, appears only when tracker
 flashing is turned on there as well.
 
+**Finding a setting.** The magnifier in the top bar searches every setting by
+its name, the words on its screen, and the words people commonly use for it
+(for example *password* finds the passphrase, *wifi* finds the mesh link, and
+*spreading factor* finds the LoRa preset). Each result shows where the setting
+lives; tapping one opens that dialog, or switches to the tab and scrolls to the
+control, briefly marking it.
+
 ### Status
 
 The tab you use day to day.
