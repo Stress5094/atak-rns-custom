@@ -53,6 +53,11 @@ list.
   refused instead of wrapping.
 - **Tracker flasher:** `flash_web.py` refuses requests whose Host is not
   loopback (DNS rebinding) and compares its token in constant time.
+- **Release workflow:** the signing job no longer runs `curl | sh` for uv.
+  uv comes from `astral-sh/setup-uv` at a fixed version, every action in the
+  three workflows is pinned to a commit, checkout no longer leaves a token in
+  `.git/config`, and only the job that publishes the release can write to
+  the repository.
 
 ### Added
 
