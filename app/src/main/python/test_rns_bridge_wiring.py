@@ -3104,7 +3104,11 @@ class TestRangeTestFixRidesTheBeacon(unittest.TestCase):
                         src.index("_note_peer_frame("))
 
     def test_the_beacon_sender_attaches_it(self):
-        src = inspect.getsource(rns_bridge._send_one_beacon)
+        # Built in _encode_beacon_within (which trims to the FM budget), and
+        # _send_one_beacon must go through it.
+        self.assertIn("_encode_beacon_within(",
+                      inspect.getsource(rns_bridge._send_one_beacon))
+        src = inspect.getsource(rns_bridge._encode_beacon_within)
         self.assertIn("fix=_range_test_beacon_fix()", src)
 
 
@@ -5210,3 +5214,34 @@ class TestTheWipeTakesTheReticulumIdentity(_AutoEraseBase):
         self.write_secrets()
         rns_bridge._erase_all_settings()
         self.assertTrue(os.path.exists(os.path.join(bystander, "keep")))
+
+
+class BeaconFitsTheFmBudgetTest(unittest.TestCase):
+    """Review: with the 13 B envelope, a beacon carrying three heard-tags no
+    longer fit the small H_256_768_22 code. It now trims its extras."""
+
+    def setUp(self):
+        self._orig = rns_bridge._max_payload_fm
+
+    def tearDown(self):
+        rns_bridge._max_payload_fm = self._orig
+
+    def test_extras_are_dropped_until_it_fits(self):
+        tags = [cot_codec.heard_tag("abcdef12", i) for i in range(3)]
+        rns_bridge._max_payload_fm = 10_000
+        full = rns_bridge._encode_beacon_within(rns_bridge.LINK_FM, 1, 0, None,
+                                                tags, None)
+        rns_bridge._max_payload_fm = len(full) - 1
+        trimmed = rns_bridge._encode_beacon_within(rns_bridge.LINK_FM, 1, 0,
+                                                   None, tags, None)
+        self.assertLessEqual(len(trimmed), len(full) - 1)
+        # The newest tag survives; the oldest went first.
+        b = cot_codec.decode_beacon(trimmed, "a1b2c3")
+        self.assertIn(tags[-1], b.heard)
+        self.assertNotIn(tags[0], b.heard)
+
+    def test_other_links_are_untouched(self):
+        rns_bridge._max_payload_fm = 1
+        tags = [cot_codec.heard_tag("abcdef12", i) for i in range(3)]
+        f = rns_bridge._encode_beacon_within("lora", 1, 0, None, tags, None)
+        self.assertEqual(len(cot_codec.decode_beacon(f, "a1b2c3").heard), 3)

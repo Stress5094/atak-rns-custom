@@ -336,6 +336,21 @@ class PortOwnershipTest(unittest.TestCase):
         self.console.stop()
         self.assertFalse(self.console.uplink.running)
 
+    def test_a_second_rnode_job_does_not_strand_the_first_jobs_port(self):
+        # Review: the refused second request used to overwrite and then clear
+        # the running job's on_finish, so its port stayed locked for good.
+        rtak_console._rnode_ports = lambda: [self.PORT, "/dev/ttyFAKE1"]
+        self.console.ports.claim(self.PORT, self.console.RNODE_OWNER)
+        released = []
+        self.console.rnode.state.busy = True
+        self.console.rnode.state.on_finish = lambda: released.append(1)
+        code, _ = self.console.api("POST", "/api/rnode/flash",
+                                   {"port": "/dev/ttyFAKE1"})
+        self.assertEqual(code, 409)
+        self.assertIsNone(self.console.ports.holder("/dev/ttyFAKE1"))
+        self.console.rnode.state.finish(True)
+        self.assertEqual(released, [1])
+
     def test_a_failed_rnode_start_releases_the_port(self):
         rtak_console._rnodeconf_path_orig = rtak_console._rnodeconf_path
         rtak_console._rnodeconf_path = lambda: None
@@ -378,6 +393,13 @@ class MeshViewStalenessTest(unittest.TestCase):
         v = self.console._mesh_view(now=1003.0)
         self.assertFalse(v["stale"])
         self.assertTrue(v["server_connected"])
+
+    def test_a_file_that_is_not_an_object_reads_as_stale(self):
+        self.console.uplink.running = True
+        for junk in ("[]", "null", "3"):
+            with open(self.path, "w") as f:
+                f.write(junk)
+            self.assertTrue(self.console._mesh_view(now=1000.0)["stale"], junk)
 
     def test_old_or_unstamped_reads_as_stale(self):
         self.console.uplink.running = True

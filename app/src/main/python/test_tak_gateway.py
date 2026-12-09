@@ -337,10 +337,25 @@ class ReconnectTest(unittest.TestCase):
             gw, hello=b"<hello/>", log=lambda m: None, sleep=sleeps.append,
             should_stop=lambda: len(got) >= 2, on_state=states.append)
         self.assertEqual(len(got), 2)
-        self.assertEqual(sleeps, [tak_gateway.RECONNECT_MIN_S,
-                                  tak_gateway.RECONNECT_MIN_S * 2])
+        # The server delivered, so the backoff was back at the minimum when it
+        # hung up; then two refused connects double it.
+        m = tak_gateway.RECONNECT_MIN_S
+        self.assertEqual(sleeps, [m, m * 2, m * 4])
         self.assertEqual(len(attempts), 4)
         self.assertEqual(states, [False, True, False, True])
+
+    def test_accept_then_hang_up_is_backed_off_not_spun(self):
+        # Review: a server that accepts and closes at once used to be
+        # reconnected to with no delay at all.
+        srv = tak_gateway.TakServer(
+            "h", 1, connector=lambda: ScriptedSocket([b""]))
+        sleeps = []
+        gw = tak_gateway.Gateway(srv, FakeMesh(), lora_downlink())
+        tak_gateway.run_downlink(gw, log=lambda m: None, sleep=sleeps.append,
+                                 should_stop=lambda: len(sleeps) >= 8)
+        m = tak_gateway.RECONNECT_MIN_S
+        self.assertEqual(sleeps[:3], [m, m * 2, m * 4])
+        self.assertEqual(max(sleeps), tak_gateway.RECONNECT_MAX_S)
 
     def test_the_backoff_is_capped(self):
         srv = tak_gateway.TakServer(

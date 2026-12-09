@@ -1,5 +1,5 @@
 // The native daemon's WebSocket origin rule (review finding 6).
-#include "../../microReticulum_Firmware/WsOrigin.h"
+#include "WsOrigin.h"   // from $(FW), via -I in the Makefile
 #include <cstdio>
 #include <cstring>
 #include <string>

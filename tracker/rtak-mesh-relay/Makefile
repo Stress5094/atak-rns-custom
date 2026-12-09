@@ -47,7 +47,7 @@ $(BUILD)/test_identity: $(BUILD) tests/test_identity.cpp $(SRC) src/*.h
 	$(CXX) $(CXXFLAGS) -o $@ tests/test_identity.cpp $(SRC) $(CRYPTO_SRC)
 
 $(BUILD)/test_ws_origin: $(BUILD) tests/test_ws_origin.cpp $(FW)/WsOrigin.h
-	$(CXX) $(CXXFLAGS) -o $@ tests/test_ws_origin.cpp
+	$(CXX) $(CXXFLAGS) -I$(FW) -o $@ tests/test_ws_origin.cpp
 
 test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty $(BUILD)/test_key_cache $(BUILD)/test_identity $(BUILD)/test_ws_origin
 	./$(BUILD)/test_mesh

@@ -455,7 +455,8 @@ class OnboardingActivity : AppCompatActivity() {
                 // The draft, not the stored link: a fresh install that picked
                 // USB stored nothing (USB is the default) and was always told
                 // "No radio chosen yet" (review finding 18).
-                if (radioMode == RadioMode.NONE) {
+                if (radioMode == RadioMode.NONE ||
+                    (radioMode == RadioMode.BLUETOOTH && RadioLink.bleAddress(this) == null)) {
                     MaterialAlertDialogBuilder(this)
                         .setTitle("No radio chosen yet")
                         .setMessage("The bridge cannot reach ATAK without one. You can " +
@@ -500,7 +501,11 @@ class OnboardingActivity : AppCompatActivity() {
      *  the operator actually changed is written; one left as it was restores
      *  exactly what was stored before (a cable-pairing USB write included). */
     private fun commitRadioChoice() {
-        val changed = radioMode != initialMode && radioMode != RadioMode.NONE
+        // Bluetooth with no paired radio is not a link: committing it would
+        // move a working USB phone onto nothing.
+        val blePaired = RadioLink.bleAddress(this) != null
+        val changed = radioMode != initialMode && radioMode != RadioMode.NONE &&
+            (radioMode != RadioMode.BLUETOOTH || blePaired)
         val (transport, firmware) = when {
             changed && radioMode == RadioMode.USB ->
                 RadioLink.TRANSPORT_USB to RadioLink.RADIO_RNODE

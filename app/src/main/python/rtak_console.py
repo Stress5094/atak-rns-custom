@@ -504,8 +504,10 @@ class Console(settings_web.WebAdmin):
                 view = json.load(f)
         except (OSError, ValueError):
             return dict(empty, stale=False, reason="nothing heard yet")
+        if not isinstance(view, dict):
+            return dict(empty, stale=True, reason="the gateway's status file is unreadable")
         now = time.time() if now is None else now
-        updated = view.get("updated") if isinstance(view, dict) else None
+        updated = view.get("updated")
         if not isinstance(updated, (int, float)) or now - updated > self.MESH_STALE_S:
             view["stale"] = True
             view["reason"] = "the gateway has not updated this picture lately"
@@ -569,6 +571,10 @@ class Console(settings_web.WebAdmin):
 
     def _rnode_job(self, port, start):
         """Start an rnodeconf job holding `port` until it finishes."""
+        # Refuse a second job BEFORE touching on_finish: overwriting (then
+        # clearing) the running job's hook left its port locked for good.
+        if self.rnode.state.busy:
+            return 409, {"error": "an RNode update or install is already running"}
         try:
             self.ports.claim(port, self.RNODE_OWNER)
         except port_locks.PortBusy as e:

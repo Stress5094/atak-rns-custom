@@ -393,16 +393,25 @@ def run_downlink(gateway, hello=None, log=print, sleep=time.sleep,
                 backoff = min(backoff * 2, RECONNECT_MAX_S)
                 continue
             log("TAK server connected")
-            backoff = RECONNECT_MIN_S
             if on_state is not None:
                 on_state(True)
         try:
             events = server.receive()
         except ServerClosed as e:
-            log("TAK server disconnected (%s); reconnecting" % e)
+            # Waited out like a refused connect. A server that accepts and
+            # hangs up at once (wrong port, client limit, TLS-only) would
+            # otherwise be reconnected to as fast as the loop can run.
+            log("TAK server disconnected (%s); reconnecting in %ds"
+                % (e, int(backoff)))
             if on_state is not None:
                 on_state(False)
+            sleep(backoff)
+            backoff = min(backoff * 2, RECONNECT_MAX_S)
             continue
+        if events:
+            # Only a connection that has carried traffic earns a fast
+            # reconnect next time.
+            backoff = RECONNECT_MIN_S
         for event in events:
             decision = gateway.on_server_event(event)
             if not decision.ok:

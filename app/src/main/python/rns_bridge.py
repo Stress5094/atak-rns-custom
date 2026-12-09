@@ -642,12 +642,12 @@ _fm_last_position_delta_lock = threading.Lock()
 _fm_last_position_delta = None
 
 # What this node has received whole and will report on its next beacon, so the
-# sender can stop resending blind (fm_resend.note_heard). Bounded by what fits:
-# at H_256_768_22's 29 B capacity the beacon has room for exactly _FM_HEARD_MAX
-# tags and no more, so this is a ring of the most recent rather than a growing
-# list. Re-derived against that code in Phase 2a rather than inherited -- three
-# tags fit with ZERO bytes to spare, and only by giving up the 8 B neighbour
-# digest (see _beacon_tick). test_fm_resend asserts the arithmetic.
+# sender can stop resending blind (fm_resend.note_heard). A ring of the most
+# recent rather than a growing list. Sized in Phase 2a against H_256_768_22's
+# 29 B capacity, where three tags fitted with zero bytes to spare under the
+# 12 B envelope; under frame format 2's 13 B envelope they no longer do there,
+# so the beacon now trims itself to the link's budget (_encode_beacon_within).
+# The default 128 B code carries all three with room to spare.
 #
 # MOST-RECENT-FIRST, because a sender's schedule runs for minutes while the
 # beacon repeats every ~90 s: a report that misses one beacon still has later
@@ -4601,6 +4601,34 @@ def _take_fm_beacon_extras():
     return heard, position_delta
 
 
+def _encode_beacon_within(link, seq, size, digest, heard, position_delta):
+    """encode_beacon, trimmed to fit the FM payload budget.
+
+    The extras are what give way, in the order they matter least: the
+    piggybacked position delta first (it is a second chance, not the only
+    one), then heard-tags oldest first. Since mesh frame format 2 the envelope
+    is 13 B, and on the small H_256_768_22 code three tags no longer fit beside
+    the beacon; an over-size frame was refused at the modem instead.
+    """
+    heard = list(heard) if heard else heard
+    while True:
+        frame = cot_codec.encode_beacon(
+            _NODE_ID, seq, size,
+            callsign=_beacon_safe_str(_local_callsign, _BEACON_CALLSIGN_MAX_B),
+            name=_beacon_safe_str(_node_name, _BEACON_NAME_MAX_B),
+            digest=digest, heard=heard, position=position_delta,
+            fix=_range_test_beacon_fix())
+        budget = _max_payload_fm if link == LINK_FM else None
+        if budget is None or len(frame) <= budget:
+            return frame
+        if position_delta is not None:
+            position_delta = None
+        elif heard:
+            heard.pop(0)
+        else:
+            return frame
+
+
 def _send_one_beacon(link, seq, digest, note, fm_extras=False):
     """Build one beacon frame targeted explicitly at `link` and transmit it,
     bypassing the TX queue exactly like _beacon_tick's caller always has --
@@ -4631,12 +4659,7 @@ def _send_one_beacon(link, seq, digest, note, fm_extras=False):
         heard, position_delta = _take_fm_beacon_extras()
     else:
         heard, position_delta = None, None
-    frame = cot_codec.encode_beacon(
-        _NODE_ID, seq, size,
-        callsign=_beacon_safe_str(_local_callsign, _BEACON_CALLSIGN_MAX_B),
-        name=_beacon_safe_str(_node_name, _BEACON_NAME_MAX_B),
-        digest=digest, heard=heard, position=position_delta,
-        fix=_range_test_beacon_fix())
+    frame = _encode_beacon_within(link, seq, size, digest, heard, position_delta)
     # Don't claim to have sent anything while the radio is down. RNS
     # accepts the packet regardless -- the interface stays registered
     # with Transport even when offline -- so `send()` returns truthy

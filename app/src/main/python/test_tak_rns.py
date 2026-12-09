@@ -43,6 +43,24 @@ class BuildMeshTest(unittest.TestCase):
             self.assertEqual(b._counter, 0)
             self.assertEqual(a2._counter, a1._counter + 1)
 
+    def test_a_lost_counter_changes_the_node_id_and_sticks(self):
+        # Review: peers remember each origin's newest epoch, so coming back
+        # at epoch 0 under the same id would be refused by all of them.
+        with tempfile.TemporaryDirectory() as d:
+            ep = os.path.join(d, "epoch")
+            quiet = lambda m: None
+            first = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(first.origin.hex(), "a1b2c3")
+            again = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(again.origin.hex(), "a1b2c3")
+            os.remove(ep)                                    # counter lost
+            moved = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertNotEqual(moved.origin.hex(), "a1b2c3")
+            kept = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(kept.origin, moved.origin)
+            other = tak_rns.build_mesh("pw", "d4e5f6", epoch_path=ep, log=quiet)
+            self.assertEqual(other.origin.hex(), "d4e5f6")
+
     def test_no_epoch_path_starts_fresh(self):
         m = tak_rns.build_mesh("pass", "a1b2c3")
         self.assertEqual(m._counter, 0)

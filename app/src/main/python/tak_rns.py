@@ -34,25 +34,85 @@ APP_NAME = "atakrns"
 ASPECTS = ("cot", "broadcast")
 
 
-def build_mesh(passphrase, node_id, epoch_path=None):
+def _read_id_map(path):
+    import json
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_id_map(path, ids):
+    import json
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(ids, f)
+    os.replace(tmp, path)
+
+
+def resolve_node_id(given, epoch_path, counter_reset, log=print):
+    """The node id to transmit under, given the one asked for.
+
+    Peers remember each origin's newest epoch (mesh.PeerEpochStore) and
+    refuse anything older, so a gateway whose epoch file was lost must not
+    come back under the same id at epoch 0: every phone and tracker that had
+    heard it would refuse it for good. The phone avoids this by taking a new
+    node id (rns_bridge._build_mesh); the gateway is told its id, so it keeps
+    a map beside the epoch file, `given id -> id in use`:
+
+    * first run (no map): the given id, recorded
+    * the epoch file is missing or unreadable but the map is there: a fresh
+      random id, recorded and announced
+    * otherwise: whatever the map says for the given id
+    """
+    id_path = epoch_path + ".node_id"
+    first_run = not os.path.exists(id_path)
+    ids = _read_id_map(id_path)
+    active = ids.get(given, given)
+    if counter_reset and not first_run:
+        active = os.urandom(3).hex()
+        log("WARNING: the gateway's transmit counter (%s) was lost. Peers would "
+            "refuse node id %s from epoch 0, so this gateway now transmits as "
+            "%s." % (epoch_path, ids.get(given, given), active))
+    elif counter_reset and first_run:
+        log("Starting a new transmit counter for node id %s. If that id has "
+            "run before on another machine, peers will refuse it: give this "
+            "gateway a new --node-id, or copy %s and %s across with it."
+            % (given, epoch_path, id_path))
+    ids[given] = active
+    try:
+        _write_id_map(id_path, ids)
+    except OSError as e:
+        log("could not record the node id map at %s: %s" % (id_path, e))
+    return active
+
+
+def build_mesh(passphrase, node_id, epoch_path=None, log=print):
     """A `mesh.Mesh` from a passphrase and a 6-hex node id.
 
     With an `epoch_path` the transmit counter is persisted (load_epoch /
     save_epoch) so a restart cannot reuse a nonce; without one it starts fresh,
     which is only right for a throwaway identity. The counter is keyed on the
     passphrase's fingerprint, so going passphrase A -> B -> A continues A's
-    count rather than restarting it.
+    count rather than restarting it. A lost counter file changes the node id
+    (resolve_node_id), and peers' epochs are remembered across restarts.
     """
     key = mesh.derive_key(passphrase)
     if epoch_path is None:
         return mesh.Mesh(node_id, key)
     fp = mesh.key_fingerprint(key)
     claim = mesh.load_epoch(epoch_path, fp=fp)
+    node_id = resolve_node_id(node_id, epoch_path, claim.counter_reset, log=log)
+    replay = mesh.ReplayWindow(
+        floors=mesh.PeerEpochStore(fp, path=epoch_path + ".peers"))
     return mesh.Mesh(node_id, key, epoch=claim.counter,
                      exhausted=claim.exhausted,
                      counter_reset=claim.counter_reset,
                      on_epoch_change=lambda c: mesh.save_epoch(c, fp=fp,
-                                                               path=epoch_path))
+                                                               path=epoch_path),
+                     replay=replay)
 
 
 class RnsTransport(object):
@@ -262,6 +322,13 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     import airtime
     import eligibility
 
+    # Built first: a lost transmit counter changes the node id this gateway
+    # transmits under (resolve_node_id), and the hello, beacons and Mesh-tab
+    # picture must all carry the id actually in use.
+    gw_mesh = build_mesh(passphrase, node_id, epoch_path=epoch_path,
+                         log=lambda m: print(m, flush=True))
+    node_id = mesh.node_id_hex(gw_mesh.origin)
+
     server = tak_gateway.TakServer(host, port, tls=tls)
     try:
         server.connect()
@@ -295,9 +362,10 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     transport = RnsTransport(rnode_port, frequency_hz, bandwidth_hz,
                              txpower_dbm, spreading_factor, coding_rate)
     rns_link = tak_gateway.RnsMeshLink(
-        build_mesh(passphrase, node_id, epoch_path=epoch_path), transport,
+        gw_mesh, transport,
         on_peer=_on_peer)
     gateway = tak_gateway.Gateway(server, rns_link, downlink)
+    gateway.node_id = node_id
 
     # The two callbacks close the loop: radio -> mesh link -> gateway (uplink),
     # and the mesh link's on_frame -> gateway.on_mesh_frame (already the
@@ -377,7 +445,7 @@ def main(argv=None):
           % (a.host, a.port, a.duty * 100), flush=True)
     try:
         tak_gateway.run_downlink(
-            gateway, hello=_hello(a.node_id),
+            gateway, hello=_hello(gateway.node_id),
             log=lambda m: print(m, flush=True))
     except KeyboardInterrupt:
         print("\nstopped", flush=True)

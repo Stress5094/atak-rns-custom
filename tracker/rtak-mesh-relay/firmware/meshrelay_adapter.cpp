@@ -12,6 +12,7 @@
 #include "gnss_sleep.h"
 #include "key_cache.h"
 #include "clock64.h"
+#include "SHA256.h"
 #include "node_identity.h"
 #include "replay_window.h"
 #include <string.h>
@@ -34,6 +35,9 @@ static const char *MESHRELAY_ASPECTS = "cot.broadcast";
 #endif
 
 extern uint8_t device_uid[];
+// DeviceUID.h's DEVICE_UID_LEN; restated because that header defines the
+// array and cannot be included twice.
+static const size_t DEVICE_UID_LEN_MESHRELAY = 6;
 extern uint32_t lora_bitrate;
 
 // ---------------------------------------------------------------------------
@@ -1313,16 +1317,28 @@ static void meshrelay_store_key_cache(const uint8_t key[meshrelay::KEY_BYTES]) {
 }
 
 
-// Draft and commit one field of the cache namespace. True only when both
-// steps report success.
+// Draft and commit one field of the cache namespace, then prove it took.
+//
+// commit() reports whether the namespace was SAVED and ignores whether the
+// field's draft was promoted (see meshrelay_store_key_cache), so "true" is
+// not enough for the transmit counter: a record that silently did not stick
+// means the next boot claims this epoch again and reuses its nonces. The
+// namespace's working map -- exactly what save_namespace() writes, and not
+// the field's getter, which only echoes our own buffer -- must now hold
+// these bytes.
 static bool meshrelay_persist_cache_field(uint8_t field, const uint8_t *p,
                                           size_t n) {
     using namespace RNS::Provisioning;
     auto& prov = Provisioner::instance();
-    const bool drafted = prov.field(PROV_NS_MESHRELAY_CACHE, field,
-                                    Value(fbytes_t(p, n)));
+    const Value want(fbytes_t(p, n));
+    const bool drafted = prov.field(PROV_NS_MESHRELAY_CACHE, field, want);
     const bool committed = drafted && prov.commit(PROV_NS_MESHRELAY_CACHE);
-    return drafted && committed;
+    const Namespace *ns = prov.registry().find(PROV_NS_MESHRELAY_CACHE);
+    const bool stuck = committed && ns && ns->working(field) == want;
+    if (committed && !stuck)
+        INFOF("[meshrelay] cache field %u committed but not promoted",
+              (unsigned)field);
+    return stuck;
 }
 
 // A seq wrap moved to a new epoch mid-run. Persisted the same way as a boot
@@ -1398,8 +1414,25 @@ void meshrelay_setup() {
     // the next counter value (src/node_identity.h). A missing record -- first
     // boot on frame format 2, or a wipe -- gives a new random origin from 0,
     // which is a fresh nonce space rather than a reused one.
+    // A new origin when one is needed: random, but hashed together with this
+    // board's unique id and the boot time, so a weak or unseeded generator
+    // still cannot hand two boards the same origin (which would be shared
+    // nonces under the group key), while a wiped board still gets a new one.
     uint8_t fresh[meshrelay::ORIGIN_LEN];
-    meshrelay_random_bytes(fresh, sizeof(fresh));
+    {
+        uint8_t noise[16];
+        meshrelay_random_bytes(noise, sizeof(noise));
+        const uint32_t t = (uint32_t)micros();
+        SHA256 h;
+        uint8_t d[32];
+        h.reset();
+        h.update("atakrns-origin-v2", 17);
+        h.update(device_uid, DEVICE_UID_LEN_MESHRELAY);
+        h.update(noise, sizeof(noise));
+        h.update(&t, sizeof(t));
+        h.finalize(d, sizeof(d));
+        memcpy(fresh, d, sizeof(fresh));
+    }
     meshrelay::BootClaim claim;
     meshrelay::identity_claim_boot(g_identity, g_identity_len, fresh, &claim);
     memcpy(g_identity, claim.record, meshrelay::IDENTITY_BYTES);
