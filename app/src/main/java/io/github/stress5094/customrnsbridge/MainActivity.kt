@@ -1853,15 +1853,15 @@ class MainActivity : AppCompatActivity() {
         // passphrase, preset, frequency, power (operator, 2026-11-10). The
         // radio link is opened from the link buttons above, or from the
         // fallback button render() shows while the bridge is down.
-        box.addView(Ui.tonal(this, "Network settings").apply {
-            setOnClickListener { showNetworkSettings() }
-        })
-        // Settings by QR code, the in-person case, both ways: show this
-        // phone's, or scan another's. Everything else is on the Share tab.
-        box.addView(row(Ui.outlined(this, "Share settings").apply {
-            setOnClickListener { shareUi.showQrShare() }
-        }, Ui.outlined(this, "Scan QR").apply {
+        // Joining by QR is the default path: scan to join, show to invite.
+        // Typing the six-word key stays available as the fallback.
+        box.addView(Ui.tonal(this, "Join a team: scan QR").apply {
             setOnClickListener { shareUi.scanQr() }
+        })
+        box.addView(row(Ui.outlined(this, "Invite: show QR").apply {
+            setOnClickListener { shareUi.showQrShare() }
+        }, Ui.outlined(this, "Type the key").apply {
+            setOnClickListener { showNetworkSettings() }
         }))
 
         // Last, away from the thumb, behind a confirmation: it ends the whole

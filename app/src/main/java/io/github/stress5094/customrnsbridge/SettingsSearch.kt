@@ -75,29 +75,29 @@ object SettingsSearch {
     val entries: List<Hit> = listOf(
         // -- Status -> Network settings -----------------------------------
         Hit(
-            "network.settings", "Network settings", "Status → Network settings",
+            "network.settings", "Network settings", "Home → Type the key",
             "Passphrase, LoRa preset, frequency and transmit power.",
             "network settings radio lora", ACTION_NETWORK,
         ),
         Hit(
-            "network.passphrase", "Network passphrase", "Status → Network settings",
+            "network.passphrase", "Network passphrase", "Home → Type the key",
             "The shared key every phone on the mesh must match.",
             "passphrase pass phrase network key password secret encryption " +
                 "change new generate", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_preset", "LoRa preset", "Status → Network settings",
+            "network.lora_preset", "LoRa preset", "Home → Type the key",
             "Spreading factor, bandwidth and coding rate; every phone must match.",
             "lora preset spreading factor bandwidth coding rate sf bw cr " +
                 "data rate channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_frequency", "LoRa frequency", "Status → Network settings",
+            "network.lora_frequency", "LoRa frequency", "Home → Type the key",
             "The frequency in MHz, such as 915.000. It must be legal where you are.",
             "lora frequency freq mhz band 915 868 433 radio channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_power", "LoRa transmit power", "Status → Network settings",
+            "network.lora_power", "LoRa transmit power", "Home → Type the key",
             "Transmit power in dBm, up to the radio's maximum.",
             "lora transmit power tx dbm watts output", ACTION_NETWORK,
         ),
