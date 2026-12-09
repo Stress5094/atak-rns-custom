@@ -639,8 +639,8 @@ class MainActivity : AppCompatActivity() {
 
         // Mesh and Coverage share the Network tab, each as a sub-tab.
         networkTabs = com.google.android.material.tabs.TabLayout(this).apply {
-            addTab(newTab().setText("Mesh"))
-            addTab(newTab().setText("Coverage"))
+            addTab(newTab().setText("People"))
+            addTab(newTab().setText("Map"))
             visibility = View.GONE
             addOnTabSelectedListener(object :
                 com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
