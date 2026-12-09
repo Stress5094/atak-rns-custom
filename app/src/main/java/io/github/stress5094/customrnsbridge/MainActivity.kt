@@ -488,7 +488,7 @@ class MainActivity : AppCompatActivity() {
                 // The Share tab is optional. If it is hidden, show the switch
                 // that adds it rather than a page the bottom bar cannot select.
                 if (RadioLink.shareTabEnabled(this)) showTab(4)
-                else goToSearchTarget("adv_share_tab")
+                else goToSearchTarget("adv_advanced_features")
             }
             SettingsSearch.ACTION_TAB ->
                 hit.target.toIntOrNull()?.let { showTab(it) }
@@ -498,12 +498,12 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Jump to a view on a page. Some advanced settings are inside a box that
-     * is hidden until "Show advanced features" is on; there is no view to
+     * is hidden until "Expert mode" is on; there is no view to
      * scroll to then, so send the operator to that switch instead.
      */
     private fun goToSearchTarget(key: String) {
         val advancedOnly = setOf(
-            "adv_status_details", "adv_share_tab", "adv_tracker_flash",
+            "adv_status_details", 
             "adv_auto_erase", "adv_link"
         )
         if (key in advancedOnly && !RadioLink.advancedEnabled(this)) {
@@ -1927,9 +1927,9 @@ class MainActivity : AppCompatActivity() {
         // settings a normal user never needs -- the link force buttons below,
         // and in Radio link the WiFi mesh, custom FM, the no-PTT cable and
         // receive-only test mode. It only hides them; values already set stay.
-        box.addView(sectionLabel("Advanced features"))
-        box.addView(sectionCaption("Shows link forcing, status detail, the Share tab and " +
-            "tracker flashing here, and the WiFi mesh and FM tone settings in Radio link"))
+        box.addView(sectionLabel("Expert mode"))
+        box.addView(sectionCaption("One switch for everything a normal user never needs: the Share and " +
+            "Flash tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
         // The Flash tab is an extra destination, so it is shown only while
         // both this switch and "Tracker flashing" below are on. Rebuilt at
         // runtime because the tab bar already exists by the time either is
@@ -1944,7 +1944,7 @@ class MainActivity : AppCompatActivity() {
             if (!on && currentTab == 5) showTab(1)
         }
         val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Show advanced features"
+            text = "Expert mode"
             isChecked = RadioLink.advancedEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 RadioLink.setAdvancedEnabled(this@MainActivity, on)
@@ -1980,46 +1980,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         advancedBox.addView(rememberSearchTarget("adv_status_details", 1, statusDetailsSwitch))
-        val shareTabSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Show the Share tab"
-            isChecked = RadioLink.shareTabEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                RadioLink.setShareTabEnabled(this@MainActivity, on)
-                nav.menu.findItem(4).isVisible = on
-                if (!on && currentTab == 4) showTab(0)
-            }
-        }
-        advancedBox.addView(rememberSearchTarget("adv_share_tab", 1, shareTabSwitch))
         advancedBox.addView(TextView(this).apply {
-            text = "The Share tab sends radio settings to the team over WiFi, or " +
+            text = "The Share tab (Expert mode) sends radio settings to the team over WiFi, or " +
                 "from a settings server: LoRa preset, frequency and power, FM " +
                 "settings, the coverage model, and optionally the passphrase. " +
                 "One phone hosts; each phone approves a change with its own PIN " +
                 "(or trusts the host), and everyone switches at the same moment. " +
                 "Nothing is sent over the radio. Share settings and Scan QR on the " +
                 "Status tab work without it."
-            textSize = 12f
-            setTextColor(COLOR_IDLE)
-            setPadding(0, 0, 0, dp(8))
-        })
-        // Tracker flashing: off inside Advanced, and off by default even
-        // there. It overwrites the firmware of whatever is plugged in, so it
-        // is deliberately two taps away from anyone looking for the map.
-        val trackerFlashSwitch =
-            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                text = "Tracker flashing"
-                isChecked = TrackerFlashUi.enabled(this@MainActivity)
-                setOnCheckedChangeListener { _, on ->
-                    TrackerFlashUi.setEnabled(this@MainActivity, on)
-                    renderFlashTab()
-                }
-            }
-        advancedBox.addView(rememberSearchTarget("adv_tracker_flash", 1, trackerFlashSwitch))
-        advancedBox.addView(TextView(this).apply {
-            text = "Adds a Flash tab for writing firmware to a tracker board " +
-                "over USB. It overwrites whatever is on the board, and an " +
-                "interrupted write leaves the board unbootable until it is " +
-                "flashed again. Off unless you need it."
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, 0, 0, dp(8))

@@ -169,8 +169,7 @@ class TrackerFlashUi(private val act: MainActivity) {
 
         /** Enabled in Advanced settings; the tab does not exist until it is. */
         fun enabled(c: Context): Boolean =
-            c.getSharedPreferences("advanced", Context.MODE_PRIVATE)
-                .getBoolean("tracker_flashing", false)
+            RadioLink.advancedEnabled(c)
 
         fun setEnabled(c: Context, on: Boolean) {
             c.getSharedPreferences("advanced", Context.MODE_PRIVATE)

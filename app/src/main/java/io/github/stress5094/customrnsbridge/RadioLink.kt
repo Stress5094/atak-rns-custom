@@ -593,7 +593,7 @@ object RadioLink {
     private const val KEY_SHARE_TAB = "share_tab"
 
     fun shareTabEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_SHARE_TAB, false)
+        advancedEnabled(context)
 
     fun setShareTabEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHARE_TAB, on).apply()

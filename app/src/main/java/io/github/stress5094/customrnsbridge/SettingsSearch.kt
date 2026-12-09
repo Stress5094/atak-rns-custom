@@ -293,15 +293,15 @@ object SettingsSearch {
             ACTION_GOTO, "adv_status_details",
         ),
         Hit(
-            "advanced.share_tab", "Show the Share tab", "Advanced → Setup",
-            "Add the Share tab to the bottom bar.",
-            "share tab show hide navigation bar", ACTION_GOTO, "adv_share_tab",
+            "advanced.share_tab", "Share tab (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Share tab to the bottom bar.",
+            "share tab show hide navigation bar expert advanced", ACTION_GOTO, "adv_advanced_features",
         ),
         Hit(
-            "advanced.tracker_flash", "Tracker flashing", "Advanced → Setup",
-            "Show the Flash tab for writing tracker firmware.",
-            "tracker flash firmware flash tab board write", ACTION_GOTO,
-            "adv_tracker_flash",
+            "advanced.tracker_flash", "Tracker flashing (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Flash tab for writing tracker firmware.",
+            "tracker flash firmware flash tab board write expert advanced", ACTION_GOTO,
+            "adv_advanced_features",
         ),
         Hit(
             "advanced.auto_erase", "Auto-erase", "Advanced → Auto-erase",
