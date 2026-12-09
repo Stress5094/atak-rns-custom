@@ -170,13 +170,21 @@ def _note_beacon(peer_table, node_hex, frame):
         pass
 
 
-def _write_mesh_status(path, me, peer_table):
-    """The Mesh-tab picture (mesh_view.build) as JSON, written atomically."""
+def _write_mesh_status(path, me, peer_table, server_connected=None,
+                       now=None):
+    """The Mesh-tab picture (mesh_view.build) as JSON, written atomically.
+
+    Stamped with `updated` (wall-clock seconds), so a reader can tell a live
+    picture from one a crashed gateway left behind, and with the TAK server
+    connection state."""
     import json
     view = mesh_view.build(me, peer_table.snapshot(),
                            connected_s=PEER_CONNECTED_S,
                            beacon_interval_s=BEACON_INTERVAL_S,
                            probable=peer_table.probable_pairs())
+    view["updated"] = time.time() if now is None else now
+    if server_connected is not None:
+        view["server_connected"] = bool(server_connected)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(view, f)
@@ -255,8 +263,14 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
     import eligibility
 
     server = tak_gateway.TakServer(host, port, tls=tls)
-    server.connect()
-    server.send(_hello(node_id))
+    try:
+        server.connect()
+        server.send(_hello(node_id))
+    except (OSError, tak_gateway.ServerClosed) as e:
+        # Not fatal: the mesh side still runs (peers, beacons, the Mesh tab)
+        # and run_downlink keeps trying the server.
+        server.close()
+        print("TAK server unreachable at start (%s); will retry" % e, flush=True)
 
     downlink = tak_gateway.DownlinkGate(
         eligibility.lora_gate(duty_link),
@@ -306,7 +320,8 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
         def _status_loop():
             while True:
                 try:
-                    _write_mesh_status(mesh_status_path, me, peer_table)
+                    _write_mesh_status(mesh_status_path, me, peer_table,
+                                       server_connected=server.connected)
                 except Exception:
                     pass
                 time.sleep(2.0)
@@ -348,7 +363,11 @@ def main(argv=None):
         ap.error("--passphrase is required (or set $RTAK_PASSPHRASE)")
 
     import airtime
-    link = airtime.lora(lambda: 0, fallback_bps=3125)   # bitrate from the radio
+    # The duty budget and the eligibility gate are both in seconds of airtime,
+    # so they need the radio's real rate. A fixed 3125 bps let the "5%" budget
+    # spend about half the channel at SF12.
+    link = airtime.lora(lambda: 0, fallback_bps=airtime.lora_bitrate_bps(
+        a.spreading_factor, a.bandwidth_hz, a.coding_rate))
     gateway = serve(a.host, a.port, a.tls, a.passphrase, a.node_id,
                     a.rnode_port, a.frequency_hz, a.bandwidth_hz, a.txpower_dbm,
                     a.spreading_factor, a.coding_rate, a.epoch_path, a.duty, link,
@@ -357,11 +376,9 @@ def main(argv=None):
     print("tak gateway up: mesh <-> %s:%d (uplink free, downlink %d%% duty)"
           % (a.host, a.port, a.duty * 100), flush=True)
     try:
-        while True:
-            for event in gateway.server.receive():
-                decision = gateway.on_server_event(event)
-                if not decision.ok:
-                    print("downlink refused: %s" % decision.reason, flush=True)
+        tak_gateway.run_downlink(
+            gateway, hello=_hello(a.node_id),
+            log=lambda m: print(m, flush=True))
     except KeyboardInterrupt:
         print("\nstopped", flush=True)
     return 0

@@ -170,6 +170,20 @@ class Link(object):
                 % (self.name, self.bitrate(), self.per_tx_s * 1000))
 
 
+def lora_bitrate_bps(spreading_factor, bandwidth_hz, coding_rate):
+    """The LoRa bit rate for these settings, exactly as Reticulum's
+    RNodeInterface computes its `.bitrate` (so this agrees with what the
+    interface reports once it is up). `coding_rate` is the denominator, 5-8
+    for 4/5-4/8."""
+    sf = int(spreading_factor)
+    cr = int(coding_rate)
+    bw = float(bandwidth_hz)
+    if not (5 <= sf <= 12) or not (5 <= cr <= 8) or bw <= 0:
+        raise ValueError("LoRa settings out of range: SF%r BW%r CR4/%r"
+                         % (spreading_factor, bandwidth_hz, coding_rate))
+    return sf * ((4.0 / cr) / (2.0 ** sf / (bw / 1000.0))) * 1000.0
+
+
 def lora(bitrate_bps, fallback_bps):
     """The RNode link. `bitrate_bps` is normally a callable reading .bitrate."""
     return Link("lora", bitrate_bps, per_tx_s=LORA_KEYUP_S,

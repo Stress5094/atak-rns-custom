@@ -106,6 +106,18 @@ class MeshViewTest(unittest.TestCase):
         self.assertEqual(view["nodes"][0]["node_id"], "d4e5f6")
         self.assertIn("rnode", view["me"]["radios"])
 
+    def test_mesh_status_is_stamped_for_staleness_and_server_state(self):
+        import json
+        pt = peers.PeerTable(connected_s=180.0, forget_s=600.0)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "mesh.json")
+            tak_rns._write_mesh_status(path, {"node_id": "a1b2c3"}, pt,
+                                       server_connected=False, now=1234.5)
+            with open(path, encoding="utf-8") as f:
+                view = json.load(f)
+        self.assertEqual(view["updated"], 1234.5)
+        self.assertIs(view["server_connected"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

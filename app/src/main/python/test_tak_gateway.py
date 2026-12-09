@@ -241,5 +241,155 @@ class RnsMeshLinkTest(unittest.TestCase):
         self.assertEqual(seen, [b.origin])
 
 
+class ScriptedSocket(object):
+    """recv() returns each scripted chunk in turn; b"" means the peer hung up.
+    An exception instance in the script is raised instead."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.sent = b""
+        self.closed = False
+
+    def sendall(self, data):
+        if self.closed:
+            raise OSError("closed")
+        self.sent += bytes(data)
+
+    def recv(self, n):
+        if not self.chunks:
+            return b""
+        c = self.chunks.pop(0)
+        if isinstance(c, Exception):
+            raise c
+        return c
+
+    def close(self):
+        self.closed = True
+
+
+class ServerDisconnectTest(unittest.TestCase):
+    """Review finding 2: an empty read is a closed connection, not no data."""
+
+    def test_an_empty_read_raises_and_marks_disconnected(self):
+        srv = tak_gateway.TakServer("h", 1, sock=ScriptedSocket([b""]))
+        with self.assertRaises(tak_gateway.ServerClosed):
+            srv.receive()
+        self.assertFalse(srv.connected)
+
+    def test_a_socket_error_is_a_disconnect_too(self):
+        srv = tak_gateway.TakServer(
+            "h", 1, sock=ScriptedSocket([ConnectionResetError("reset")]))
+        with self.assertRaises(tak_gateway.ServerClosed):
+            srv.receive()
+        self.assertFalse(srv.connected)
+
+    def test_send_after_a_disconnect_raises_rather_than_crashing(self):
+        srv = tak_gateway.TakServer("h", 1, sock=ScriptedSocket([b""]))
+        with self.assertRaises(tak_gateway.ServerClosed):
+            srv.receive()
+        with self.assertRaises(tak_gateway.ServerClosed):
+            srv.send("<event/>")
+
+    def test_uplink_survives_a_dead_server_and_counts_the_drop(self):
+        srv = tak_gateway.TakServer("h", 1, sock=ScriptedSocket([b""]))
+        with self.assertRaises(tak_gateway.ServerClosed):
+            srv.receive()
+        gw = tak_gateway.Gateway(srv, FakeMesh(), lora_downlink())
+        uid = gw.on_mesh_frame(cot_codec.encode(position_cot()))
+        self.assertEqual(uid, "TEST-UID-123")
+        self.assertEqual(gw.stats["uplink_dropped"], 1)
+
+    def test_the_peer_table_updates_even_when_the_uplink_fails(self):
+        a = mesh.Mesh("a1b2c3", mesh.derive_key("test-passphrase"))
+        b = mesh.Mesh("d4e5f6", mesh.derive_key("test-passphrase"))
+        seen = []
+
+        def boom(frame):
+            raise RuntimeError("server gone")
+
+        link = tak_gateway.RnsMeshLink(
+            a, FakeTransport(), on_frame=boom,
+            on_peer=lambda inb, rssi, snr: seen.append(inb.origin))
+        frame = cot_codec.encode(position_cot())
+        self.assertEqual(link.on_packet(b.wrap(frame)), frame)
+        self.assertEqual(seen, [b.origin])
+        self.assertEqual(link.uplink_errors, 1)
+
+
+class ReconnectTest(unittest.TestCase):
+    def test_reconnects_with_backoff_and_resends_the_hello(self):
+        sockets = [ScriptedSocket([b"<event uid='x'>a</event>", b""]),
+                   ScriptedSocket([b"<event uid='y'>b</event>"])]
+        attempts = []
+
+        def connector():
+            attempts.append(1)
+            if len(attempts) in (2, 3):          # two failed attempts
+                raise ConnectionRefusedError("down")
+            return sockets.pop(0)
+
+        srv = tak_gateway.TakServer("h", 1, connector=connector)
+        got, sleeps, states = [], [], []
+        gw = tak_gateway.Gateway(srv, FakeMesh(), lora_downlink())
+        gw.on_server_event = lambda ev: (got.append(ev),
+                                         tak_gateway.Decision(True, ""))[1]
+        tak_gateway.run_downlink(
+            gw, hello=b"<hello/>", log=lambda m: None, sleep=sleeps.append,
+            should_stop=lambda: len(got) >= 2, on_state=states.append)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(sleeps, [tak_gateway.RECONNECT_MIN_S,
+                                  tak_gateway.RECONNECT_MIN_S * 2])
+        self.assertEqual(len(attempts), 4)
+        self.assertEqual(states, [False, True, False, True])
+
+    def test_the_backoff_is_capped(self):
+        srv = tak_gateway.TakServer(
+            "h", 1, connector=lambda: (_ for _ in ()).throw(OSError("down")))
+        sleeps = []
+        gw = tak_gateway.Gateway(srv, FakeMesh(), lora_downlink())
+        tak_gateway.run_downlink(gw, log=lambda m: None, sleep=sleeps.append,
+                                 should_stop=lambda: len(sleeps) >= 10)
+        self.assertEqual(max(sleeps), tak_gateway.RECONNECT_MAX_S)
+        self.assertEqual(sleeps[0], tak_gateway.RECONNECT_MIN_S)
+
+
+class ReceiveBufferCapTest(unittest.TestCase):
+    """Review finding 15: an event that never closes cannot grow memory."""
+
+    def test_an_endless_partial_event_is_dropped(self):
+        chunk = b"<event>" + b"x" * 65000
+        n = tak_gateway.MAX_PARTIAL_EVENT // 65000 + 2
+        srv = tak_gateway.TakServer("h", 1, sock=ScriptedSocket([chunk] * n))
+        for _ in range(n):
+            srv.receive()
+            self.assertLessEqual(len(srv._rbuf), tak_gateway.MAX_PARTIAL_EVENT)
+        self.assertGreaterEqual(srv.oversize_dropped, 1)
+
+    def test_normal_events_still_split_across_reads(self):
+        srv = tak_gateway.TakServer(
+            "h", 1, sock=ScriptedSocket([b"<event>a</ev", b"ent><event>b"]))
+        self.assertEqual(srv.receive(), [])
+        self.assertEqual(srv.receive(), [b"<event>a</event>"])
+
+
+class LoraBitrateTest(unittest.TestCase):
+    """Review finding 3: the budget follows the radio, not a fixed 3125 bps."""
+
+    def test_matches_reticulums_formula(self):
+        self.assertAlmostEqual(airtime.lora_bitrate_bps(8, 250000, 5), 6250.0)
+        self.assertAlmostEqual(airtime.lora_bitrate_bps(12, 125000, 5),
+                               292.96875)
+
+    def test_sf12_costs_ten_times_the_old_assumption(self):
+        slow = airtime.lora(lambda: 0, airtime.lora_bitrate_bps(12, 125000, 5))
+        old = airtime.lora(lambda: 0, 3125)
+        self.assertGreater(slow.frame_s(60) / old.frame_s(60), 10)
+
+    def test_nonsense_settings_are_refused(self):
+        for args in ((4, 125000, 5), (13, 125000, 5), (8, 0, 5), (8, 125000, 9)):
+            with self.assertRaises(ValueError):
+                airtime.lora_bitrate_bps(*args)
+
+
 if __name__ == "__main__":
     unittest.main()

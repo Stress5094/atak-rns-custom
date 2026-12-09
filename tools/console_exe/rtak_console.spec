@@ -75,7 +75,7 @@ for name in GATEWAY_FILES:
 # lazy import, which PyInstaller's static analysis cannot be relied on to see.
 hiddenimports = [
     "settings_server", "settings_net", "settings_share", "settings_web",
-    "rtak_console", "tak_uplink", "tracker_status",
+    "rtak_console", "tak_uplink", "tracker_status", "port_locks",
     "radio", "coverage", "overture_tiles",
     "flash_web", "esp_flash", "esp_stub", "fw_update", "provision",
     "passphrase_gen", "mesh",

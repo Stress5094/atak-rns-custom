@@ -28,6 +28,7 @@ or a test double -- the same one-implementation-two-hosts pattern as
 """
 
 import collections
+import time
 import xml.etree.ElementTree as ET
 
 import cot_codec
@@ -57,34 +58,92 @@ def split_events(buf):
     return out, buf
 
 
-class TakServer(object):
-    """A CoT-over-TCP client: send and receive raw CoT XML events."""
+# The most a partial event may hold. A real CoT event is a few kilobytes; one
+# that has not closed after this many bytes is a broken or hostile peer, and
+# keeping it would let anyone on the path of the plain-TCP port grow this
+# process's memory without bound.
+MAX_PARTIAL_EVENT = 256 * 1024
 
-    def __init__(self, host, port, tls=False, sock=None):
+
+class ServerClosed(Exception):
+    """The TAK server closed the connection (or it was never open)."""
+
+
+class TakServer(object):
+    """A CoT-over-TCP client: send and receive raw CoT XML events.
+
+    `receive()` raises ServerClosed when the server hangs up. An empty read
+    used to be taken as "no data", so a dead connection spun the loop at full
+    CPU, never reconnected, and dropped every uplink frame while the console
+    still said the gateway was running.
+    """
+
+    def __init__(self, host, port, tls=False, sock=None, connector=None):
         self.host = host
         self.port = port
         self.tls = tls
         self._sock = sock          # injected by tests
+        self._connector = connector  # injected by tests: () -> socket
         self._rbuf = b""
+        self.connected = sock is not None
+        self.oversize_dropped = 0
 
     def connect(self):
         if self._sock is None:
-            import socket
-            self._sock = socket.create_connection((self.host, self.port))
-        if self.tls:
-            import ssl
-            ctx = ssl.create_default_context()
-            self._sock = ctx.wrap_socket(self._sock, server_hostname=self.host)
+            if self._connector is not None:
+                self._sock = self._connector()
+            else:
+                import socket
+                self._sock = socket.create_connection((self.host, self.port))
+            if self.tls:
+                import ssl
+                ctx = ssl.create_default_context()
+                self._sock = ctx.wrap_socket(self._sock,
+                                             server_hostname=self.host)
+        self._rbuf = b""
+        self.connected = True
         return self._sock
+
+    def close(self):
+        sock, self._sock = self._sock, None
+        self.connected = False
+        self._rbuf = b""
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
     def send(self, xml):
         if isinstance(xml, str):
             xml = xml.encode("utf-8")
-        self._sock.sendall(xml)
+        if self._sock is None:
+            raise ServerClosed("not connected")
+        try:
+            self._sock.sendall(xml)
+        except OSError as e:
+            self.close()
+            raise ServerClosed(str(e))
 
     def receive(self):
-        """Every complete CoT event that has arrived since the last call."""
-        events, self._rbuf = split_events(self._rbuf + self._sock.recv(65536))
+        """Every complete CoT event that has arrived since the last call.
+
+        Raises ServerClosed when the connection is gone; the caller reconnects
+        (see run_downlink)."""
+        if self._sock is None:
+            raise ServerClosed("not connected")
+        try:
+            data = self._sock.recv(65536)
+        except OSError as e:
+            self.close()
+            raise ServerClosed(str(e))
+        if not data:
+            self.close()
+            raise ServerClosed("the server closed the connection")
+        events, self._rbuf = split_events(self._rbuf + data)
+        if len(self._rbuf) > MAX_PARTIAL_EVENT:
+            self._rbuf = b""
+            self.oversize_dropped += 1
         return events
 
 
@@ -164,6 +223,7 @@ class RnsMeshLink(MeshLink):
         self.transport = transport
         self.on_frame = on_frame
         self.on_peer = on_peer
+        self.uplink_errors = 0
 
     def send(self, frame, hops=None):
         """Wrap and transmit one inner frame.
@@ -190,13 +250,18 @@ class RnsMeshLink(MeshLink):
             return None            # our own frame, heard relayed back
         if inbound.duplicate:
             return None            # already circulating
-        if self.on_frame is not None:
-            self.on_frame(inbound.frame)
+        # The peer table first, and whatever the uplink does: it describes the
+        # mesh, which is still there when the TAK server is not.
         if self.on_peer is not None:
             # The peer bookkeeping wants the signal reading the transport
             # captured for THIS frame, before the RNode cleared it.
             self.on_peer(inbound, getattr(self.transport, "last_rssi", None),
                          getattr(self.transport, "last_snr", None))
+        if self.on_frame is not None:
+            try:
+                self.on_frame(inbound.frame)
+            except Exception:
+                self.uplink_errors += 1
         return inbound.frame
 
 
@@ -207,6 +272,7 @@ class Gateway(object):
         self.server = server
         self.mesh = mesh
         self.downlink = downlink
+        self.stats = collections.Counter()
 
     def on_mesh_frame(self, frame):
         """Uplink: a frame from the mesh becomes CoT XML and goes to the server.
@@ -225,7 +291,15 @@ class Gateway(object):
         uid = _event_uid(xml)
         if uid:
             self.downlink.seen.add(uid)
-        self.server.send(xml)
+        try:
+            self.server.send(xml)
+        except ServerClosed:
+            # Dropped, not queued: a position is stale by the time a server
+            # comes back, and the next one supersedes it. Counted, so the
+            # loss is visible rather than silent.
+            self.stats["uplink_dropped"] += 1
+            return uid
+        self.stats["uplink_sent"] += 1
         return uid
 
     def on_server_event(self, xml):
@@ -283,3 +357,53 @@ def _event_uid(xml):
         return root.get("uid") or ""
     except ET.ParseError:
         return ""
+
+
+# ---------------------------------------------------------------------------
+# The downlink loop, with reconnection
+# ---------------------------------------------------------------------------
+
+RECONNECT_MIN_S = 2.0
+RECONNECT_MAX_S = 60.0
+
+
+def run_downlink(gateway, hello=None, log=print, sleep=time.sleep,
+                 should_stop=lambda: False, on_state=None):
+    """Read server events forever, gating each onto the mesh; reconnect with
+    exponential backoff (RECONNECT_MIN_S doubling to RECONNECT_MAX_S) when the
+    server goes away. `hello` is re-sent after every reconnect. `on_state` is
+    told True/False as the connection comes and goes, for a status display.
+    Returns when `should_stop()` is true.
+    """
+    server = gateway.server
+    backoff = RECONNECT_MIN_S
+    if on_state is not None:
+        on_state(server.connected)
+    while not should_stop():
+        if not server.connected:
+            try:
+                server.connect()
+                if hello is not None:
+                    server.send(hello)
+            except (OSError, ServerClosed) as e:
+                log("TAK server unreachable (%s); retrying in %ds"
+                    % (e, int(backoff)))
+                server.close()
+                sleep(backoff)
+                backoff = min(backoff * 2, RECONNECT_MAX_S)
+                continue
+            log("TAK server connected")
+            backoff = RECONNECT_MIN_S
+            if on_state is not None:
+                on_state(True)
+        try:
+            events = server.receive()
+        except ServerClosed as e:
+            log("TAK server disconnected (%s); reconnecting" % e)
+            if on_state is not None:
+                on_state(False)
+            continue
+        for event in events:
+            decision = gateway.on_server_event(event)
+            if not decision.ok:
+                log("downlink refused: %s" % decision.reason)
