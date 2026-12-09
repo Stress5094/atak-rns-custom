@@ -3146,13 +3146,20 @@ class MainActivity : AppCompatActivity() {
             // Device name leads. The callsign is appended only when ATAK has
             // supplied one -- it must never be the thing you rely on to know
             // which node this is.
-            text = "This node: " + (if (name.isEmpty()) nodeId else name) +
+            // The name teammates see: the name, then the id (node_names.py).
+            val shown = status.optString("label").ifEmpty {
+                if (name.isEmpty()) nodeId else name
+            }
+            text = "This node: " + shown +
                     (if (callsign.isEmpty()) "" else "  [$callsign]")
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, 0, 0, dp(2))
         })
         localBox.addView(line("id $nodeId", COLOR_IDLE))
+        localBox.addView(Ui.textButton(this, "Rename this phone").apply {
+            setOnClickListener { showRenameDialog(nodeId) }
+        })
 
         // Which radio this phone is actually using. Only worth a line over
         // Bluetooth: down a cable the answer is visible from across the room,
@@ -3929,6 +3936,61 @@ class MainActivity : AppCompatActivity() {
      * anything else. Colour is never the only signal -- the label changes too,
      * so it survives sunlight and colour blindness.
      */
+    /**
+     * Rename this phone. The box starts as the name in use, and the line under
+     * it previews what teammates will see (the name, then the node id).
+     * Clearing it, or "Use the phone's name", goes back to the make and model.
+     */
+    private fun showRenameDialog(nodeId: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val field = EditText(this).apply {
+            setText(NodeName.effective(this@MainActivity))
+            setSelection(text.length)
+            hint = NodeName.deviceDefault()
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(NodeName.MAX_CHARS))
+            contentDescription = "Phone name"
+        }
+        val preview = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Ui.onSurfaceVariant(this@MainActivity))
+            setPadding(0, dp(8), 0, 0)
+        }
+        fun refreshPreview() {
+            val typed = field.text.toString().ifBlank { NodeName.deviceDefault() }
+            preview.text = "Teammates see: " + NodeName.preview(typed, nodeId)
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = refreshPreview()
+        })
+        refreshPreview()
+        box.addView(field)
+        box.addView(preview)
+        fun commit(typed: String) {
+            NodeName.save(this, typed)
+            Thread {
+                NodeName.applyToBridge(this)
+                runOnUiThread {
+                    Toast.makeText(this, "Named: " + NodeName.effective(this),
+                        Toast.LENGTH_SHORT).show()
+                }
+            }.start()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Rename this phone")
+            .setMessage("Teammates see this name with the node ID after it.")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use the phone's name") { _, _ -> commit("") }
+            .setPositiveButton("Save") { _, _ -> commit(field.text.toString()) }
+            .show()
+    }
+
     // -- the verdict card (HomeVerdict) --------------------------------------
 
     private val usbManager by lazy { getSystemService(Context.USB_SERVICE) as UsbManager }

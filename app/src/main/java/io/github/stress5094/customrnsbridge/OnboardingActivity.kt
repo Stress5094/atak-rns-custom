@@ -143,6 +143,11 @@ class OnboardingActivity : AppCompatActivity() {
     // finding 19). Only sent if the operator flips the switch here.
     private var screenWanted = true
     private var screenTouched = false
+    // The "name this phone" box on the radio step. Saved as it is typed, so
+    // rotating the phone or leaving the guide keeps it; handed to the running
+    // bridge when the person moves on.
+    private var nameField: EditText? = null
+    private var namePreview: TextView? = null
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -470,6 +475,7 @@ class OnboardingActivity : AppCompatActivity() {
                     return
                 }
                 if (screenTouched) applyScreenSetting()
+                applyNodeName()
                 step = STEP_SERVER
                 render()
             }
@@ -739,6 +745,33 @@ class OnboardingActivity : AppCompatActivity() {
                 "Tap USB cable or Bluetooth above to start."
             ))
         }
+
+        body.addView(section("Name this phone"))
+        body.addView(paragraph(
+            "Teammates see this name with the node ID after it. It starts as " +
+                "the phone's own name, and you can change it here or later " +
+                "on the Status tab."
+        ))
+        val field = EditText(this).apply {
+            setText(NodeName.effective(this@OnboardingActivity))
+            setSelection(text.length)
+            hint = NodeName.deviceDefault()
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(NodeName.MAX_CHARS))
+            contentDescription = "Phone name"
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    NodeName.save(this@OnboardingActivity, s?.toString().orEmpty())
+                    updateNamePreview()
+                }
+            })
+        }
+        nameField = field
+        body.addView(field)
+        namePreview = paragraph("").also { body.addView(it) }
+        updateNamePreview()
 
         body.addView(section("Telling nodes apart"))
         body.addView(paragraph(
@@ -1307,8 +1340,35 @@ class OnboardingActivity : AppCompatActivity() {
                     nodeId = id
                     redraw = true
                 }
-                if (redraw && step == STEP_RADIO) render(preserveScroll = true)
+                // Never rebuild the screen under a name that is being typed.
+                if (redraw && step == STEP_RADIO && nameField?.hasFocus() != true) {
+                    render(preserveScroll = true)
+                } else if (redraw) {
+                    updateNamePreview()
+                }
             }
+        }
+    }
+
+    /** "Teammates see: Alex Pixel · a1b2c3", through the same rule the app uses
+     *  everywhere (node_names.py). The id appears once the bridge has one. */
+    private fun updateNamePreview() {
+        val typed = nameField?.text?.toString().orEmpty().ifBlank { NodeName.deviceDefault() }
+        val id = nodeId.orEmpty()
+        io.execute {
+            ensurePython()
+            val shown = NodeName.preview(typed, id)
+            main.post {
+                namePreview?.text = "Teammates see: " +
+                    if (id.isEmpty()) "$shown \u00b7 (node ID)" else shown
+            }
+        }
+    }
+
+    private fun applyNodeName() {
+        io.execute {
+            ensurePython()
+            NodeName.applyToBridge(this)
         }
     }
 

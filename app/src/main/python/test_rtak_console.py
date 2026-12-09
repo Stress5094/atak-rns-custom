@@ -251,6 +251,28 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(st["busy"])
 
+    def test_the_console_suggests_a_tracker_name(self):
+        self.assertEqual(self.req("/api/suggest-name", token=None)[0], 403)
+        if rtak_console.flash_web is None:
+            self.assertEqual(self.req("/api/suggest-name")[0], 500)
+            return
+        seen = set()
+        for _ in range(10):
+            code, out = self.req("/api/suggest-name")
+            self.assertEqual(code, 200)
+            word, suffix = out["name"].rsplit("-", 1)
+            self.assertEqual(suffix, "trkr")
+            self.assertTrue(word.isalpha())
+            seen.add(out["name"])
+        self.assertGreater(len(seen), 1)
+
+    def test_the_page_has_the_name_boxes_and_the_suggest_button(self):
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        for needle in ('id="nodename"', 'id="callsign"', 'id="suggest"',
+                       "/api/suggest-name"):
+            self.assertIn(needle, page)
+
     def test_node_endpoint_guards(self):
         self.assertEqual(self.req("/api/node", {"port": "/dev/ttyNOPE"},
                                   token="wrong")[0], 403)

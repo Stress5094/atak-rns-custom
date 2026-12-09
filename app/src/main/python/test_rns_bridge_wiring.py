@@ -5245,3 +5245,37 @@ class BeaconFitsTheFmBudgetTest(unittest.TestCase):
         tags = [cot_codec.heard_tag("abcdef12", i) for i in range(3)]
         f = rns_bridge._encode_beacon_within("lora", 1, 0, None, tags, None)
         self.assertEqual(len(cot_codec.decode_beacon(f, "a1b2c3").heard), 3)
+
+
+class NodeNameTest(unittest.TestCase):
+    """The name a person chooses reaches the beacon and the status cleaned
+    the same way, and the status says what teammates will see."""
+
+    def setUp(self):
+        self._name = rns_bridge._node_name
+
+    def tearDown(self):
+        rns_bridge._node_name = self._name
+
+    def test_set_node_name_cleans_and_caps_at_the_beacon_budget(self):
+        self.assertEqual(rns_bridge.set_node_name("  Alex   Pixel \n"), "Alex Pixel")
+        self.assertLessEqual(
+            len(rns_bridge.set_node_name("x" * 60).encode("utf-8")),
+            rns_bridge._BEACON_NAME_MAX_B)
+
+    def test_what_the_phone_shows_is_what_the_beacon_carries(self):
+        name = rns_bridge.set_node_name("A very long phone name indeed")
+        self.assertEqual(rns_bridge._beacon_safe_str(name, rns_bridge._BEACON_NAME_MAX_B), name)
+
+    def test_the_status_label_is_name_then_id(self):
+        import json
+        rns_bridge.set_node_name("Alex")
+        st = json.loads(rns_bridge.get_status())
+        self.assertEqual(st["name"], "Alex")
+        self.assertEqual(st["label"], "Alex \u00b7 " + st["node_id"])
+
+    def test_a_cleared_name_falls_back_to_the_id(self):
+        import json
+        rns_bridge.set_node_name("")
+        st = json.loads(rns_bridge.get_status())
+        self.assertEqual(st["label"], st["node_id"])

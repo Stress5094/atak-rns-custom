@@ -42,6 +42,9 @@ object RadioLink {
     private const val KEY_BLE_ADDRESS = "ble_address"
     private const val KEY_BLE_NAME = "ble_name"
     private const val KEY_RADIO_FIRMWARE = "radio_firmware"
+    // The name this phone calls itself, when the person has chosen one. Kept in
+    // this file so the auto-erase wipe below clears it with everything else.
+    private const val KEY_NODE_NAME = "node_name"
     // What the bridge was started with, for pendingRestart() -- see the other
     // KEY_ACTIVE_* comments below for why the selected value is not enough.
     private const val KEY_ACTIVE_RADIO_FIRMWARE = "active_radio_firmware"
@@ -737,6 +740,17 @@ object RadioLink {
         context.stopService(Intent(context, UsbSerialBridgeService::class.java))
         context.stopService(Intent(context, BleSerialBridgeService::class.java))
         context.stopService(Intent(context, FmAudioBridgeService::class.java))
+    }
+
+    /** The name the person chose for this phone, or null to use the phone's
+     *  own make and model. See NodeName. */
+    fun chosenNodeName(context: Context): String? =
+        prefs(context).getString(KEY_NODE_NAME, null)?.trim()?.ifEmpty { null }
+
+    fun setChosenNodeName(context: Context, name: String?) {
+        val e = prefs(context).edit()
+        if (name.isNullOrBlank()) e.remove(KEY_NODE_NAME) else e.putString(KEY_NODE_NAME, name.trim())
+        e.apply()
     }
 
     /** Wipe every stored choice -- the transport, radio firmware, FM, WiFi and

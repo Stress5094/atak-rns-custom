@@ -65,6 +65,19 @@ list.
 
 ### Added
 
+- **Names you can change.** A phone's name starts as its make and model, and
+  can be changed in the setup guide and later with **Rename this phone** on the
+  Status tab. Everywhere a name is shown it is followed by the node id
+  ("Google Pixel 7 · a1b2c3"), so two phones of one model, or two trackers
+  named alike, are still two entries; the id is added when shown and is never
+  part of the name. Trackers get a random "word-trkr" name and callsign when
+  provisioned, the callsign follows the name, and the Flash tab has a
+  **New random name** button and a **Rename only** button that leaves the key
+  alone. The web console has the same suggestion. Beacons carry at most 16
+  bytes of name, so the box takes 16 characters and the preview shows what
+  teammates will see. A name longer than the tracker firmware holds is refused
+  instead of silently cut.
+
 - **A one-line verdict on the Status tab, with a fix card.** The top of the
   screen now says whether the phone is working ("You're connected", "Not
   connected", "Can't read your team") instead of leaving that to the three

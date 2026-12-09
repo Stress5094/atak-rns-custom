@@ -231,8 +231,14 @@ The tab you use day to day.
     **Scan team QR** or **Type a passphrase**.
   - *Not sending*: the transmit counter for this key is used up (set a new
     passphrase on every phone) or could not be saved (free some storage).
-- **Identity:** this node's id. The radio's name appears when connected over
-  Bluetooth.
+- **Identity:** this phone's name, then its node id, for example
+  *Google Pixel 7 · a1b2c3*; that is what teammates see for it. The name starts
+  as the phone's own make and model. **Rename this phone** changes it (up to 16
+  characters, which is all a beacon carries) and shows a preview of what
+  teammates will see; **Use the phone's name** puts it back. The setup guide
+  asks for it too, on the radio step. The node id is added wherever a name is
+  shown, never typed into it, so two phones of one model are still two entries.
+  The radio's name appears when connected over Bluetooth.
 - **Network key line:** for example `Network key 63f9 · Short Slow · 915.000
   MHz`. The four-character key is a fingerprint of the passphrase. Everything
   on this line must be the same on every phone. A wrong passphrase and a dead
@@ -398,6 +404,15 @@ overwrites the firmware of whatever board is plugged in.
   and an interrupted write leaves the board unbootable until it is flashed
   again. The Flash tab keeps the screen awake and shows progress in steps of 64
   blocks.
+- **Names:** a tracker has two. The **name** is how phones list it, with its
+  node id after it ("maple-trkr · 5e11a7"). The **callsign** is the label on
+  its marker in ATAK. Both are filled in with a random word and `trkr`, and
+  the callsign follows the name until you type one of its own, so two trackers
+  do not both appear as `RTAK-TRACKER`. **New random name** draws another.
+  **Rename only** changes the names and leaves the key alone; the tracker
+  reboots to apply them (about 30 s). Clear a box to keep the tracker's
+  current value. The web console has the same two boxes, a **New random
+  name** button, and renames when you provision without a passphrase.
 - **Recovery:** this is the only method that can rescue a board that will not
   start, because it drives the chip's ROM bootloader and does not need the
   running firmware. The bootloader and partition table are not rewritten by

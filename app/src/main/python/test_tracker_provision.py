@@ -126,6 +126,67 @@ class TrackerProvisionTest(unittest.TestCase):
         self.assertIn("-", phrase)
         self.assertGreaterEqual(len(phrase.split("-")), 4)
 
+    # -- names ---------------------------------------------------------------
+
+    def test_suggest_name_is_a_word_then_trkr(self):
+        for _ in range(50):
+            word, suffix = tp.suggest_name().rsplit("-", 1)
+            self.assertEqual(suffix, "trkr")
+            self.assertTrue(word.isalpha())
+
+    def _capture_provision_mesh(self):
+        calls = []
+        real_mesh, real_device = tp._provision.provision_mesh, tp._provision.Device
+
+        class Dev(object):
+            def __init__(self, factory):
+                pass
+
+            def close(self):
+                pass
+
+        def fake(dev, passphrase, node_name=None, callsign=None, emit=None):
+            calls.append((passphrase, node_name, callsign))
+            return 0
+        tp._provision.provision_mesh, tp._provision.Device = fake, Dev
+
+        def restore():
+            tp._provision.provision_mesh, tp._provision.Device = real_mesh, real_device
+        self.addCleanup(restore)
+        return calls
+
+    def test_rename_changes_the_names_and_never_the_key(self):
+        calls = self._capture_provision_mesh()
+        self.assertEqual(tp.rename(FakeFactory(), "maple-trkr", "maple-trkr"), 0)
+        self.assertEqual(calls, [("", "maple-trkr", "maple-trkr")])
+
+    def test_rename_can_change_just_one_name(self):
+        calls = self._capture_provision_mesh()
+        tp.rename(FakeFactory(), callsign="Alpha 1")
+        self.assertEqual(calls, [("", None, "Alpha 1")])
+
+    def test_rename_with_nothing_to_change_refuses_without_a_port(self):
+        factory, log = FakeFactory(), Log()
+        self.assertNotEqual(tp.rename(factory, log=log), 0)
+        self.assertEqual(factory.opens, 0)
+        self.assertTrue(any("nothing to change" in m for m in log.lines))
+
+    def test_provision_passes_the_callsign_through(self):
+        calls = self._capture_provision_mesh()
+        tp.provision(FakeFactory(), "a-b-c", "maple-trkr", callsign="Alpha 1")
+        self.assertEqual(calls, [("a-b-c", "maple-trkr", "Alpha 1")])
+
+    def test_provision_current_passes_the_callsign_through(self):
+        calls = self._capture_provision_mesh()
+        self._patch_rns(phrase="the current phrase")
+        tp.provision_current(FakeFactory(), "maple-trkr", callsign="Alpha 1")
+        self.assertEqual(calls, [("the current phrase", "maple-trkr", "Alpha 1")])
+
+    def test_a_label_the_firmware_cannot_hold_comes_back_as_a_code(self):
+        log = Log()
+        self.assertNotEqual(tp.rename(FakeFactory(), "n" * 40, log=log), 0)
+        self.assertTrue(any("too long" in m for m in log.lines))
+
 
 if __name__ == "__main__":
     unittest.main()

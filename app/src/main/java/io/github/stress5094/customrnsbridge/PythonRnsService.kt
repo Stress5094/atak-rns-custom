@@ -165,7 +165,7 @@ object PythonRnsService {
                 // first beacon carries it. Deliberately not ATAK's callsign:
                 // when ATAK is the thing that's broken, you still need to know
                 // which physical radio you're talking to to confirm the link.
-                bridge.callAttr("set_node_name", deviceName())
+                bridge.callAttr("set_node_name", NodeName.effective(context))
                 // The app build this phone is running, so a field-test log
                 // is self-describing without having to ask "which APK was
                 // this?" afterward -- see the session-start line in start().
@@ -347,15 +347,4 @@ object PythonRnsService {
      * with no configuration. MODEL already contains MANUFACTURER on some
      * devices, so avoid printing it twice.
      */
-    private fun deviceName(): String {
-        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
-        val model = Build.MODEL.orEmpty().trim()
-        val name = when {
-            model.isEmpty() -> manufacturer
-            manufacturer.isEmpty() -> model
-            model.startsWith(manufacturer, ignoreCase = true) -> model
-            else -> "$manufacturer $model"
-        }
-        return name.replaceFirstChar { it.uppercase() }.ifEmpty { "Android" }
-    }
 }

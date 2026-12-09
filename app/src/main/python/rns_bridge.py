@@ -52,6 +52,7 @@ import gateway as gateway_mod
 import lora_health
 import mesh
 import mesh_view
+import node_names
 import mt_link
 import peers as peers_mod
 import radio
@@ -1137,7 +1138,10 @@ def set_node_name(name):
     importable and testable without any Android at all.
     """
     global _node_name
-    _node_name = (name or "").strip()[:48]
+    # node_names.clean: the same rule the beacon is cut to, so the name this
+    # phone shows for itself is the name teammates see. Called again, live,
+    # when the person renames the phone.
+    _node_name = node_names.clean(name)
     return _node_name
 
 
@@ -8165,6 +8169,8 @@ def get_status():
             "running": _reticulum is not None,
             "node_id": _NODE_ID,
             "name": _node_name,
+            # Name, then id: what teammates see for this phone.
+            "label": node_names.with_id(_node_name, _NODE_ID),
             "callsign": _local_callsign or "",
             "rnode_online": bool(getattr(iface, "online", False)),
             "radio_firmware": _radio_firmware,

@@ -421,6 +421,8 @@ class Console(settings_web.WebAdmin):
             return 200, self._tracker_state()
         if method == "GET" and path == "/api/generate":
             return self._tracker_generate()
+        if method == "GET" and path == "/api/suggest-name":
+            return self._tracker_suggest_name()
         if method == "GET" and path == "/api/rnode/env":
             return self._rnode_env()
         if method == "GET" and path == "/api/rnode/state":
@@ -609,6 +611,15 @@ class Console(settings_web.WebAdmin):
             return {"busy": False, "status": "unavailable", "pct": 0,
                     "log": [_NO_TRACKER], "done": None}
         return flash_web.STATE.snapshot()
+
+    def _tracker_suggest_name(self):
+        """A "word-trkr" for a new tracker, for the two name boxes."""
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        try:
+            return 200, {"name": flash_web.provision.suggest_tracker_name()}
+        except Exception as e:
+            return 500, {"error": "suggest failed: %s" % e}
 
     def _tracker_generate(self):
         if flash_web is None:
@@ -829,11 +840,15 @@ pre#log, pre#rlog, pre#uplog { background:var(--bg); border:1px solid var(--line
           <button id="gen" type="button">Generate</button>
         </div>
         <div class="grid">
-          <label>Node name<input id="nodename" type="text" placeholder="e.g. RTAK-RELAY-V4"></label>
-          <label>Callsign (optional)<input id="callsign" type="text" placeholder="optional"></label>
+          <label>Node name<input id="nodename" type="text" maxlength="31" placeholder="e.g. maple-trkr"></label>
+          <label>Callsign in ATAK<input id="callsign" type="text" maxlength="23" placeholder="follows the name"></label>
         </div>
+        <p class="muted" style="margin:6px 0 0">The node name is how phones list the tracker, with its node id after it.
+          The callsign is the label on its marker in ATAK. Clear a box to keep what the tracker has now.
+          With no passphrase, Provision only renames.</p>
         <div class="row">
           <button id="prov" class="primary">Provision</button>
+          <button id="suggest" type="button">New random name</button>
         </div>
         <div class="status" id="pstatus">idle</div>
       </section>
@@ -1273,6 +1288,7 @@ async function bootBoards() {
   $("go").disabled = !((r.ports || []).length && (r.images || []).length);
   $("prov").disabled = !(r.ports || []).length;
   $("node").disabled = !(r.ports || []).length;
+  suggestName(false);        // a name for a new tracker, unless one is typed
 }
 
 $("go").onclick = async () => {
@@ -1291,12 +1307,37 @@ $("gen").onclick = async () => {
   } finally { $("gen").disabled = false; }
 };
 
+// A random "word-trkr" in both name boxes. The callsign follows the name until
+// one is typed into it, so two trackers do not both show as RTAK-TRACKER.
+let autoCallsign = "";
+async function suggestName(force) {
+  if (!force && $("nodename").value.trim() !== "") return;
+  const r = await api("/api/suggest-name");
+  if (!r.name) return;
+  $("nodename").value = r.name;
+  if (force || $("callsign").value.trim() === "" || $("callsign").value === autoCallsign)
+    $("callsign").value = r.name.slice(0, 23);
+  autoCallsign = r.name.slice(0, 23);
+}
+$("suggest").onclick = () => suggestName(true);
+$("nodename").addEventListener("input", () => {
+  const cs = $("callsign");
+  if (cs.value.trim() === "" || cs.value === autoCallsign) {
+    autoCallsign = $("nodename").value.trim().slice(0, 23);
+    cs.value = autoCallsign;
+  }
+});
+
 $("prov").onclick = async () => {
   const port = $("port").selectedOptions[0].text;
   const haveKey = $("phrase").value.trim() !== "";
+  const names = [$("nodename").value.trim() && ("node name '" + $("nodename").value.trim() + "'"),
+                 $("callsign").value.trim() && ("callsign '" + $("callsign").value.trim() + "'")]
+                .filter(Boolean).join(" and ");
   if (!confirm("Provision " + port + "?\n\n" +
       (haveKey ? "The passphrase will be written and verified by fingerprint."
-               : "No passphrase given; only the node name / callsign will be set.")))
+               : "No passphrase given; only the names will be set.") +
+      (names ? "\n\nSets " + names + "." : "")))
     return;
   $("prov").disabled = true;
   await api("/api/provision", {port: $("port").value,
