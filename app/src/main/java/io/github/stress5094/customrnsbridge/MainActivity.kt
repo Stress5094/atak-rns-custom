@@ -1915,6 +1915,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(8))
         }
 
+        // Radio and team settings in one obvious place, always shown (not
+        // behind Expert mode). The same dialog Home opens when something is
+        // wrong, so there is one set of controls, reached two ways.
+        box.addView(sectionLabel("Radio and team"))
+        box.addView(sectionCaption("Which radio this phone uses, the team key, and the " +
+            "setup guide"))
+        box.addView(full(Ui.outlined(this, "Radio link: " + RadioLink.label(this)).apply {
+            setOnClickListener { showRadioLinkDialog() }
+        }))
+        box.addView(full(Ui.outlined(this, "Open setup guide").apply {
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, OnboardingActivity::class.java)
+                    .putExtra(OnboardingActivity.EXTRA_MANUAL, true))
+            }
+        }))
         box.addView(TextView(this).apply {
             text = "The log, and bench diagnostics for setting up and troubleshooting " +
                     "hardware -- not needed for normal field use."
