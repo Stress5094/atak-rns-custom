@@ -37,17 +37,52 @@ uint32_t days_from_civil(int y, int m, int d) {
 
 }  // namespace
 
-int32_t nmea_coord_to_e7(const char *field, char hemi, bool is_lon) {
-    if (!field || !*field) return 0;
+bool nmea_coord_to_e7_checked(const char *field, char hemi, bool is_lon,
+                              int32_t *out) {
+    if (!field || !*field) return false;
+    if (is_lon ? (hemi != 'E' && hemi != 'W') : (hemi != 'N' && hemi != 'S'))
+        return false;
     const int deg_digits = is_lon ? 3 : 2;
     int i = 0;
     int32_t deg = 0;
-    for (; i < deg_digits && is_digit(field[i]); i++) deg = deg * 10 + (field[i] - '0');
-    // Minutes, as a float: ddmm.mmmm leaves mm.mmmm here.
+    for (; i < deg_digits; i++) {
+        if (!is_digit(field[i])) return false;   // ddmm / dddmm, always padded
+        deg = deg * 10 + (field[i] - '0');
+    }
+    // Minutes, as a float: ddmm.mmmm leaves mm.mmmm here. Only digits and one
+    // point: atof would otherwise take "1e999" to infinity, and converting
+    // that to an integer below is undefined behaviour (review finding 24).
+    int points = 0, digits = 0;
+    for (const char *p = field + i; *p; p++) {
+        if (*p == '.') { if (++points > 1) return false; }
+        else if (is_digit(*p)) { if (++digits > 12) return false; }
+        else return false;
+    }
+    if (!digits) return false;
     const double minutes = atof(field + i);
+    if (!(minutes >= 0.0 && minutes < 60.0)) return false;
     double v = (double)deg + minutes / 60.0;
+    if (v > (is_lon ? 180.0 : 90.0)) return false;
     if (hemi == 'S' || hemi == 'W') v = -v;
-    return (int32_t)(v * 1e7 + (v >= 0 ? 0.5 : -0.5));
+    *out = (int32_t)(v * 1e7 + (v >= 0 ? 0.5 : -0.5));
+    return true;
+}
+
+int32_t nmea_coord_to_e7(const char *field, char hemi, bool is_lon) {
+    int32_t v = 0;
+    return nmea_coord_to_e7_checked(field, hemi, is_lon, &v) ? v : 0;
+}
+
+// hhmmss[.sss] -> seconds of the day, or false for anything that is not a
+// time of day.
+static bool parse_tod(const char *f, uint32_t *out) {
+    for (int k = 0; k < 6; k++) if (!is_digit(f[k])) return false;
+    const int hh = (f[0] - '0') * 10 + (f[1] - '0');
+    const int mi = (f[2] - '0') * 10 + (f[3] - '0');
+    const int ss = (f[4] - '0') * 10 + (f[5] - '0');
+    if (hh > 23 || mi > 59 || ss > 60) return false;   // 60: a leap second
+    *out = (uint32_t)(hh * 3600 + mi * 60 + ss);
+    return true;
 }
 
 void NmeaParser::reset() {
@@ -119,19 +154,20 @@ bool NmeaParser::handle_gga(char *s) {
     if (n < 10) return true;
     // 1 time, 2 lat, 3 N/S, 4 lon, 5 E/W, 6 quality, 7 sats, 8 hdop,
     // 9 alt MSL, 10 units, 11 geoid sep
-    if (*f[1]) {
-        const double t = atof(f[1]);
-        const int hh = (int)(t / 10000), mm = ((int)(t / 100)) % 100;
-        const int ss = ((int)t) % 100;
-        tod_ = (uint32_t)(hh * 3600 + mm * 60 + ss);
-        have_tod_ = true;
-    }
+    if (*f[1] && parse_tod(f[1], &tod_)) have_tod_ = true;
     fix_.quality = (uint8_t)atoi(f[6]);
     fix_.sats = (uint8_t)atoi(f[7]);
     fix_.hdop = (float)atof(f[8]);
-    if (fix_.quality > 0 && *f[2] && *f[4]) {
-        fix_.lat_e7 = nmea_coord_to_e7(f[2], f[3][0], false);
-        fix_.lon_e7 = nmea_coord_to_e7(f[4], f[5][0], true);
+    int32_t lat = 0, lon = 0;
+    // A garbled coordinate voids the fix rather than becoming 0 on one axis
+    // (a marker on the equator or the prime meridian).
+    const bool coords_ok = *f[2] && *f[4] &&
+        nmea_coord_to_e7_checked(f[2], f[3][0], false, &lat) &&
+        nmea_coord_to_e7_checked(f[4], f[5][0], true, &lon);
+    if (fix_.quality > 0 && *f[2] && *f[4] && !coords_ok) fix_.quality = 0;
+    if (fix_.quality > 0 && coords_ok) {
+        fix_.lat_e7 = lat;
+        fix_.lon_e7 = lon;
         fix_.msl_m = (float)atof(f[9]);
         fix_.geoid_m = (n > 11) ? (float)atof(f[11]) : 0.0f;
         // CoT wants height above the ELLIPSOID, not mean sea level.
@@ -152,19 +188,19 @@ bool NmeaParser::handle_rmc(char *s) {
     // 1 time, 2 status A/V, 3 lat, 4 N/S, 5 lon, 6 E/W, 7 speed, 8 course, 9 date
     const bool active = f[2][0] == 'A';
     if (*f[9] && strlen(f[9]) >= 6) {
+        bool digits = true;
+        for (int k = 0; k < 6; k++) digits = digits && is_digit(f[9][k]);
         const int dd = (f[9][0] - '0') * 10 + (f[9][1] - '0');
         const int mm = (f[9][2] - '0') * 10 + (f[9][3] - '0');
         const int yy = (f[9][4] - '0') * 10 + (f[9][5] - '0');
-        days_ = days_from_civil(2000 + yy, mm, dd);
-        fix_.have_date = true;
+        // A date that is not a date is ignored, not converted: the civil-day
+        // arithmetic assumes a real month and day.
+        if (digits && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            days_ = days_from_civil(2000 + yy, mm, dd);
+            fix_.have_date = true;
+        }
     }
-    if (*f[1]) {
-        const double t = atof(f[1]);
-        const int hh = (int)(t / 10000), mi = ((int)(t / 100)) % 100;
-        const int ss = ((int)t) % 100;
-        tod_ = (uint32_t)(hh * 3600 + mi * 60 + ss);
-        have_tod_ = true;
-    }
+    if (*f[1] && parse_tod(f[1], &tod_)) have_tod_ = true;
     if (have_tod_ && days_) fix_.epoch = days_ * 86400u + tod_;
     // Speed over ground, in KNOTS per NMEA 0183. Some receivers leave the
     // field empty rather than send a zero, so absence has to be

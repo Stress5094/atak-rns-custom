@@ -11,6 +11,7 @@
 #include "gnss_duty.h"
 #include "gnss_sleep.h"
 #include "key_cache.h"
+#include "clock64.h"
 #include "node_identity.h"
 #include "replay_window.h"
 #include <string.h>
@@ -58,10 +59,18 @@ extern uint32_t lora_bitrate;
 #define PROV_MR_METRIC_LEGACY     44
 #define PROV_MR_METRIC_TX_STOPPED 45
 #define PROV_MR_METRIC_EPOCH      46
+#define PROV_MR_METRIC_PLACEHOLDER 47
 #define PROV_NS_MESHRELAY_CACHE  112
 #define PROV_MR_CACHE_RECORD       1
 #define PROV_MR_IDENTITY_RECORD    2
 #define PROV_MR_PEER_FLOORS        3
+
+// The compile-time placeholder. It is in the public source, so its key is
+// public: a node still on it is refused transmit (review finding 5) and says
+// so on its screen and in its metrics, rather than broadcasting positions any
+// listener can decrypt.
+static const char MESHRELAY_PLACEHOLDER[] = "change-me-before-you-deploy-anything";
+static bool g_placeholder_key = false;
 
 // Provisioned values, with the compile-time defaults as the fallback for a
 // node nobody has provisioned yet.
@@ -138,10 +147,10 @@ static double meshrelay_jitter() {
 }
 
 static double meshrelay_now() {
-    // millis() wraps after ~49 days; the deltas this module takes are all far
-    // shorter than that, and every comparison is a difference rather than an
-    // absolute, so the wrap is harmless.
-    return (double)millis() / 1000.0;
+    // Extended past millis()'s 49.7-day wrap (src/clock64.h). Seconds as a
+    // double stay exact to the millisecond for far longer than any battery.
+    static meshrelay::WrapClock clock;
+    return (double)clock.extend((uint32_t)millis()) / 1000.0;
 }
 
 static void meshrelay_on_packet(const RNS::Bytes &data,
@@ -1021,6 +1030,10 @@ void meshrelay_register_provisioning() {
           []() { return g_relay.tx_stopped(); })
         .metric_int("Transmit Epoch", PROV_MR_METRIC_EPOCH,
           []() { return (int)g_relay.epoch(); })
+        // True means this node will not transmit until it is given a real
+        // passphrase: the placeholder's key is public.
+        .metric_bool("Placeholder Passphrase", PROV_MR_METRIC_PLACEHOLDER,
+          []() { return g_placeholder_key; })
         .metric_int("Positions Sent", 7, []() { return (int)g_positions_sent; })
         .metric_int("GNSS Satellites", 8, []() { return (int)g_nmea.fix().sats; })
         .metric_int("GNSS Fix Quality", 9, []() { return (int)g_nmea.fix().quality; })
@@ -1426,6 +1439,12 @@ void meshrelay_setup() {
     meshrelay::node_id_hex(origin, g_origin_hex);
     if (!g_uid[0]) snprintf(g_uid, sizeof(g_uid), "RTAK-%s", g_origin_hex);
     g_relay.begin(key, origin, g_node_name, meshrelay_now(), epoch);
+    g_placeholder_key = !g_passphrase[0] ||
+                        strcmp(g_passphrase, MESHRELAY_PLACEHOLDER) == 0;
+    g_relay.set_tx_blocked(g_placeholder_key);
+    if (g_placeholder_key)
+        INFO("[meshrelay] TRANSMIT BLOCKED: still on the placeholder passphrase, "
+             "whose key is public. Provision a real one.");
 
     // One destination serves both directions, as rtak's bridge does:
     // RNS.Packet(_destination, sealed).send() sends on the same object the
@@ -1476,11 +1495,19 @@ void meshrelay_loop() {
 
 bool meshrelay_ready() { return g_ready; }
 
+const char *meshrelay_display_warning() {
+    if (!g_ready) return nullptr;
+    if (g_placeholder_key) return "NO KEY - NOT SENDING";
+    if (g_relay.tx_stopped()) return "TX STOPPED";
+    return nullptr;
+}
+
 #else   // !HAS_RNS
 
 void meshrelay_register_provisioning() {}
 void meshrelay_setup() {}
 void meshrelay_loop() {}
 bool meshrelay_ready() { return false; }
+const char *meshrelay_display_warning() { return nullptr; }
 
 #endif

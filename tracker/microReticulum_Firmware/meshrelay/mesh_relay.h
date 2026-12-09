@@ -82,6 +82,11 @@ class MeshRelay {
     // True once this node must not transmit: the epoch space is used up (the
     // next boot takes a new origin) or a mid-run epoch could not be saved.
     bool tx_stopped() const { return tx_stopped_; }
+    // Receive only: no beacons, positions or relays. For a node still on the
+    // built-in placeholder passphrase, whose key anyone with the source can
+    // derive, so anything it sent would be readable by anyone.
+    void set_tx_blocked(bool blocked) { tx_blocked_ = blocked; }
+    bool tx_blocked() const { return tx_blocked_; }
     uint32_t epoch() const { return epoch_; }
 
     void set_airtime_fn(AirtimeFn fn) { airtime_ = fn; }
@@ -125,7 +130,7 @@ class MeshRelay {
     // replay at the receiver, which drops the second silently.
     // Allocate the next (epoch, seq). False when transmission must stop.
     bool next_frame_id(uint16_t *epoch, uint16_t *seq) {
-        if (tx_stopped_) return false;
+        if (tx_stopped_ || tx_blocked_) return false;
         *epoch = (uint16_t)epoch_;
         *seq = seq_++;
         // The sequence is 16 bits. A wrap moves to the next epoch, exactly as
@@ -146,6 +151,7 @@ class MeshRelay {
     char name_[32];
     uint32_t epoch_;      // < EPOCH_SPACE while transmitting
     bool tx_stopped_;
+    bool tx_blocked_;
     EpochPersistFn persist_epoch_;
     uint16_t seq_;
     uint32_t beacon_seq_;   // the beacon's OWN counter, separate from the

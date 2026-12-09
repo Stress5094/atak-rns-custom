@@ -1,4 +1,5 @@
 #include "mesh_relay.h"
+#include "clock64.h"
 #include <string.h>
 
 namespace meshrelay {
@@ -54,7 +55,7 @@ void message_shape(const uint8_t *frame, size_t len,
 }
 
 MeshRelay::MeshRelay()
-    : epoch_(0), tx_stopped_(false), persist_epoch_(0), seq_(0),
+    : epoch_(0), tx_stopped_(false), tx_blocked_(false), persist_epoch_(0), seq_(0),
       beacon_seq_(0), ready_(false), policy_(0, 0),
       last_beacon_s_(0.0), airtime_(0), jitter_(0) {
     memset(key_, 0, sizeof(key_));
@@ -125,7 +126,7 @@ bool MeshRelay::on_frame(const uint8_t *payload, size_t len,
         return false;
     }
 
-    const uint32_t now_ms = (uint32_t)(now_s * 1000.0);
+    const uint32_t now_ms = ms32(now_s);
     if (!seen_.check(id, now_ms) || rv == REPLAY_DUPLICATE) {
         // Heard twice means it is already circulating, so a relay of ours
         // would add nothing.
@@ -156,7 +157,7 @@ bool MeshRelay::on_frame(const uint8_t *payload, size_t len,
     Decision d = policy_.decide(inbound->hops, inbound->kind, len,
                                 has_snr, snr, covered, now_s,
                                 msg_id, fragments);
-    if (d.relay) {
+    if (d.relay && !tx_blocked_) {
         uint8_t fwd[MAX_FRAME + OVERHEAD];
         size_t fwd_len = 0;
         if (forward(key_, payload, len, fwd, sizeof(fwd), &fwd_len)) {
@@ -194,6 +195,7 @@ bool MeshRelay::poll(double now_s, uint8_t *out, size_t out_cap,
                      size_t *out_len) {
     if (!ready_) return false;
     neighbours_.expire(now_s);
+    if (tx_blocked_) return false;
 
     // A relay first: its cancellation window has already been waited out, and
     // somebody else's traffic that is due should not queue behind our beacon.

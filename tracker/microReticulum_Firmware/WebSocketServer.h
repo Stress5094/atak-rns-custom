@@ -86,6 +86,11 @@ public:
         on_message_ctx_ = ctx;
     }
 
+    // Extra browser origins allowed to connect, comma-separated (see
+    // WsOrigin.h). Must outlive the server. Enforced on native only: the
+    // ESP32 console is served from the device's own access point.
+    void set_allowed_origins(const char* csv) { allowed_origins_ = csv; }
+
 private:
     enum class State : uint8_t {
         WAITING,       // no client; accept loop active
@@ -122,6 +127,7 @@ private:
     // so the rest of the protocol code is platform-agnostic.
     uint16_t   port_;
     bool       bind_public_;
+    const char* allowed_origins_ = nullptr;
 #if defined(PORTDUINO)
     int        listen_fd_     = -1;
 #else

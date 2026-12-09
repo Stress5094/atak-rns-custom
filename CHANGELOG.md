@@ -38,6 +38,22 @@ list.
     boot can get through; and a frame recorded in one place and played back
     somewhere else is accepted once there.
 
+### Security
+
+- **Tracker firmware:** a tracker still on the built-in placeholder
+  passphrase no longer transmits anything (its key is public, so anyone could
+  read what it sent). It keeps receiving, shows "NO KEY - NOT SENDING" on its
+  screen, and reports "Placeholder Passphrase" in its metrics until it is
+  provisioned.
+- **Native rnoded:** the KISS-over-WebSocket console refuses browser pages
+  from other sites, which could otherwise reprovision the daemon through the
+  operator's browser. Loopback origins are allowed; anything else, including
+  `null` (a `console.html` opened from disk), must be listed in the new
+  `kiss_ws_allowed_origins` setting. Port settings outside 1-65535 are
+  refused instead of wrapping.
+- **Tracker flasher:** `flash_web.py` refuses requests whose Host is not
+  loopback (DNS rebinding) and compares its token in constant time.
+
 ### Added
 
 - **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can
@@ -130,6 +146,31 @@ list.
   when `rnodeconf` is not installed.
 
 ### Fixed
+
+- **Console flashed the wrong board.** The tracker and RNode sections chose a
+  port or image by its position in a list the server re-read, so plugging in
+  a second board could send a flash or an EEPROM wipe to the wrong device.
+  They now send the name, and the server refuses anything not currently
+  listed.
+- **Two jobs on one serial port.** The console now gives each serial port one
+  owner across the RNode update/install, tracker flash/provision, node read
+  and the TAK gateway, so an RNode update cannot start on the gateway's port.
+  Two quick Start clicks no longer launch two gateways, and stopping the
+  console stops the gateway.
+- **TAK gateway after a server disconnect.** It spun at full CPU, never
+  reconnected and dropped every uplink frame while showing as running. It now
+  reconnects with backoff, keeps the mesh peer table updating meanwhile, and
+  the Mesh tab says the server is disconnected. Its receive buffer is capped.
+- **TAK gateway duty budget** now follows the radio's spreading factor,
+  bandwidth and coding rate; at SF12 the "5%" budget had been about half the
+  channel.
+- **Mesh tab showed a dead gateway's picture as live.** The status file is
+  timestamped, removed when the gateway stops, and greyed out when stale.
+- **Trackers stopped beaconing after 49.7 days of uptime** (the millisecond
+  clock wrapped). The clock is now 64-bit.
+- **Garbled GPS sentences** (bad coordinates, dates or times) are refused
+  instead of being converted, which could put a marker on the equator or hit
+  undefined behaviour.
 
 - Plugging the radio in during setup no longer launches the main screen over
   the guide. `UsbAttachActivity` now stands aside while the guide is open, and

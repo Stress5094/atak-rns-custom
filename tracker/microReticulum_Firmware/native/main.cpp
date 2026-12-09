@@ -207,8 +207,11 @@ void portduinoSetup() {
     // KISS-over-WebSocket on kiss_ws_port (47814 by default). Loopback-only;
     // kiss_ws_public=true in rnoded.conf opts into binding 0.0.0.0 the
     // same way kiss_tcp_public does for the raw KISS TCP server.
+    // Browser pages are refused unless served from loopback or listed in
+    // kiss_ws_allowed_origins (WsOrigin.h).
     ws_console::init(native_config::g_config.kiss_ws_port,
-                     native_config::g_config.kiss_ws_public);
+                     native_config::g_config.kiss_ws_public,
+                     native_config::g_config.kiss_ws_allowed_origins.c_str());
     #endif
 
     // 6) Bind a SimSPIChip as a safety net. With LORA_TRANSPORT removed,

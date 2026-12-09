@@ -4,6 +4,7 @@
 #include "../src/replay_window.h"
 #include "../src/mesh_relay.h"
 #include "../src/kdf.h"
+#include "../src/clock64.h"
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -313,7 +314,60 @@ static void test_relay_drops_replays() {
     ok(b.stats().legacy_frames == 1, "and counted as a peer to update");
 }
 
+static void test_clock_across_the_millis_wrap() {
+    printf("49.7-day uptime: the clock and the beacons carry on (finding 4)\n");
+    WrapClock c;
+    ok(c.extend(0xFFFFFF00u) == 0xFFFFFF00ull, "before the wrap");
+    ok(c.extend(0x00000010u) == 0x100000010ull, "after it: 2^32 + 16, not 16");
+    ok(c.extend(0x00000020u) == 0x100000020ull, "and onward");
+    ok(c.extend(0x00000005u) == 0x200000005ull, "a second wrap counts too");
+    ok(ms32(-1.0) == 0, "negative time clamps");
+    ok(ms32(4294967.296 + 1.0) == 1000u, "ms32 wraps by definition, not by UB");
+
+    // A relay running across the wrap keeps beaconing on schedule.
+    MeshRelay m;
+    m.set_airtime_fn(airtime);
+    const double wrap_s = 4294967.296;          // 2^32 ms
+    m.begin(KEY, RAND_A, "T", wrap_s - 200.0, 1);
+    int beacons = 0, after = 0;
+    for (double t = wrap_s - 200.0; t < wrap_s + 400.0; t += 1.0) {
+        uint8_t out[256]; size_t n = 0;
+        if (m.poll(t, out, sizeof(out), &n)) {
+            beacons++;
+            if (t > wrap_s) after++;
+        }
+    }
+    ok(beacons >= 9, "beacons over 600 s", std::to_string(beacons));
+    ok(after >= 5, "and still after the wrap", std::to_string(after));
+}
+
+static void test_placeholder_blocks_transmit() {
+    printf("a node on the placeholder key sends nothing, still hears (finding 5)\n");
+    MeshRelay m, peer;
+    m.set_airtime_fn(airtime);
+    peer.set_airtime_fn(airtime);
+    m.begin(KEY, RAND_A, "T", 1000.0, 1);
+    peer.begin(KEY, RAND_B, "P", 1000.0, 1);
+    m.set_tx_blocked(true);
+    uint8_t pos[20];
+    memset(pos, 0x5A, sizeof(pos));
+    pos[0] = (uint8_t)((PROTOCOL_VERSION << 4) | 0x0);
+    uint8_t out[256]; size_t n = 0;
+    ok(!m.originate(pos, sizeof(pos), 1000.0, out, sizeof(out), &n), "no position");
+    bool any = false;
+    for (double t = 1000.0; t < 1300.0; t += 1.0)
+        if (m.poll(t, out, sizeof(out), &n)) any = true;
+    ok(!any, "no beacon or relay in 300 s");
+    ok(peer.originate(pos, sizeof(pos), 1000.0, out, sizeof(out), &n), "peer sends");
+    static Inbound in;
+    ok(m.on_frame(out, n, false, 0, 1001.0, &in), "and the blocked node still receives");
+    m.set_tx_blocked(false);
+    ok(m.originate(pos, sizeof(pos), 1002.0, out, sizeof(out), &n), "unblocked, it sends");
+}
+
 int main() {
+    test_placeholder_blocks_transmit();
+    test_clock_across_the_millis_wrap();
     test_identity_record();
     test_boot_claims();
     test_replay_window();
