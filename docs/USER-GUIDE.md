@@ -76,7 +76,7 @@ rebuild.
 <img src="images/radio-link.png" width="300" alt="The Radio link dialog: Radio (RNode, Meshtastic board, FM only), Connection (USB cable, Bluetooth), FM backup, and which radio">
 
 Everything here lives in **Radio link**: tap any of the link buttons on the
-Status tab. While the bridge isn't running, a **Radio link** button appears
+Home tab. While the bridge isn't running, a **Radio link** button appears
 there instead.
 
 The dialog asks two questions:
@@ -169,7 +169,7 @@ values.
 - **Cable has no PTT pin (K1 PRO / VOX radio):** keys the radio with its
   voice-operated switch instead of the PTT line.
 - **Test mode: receive only, do not transmit:** for listening without keying
-  the radio. While it is on, the Status tab shows a warning.
+  the radio. While it is on, the Home tab shows a warning.
 **On the radio itself** (needs a working link):
 
 - **Identify:** flashes the light on the radio this phone is connected to.
@@ -214,7 +214,7 @@ control, briefly marking it.
 
 The tab you use day to day.
 
-<img src="images/status.png" width="300" alt="The Status tab: health pills, link buttons, tiles, the Network key line and the buttons">
+<img src="images/status.png" width="300" alt="The Home tab: health pills, link buttons, tiles, the Network key line and the buttons">
 
 - **The verdict:** at the very top, one coloured line says whether this phone
   is working, for example *You're connected* (green), *Ready* (grey, nobody in
@@ -266,7 +266,7 @@ The tab you use day to day.
   - The WiFi button only appears when Wi-Fi is on or advanced features are on.
   - Tap any of them to open **Radio link** (the line above says *Links · tap
     to change*).
-  - If a link has been forced from the Advanced tab, a warning line says so.
+  - If a link has been forced from the More tab, a warning line says so.
 - **Tiles:**
   - **Airtime:** this node's share of the channel. It turns amber above 10%
     and red above 25%.
@@ -287,16 +287,16 @@ The tab you use day to day.
 
 Bench and field-test tools.
 
-<img src="images/advanced.png" width="300" alt="The Advanced tab with advanced features shown: the three switches, and the start of the Auto-erase section. Link forcing, the log and the diagnostics are further down.">
+<img src="images/advanced.png" width="300" alt="The More tab with advanced features shown: the three switches, and the start of the Auto-erase section. Link forcing, the log and the diagnostics are further down.">
 
 - **Advanced features:** **Show advanced features** reveals:
   - **Show the Share tab:** off by default. *Share settings* and *Scan QR* on the
-    Status tab work either way. With the tab hidden, settings offers that
+    Home tab work either way. With the tab hidden, settings offers that
     arrive over Wi-Fi open as a dialog instead. Once shown, the Share tab
     stays even if you turn advanced features back off; switch it off here to
     hide it again.
-  - **Show detailed status on the Status tab:** off by default. When off, the
-    Status tab hides its informational lines: the build stamp, the full radio
+  - **Show detailed status on the Home tab:** off by default. When off, the
+    Home tab hides its informational lines: the build stamp, the full radio
     line, the FM net code and settings, the FM receive summary, the re-send
     counts and the **Diagnostics** section (channel noise and the position
     policy counters).

@@ -697,10 +697,10 @@ class MainActivity : AppCompatActivity() {
             // Mesh (2) or Coverage (3) it showed last.
             // Advanced last, far right (operator, 2026-11-10): it is the tab
             // least often needed. Share, when shown, sits before it.
-            listOf(Triple(0, "Status", R.drawable.ic_nav_status),
-                   Triple(2, "Network", R.drawable.ic_nav_mesh),
+            listOf(Triple(0, "Home", R.drawable.ic_nav_status),
+                   Triple(2, "Team", R.drawable.ic_nav_mesh),
                    Triple(4, "Share", R.drawable.ic_nav_share),
-                   Triple(1, "Advanced", R.drawable.ic_nav_debug),
+                   Triple(1, "More", R.drawable.ic_nav_debug),
                    Triple(5, "Flash", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
                 menu.add(android.view.Menu.NONE, id, order, label).setIcon(icon)
             }
