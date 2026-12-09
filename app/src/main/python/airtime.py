@@ -52,7 +52,7 @@ means the same careless traffic that LoRa absorbs will saturate FM. See
 # measures the sealed packet it received. So the envelope is already inside
 # `payload_len` and adding it here would charge it twice.
 RNS_HEADER_BYTES = 19
-MESH_ENVELOPE_BYTES = 12          # mesh.OVERHEAD, already inside payload_len
+MESH_ENVELOPE_BYTES = 13          # mesh.OVERHEAD, already inside payload_len
 
 # Measured on the bench, 2026-09-05: MD-UV390 on GMRS1, keyed by a Digirig
 # Lite's CM108 GPIO, carrier timed against the assertion on a receiving UV-5R

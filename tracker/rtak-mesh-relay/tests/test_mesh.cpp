@@ -105,8 +105,10 @@ static void test_wrap_roundtrip() {
 
 static void test_rejections() {
     printf("forgery rejection\n");
-    const uint8_t *good = vec::HOPS_FRAME;   // a known-good frame
-    size_t n = vec::HOPS_FRAME_LEN;
+    // A known-good frame. (HOPS_FRAME served here under format 1, when a
+    // rewritten hop count still verified; it no longer does.)
+    const uint8_t *good = vec::FRAMES[0].frame;
+    size_t n = vec::FRAMES[0].frame_len;
     Inbound in;
 
     uint8_t buf[512];
@@ -129,40 +131,56 @@ static void test_rejections() {
     memcpy(buf, good, n);
     ok(!unwrap(vec::VEC_KEY, buf, n - 1, &in), "truncated rejected");
 
-    memcpy(buf, good, n); buf[0] = 0xE6;   // protocol version 14
+    memcpy(buf, good, n); buf[0] = 0xEE;   // protocol version 14
     ok(!unwrap(vec::VEC_KEY, buf, n, &in), "wrong protocol version rejected");
     ok(peer_version(buf, n) == 14, "peer_version reports 14");
 }
 
-static void test_hops_outside_aad() {
-    printf("hops outside the AAD (the property relaying depends on)\n");
+static void test_hops_authenticated() {
+    printf("hops inside the AAD; relays re-seal (frame format 2)\n");
     Inbound in;
-    ok(vec::HOPS_ACCEPTS, "python accepted the hop-rewritten frame");
-    bool got = unwrap(vec::VEC_KEY, vec::HOPS_FRAME, vec::HOPS_FRAME_LEN, &in);
-    ok(got, "we accept it too");
-    if (got) ok((int)in.hops == vec::HOPS_READ, "hops read back",
-                std::to_string(in.hops) + " vs " + std::to_string(vec::HOPS_READ));
+    ok(!vec::HOPS_ACCEPTS, "python rejects the hop-rewritten frame");
+    ok(!unwrap(vec::VEC_KEY, vec::HOPS_FRAME, vec::HOPS_FRAME_LEN, &in),
+       "we reject it too");
 
-    // forward() must change only the hop byte, and refuse at zero.
+    // forward() must produce, byte for byte, what mesh.Mesh.forward() did.
     for (size_t i = 0; i < vec::FRAMES_N; i++) {
         const vec::FrameCase &c = vec::FRAMES[i];
+        const vec::ForwardCase &w = vec::FORWARDS[i];
         uint8_t out[512]; size_t n = 0;
-        bool f = forward(c.frame, c.frame_len, out, sizeof(out), &n);
+        bool f = forward(vec::VEC_KEY, c.frame, c.frame_len, out, sizeof(out), &n);
+        ok(f == w.forwards, "forwards exactly when python does", c.label);
         if (c.hops == 0) { ok(!f, "forward refuses at hops=0", c.label); continue; }
-        ok(f, "forward succeeds", c.label);
         if (!f) continue;
-        ok(n == c.frame_len, "forward keeps length", c.label);
+        ok(n == w.out_len && memcmp(out, w.out, n) == 0,
+           "byte-identical to python's re-seal", c.label);
+        ok(memcmp(out, c.frame, HEADER_LEN - 1) == 0,
+           "identity bytes unchanged", c.label);
         ok(out[HOPS_OFFSET] == c.hops - 1, "hop decremented", c.label);
-        out[HOPS_OFFSET] = c.hops;
-        ok(memcmp(out, c.frame, n) == 0, "nothing else changed", c.label);
-        // and it must still authenticate after the rewrite
-        uint8_t again[512]; size_t m = 0;
-        forward(c.frame, c.frame_len, again, sizeof(again), &m);
         Inbound fin;
-        ok(unwrap(vec::VEC_KEY, again, m, &fin), "forwarded frame still authenticates", c.label);
-        if (!fin.frame_len) continue;
+        ok(unwrap(vec::VEC_KEY, out, n, &fin), "re-sealed frame authenticates", c.label);
         ok(fin.hops == c.hops - 1, "forwarded hops", c.label);
+        // Putting the old hop count back must not verify: the attack format 1
+        // allowed (a relayed copy passed off as direct).
+        out[HOPS_OFFSET] = c.hops;
+        ok(!unwrap(vec::VEC_KEY, out, n, &fin), "restored hop count rejected", c.label);
     }
+
+    // A relay holding another key cannot pass a frame on.
+    uint8_t other[32];
+    memcpy(other, vec::VEC_KEY, 32);
+    other[0] ^= 1;
+    const vec::FrameCase &c = vec::FRAMES[vec::FRAMES_N - 1];
+    uint8_t out[512]; size_t n = 0;
+    ok(c.hops == 0 || !forward(other, c.frame, c.frame_len, out, sizeof(out), &n),
+       "wrong key cannot forward");
+
+    // A format-1 envelope is recognised, not silently treated as noise.
+    uint8_t legacy[16] = {LEGACY_CTRL_MESH};
+    ok(is_legacy_mesh(legacy, sizeof(legacy)), "format 1 recognised");
+    legacy[0] = LEGACY_CTRL_CLEAR;
+    ok(is_legacy_mesh(legacy, sizeof(legacy)), "format 1 clear recognised");
+    ok(!is_legacy_mesh(c.frame, c.frame_len), "format 2 is not legacy");
 }
 
 static void test_digest() {
@@ -194,7 +212,7 @@ int main() {
     test_nonce_and_unwrap();
     test_wrap_roundtrip();
     test_rejections();
-    test_hops_outside_aad();
+    test_hops_authenticated();
     test_digest();
     printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

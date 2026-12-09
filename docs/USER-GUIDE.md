@@ -592,7 +592,10 @@ dropped 84% of position reports.
 
 - Every frame is encrypted and authenticated with AES-CCM, under a key derived
   from the passphrase (PBKDF2, 200,000 rounds).
-- It adds 12 bytes per frame: an 8-byte header and a 4-byte tag.
+- It adds 13 bytes per frame: a 9-byte header and a 4-byte tag. The whole
+  header is authenticated, including the hop count, so nobody without the
+  passphrase can make a relayed frame look like it came straight from its
+  sender. A node that relays a frame re-encrypts it with one hop spent.
 - A frame that fails authentication is dropped, so nobody without the
   passphrase can read positions or put fake markers on your map.
 - Repeats of the same frame are recognised and dropped. The app remembers
@@ -600,11 +603,17 @@ dropped 84% of position reports.
 - Beyond that, each sender has its own replay window — the last 128 counter
   values, across 4 retired counter generations — so a frame recorded off the
   air and played back hours later is still refused.
+- Each sender's newest counter generation is also saved, so after the app
+  restarts it still refuses recordings from that sender's earlier
+  generations. Right after a restart, a recording from a sender's current
+  generation can get through once, until that sender's next real frame.
+- Frames in the older format (before December 2026) are not accepted. The
+  status line says another node uses an older radio frame format; update it.
 - Plain frames (see *Send FM unencrypted* in
   [section 3](#3-connecting-the-radio)) are remembered in a separate list from
   encrypted ones, so a stranger sending plain frames cannot push the record of
   real traffic out of memory.
-- Each passphrase allows a limited number of app starts — 256 — before the
+- Each passphrase allows a limited number of app starts — 65,536 — before the
   phone stops transmitting, because going further would start reusing the
   numbers that keep each frame's encryption unique. The count is kept per
   passphrase, so changing to a new one starts a fresh count and changing back
@@ -924,7 +933,8 @@ changes at once and nobody is left on the old settings
 | Meshtastic board stops after a settings change | The board restarted. Tick "always open with this app" in the USB prompt. |
 | *No ATAK* | ATAK server entry missing or wrong. It must be `127.0.0.1:7103`, TCP. |
 | *TRANSMIT STOPPED: counter space used up* | Each passphrase can only be used for a limited number of app starts before this phone refuses to send, because sending more would weaken the encryption. The phone still receives. Set a NEW passphrase (use *New passphrase*) on every phone. The same stop appears if the phone cannot save its counter, usually full storage. |
-| *Change the passphrase soon: transmit counter 240 of 256 used* | Early warning for the stop above. Set a NEW passphrase on every phone before the counter reaches 256. |
+| *Change the passphrase soon: transmit counter 64512 of 65536 used* | Early warning for the stop above. Set a NEW passphrase on every phone before the counter reaches 65,536. |
+| *Another node uses radio frame format 1, this one uses 2* | That node runs an app or tracker firmware from before December 2026. The two formats cannot talk to each other; update it. |
 | *COUNTER FILE WAS LOST* | The phone forgot how far it had counted, so it came back with a new node id. Other phones will list it as a new node. Change the passphrase soon. |
 | FM *Garbled* | Receive volume wrong. Follow the level readout. Too high is as bad as too low. |
 | FM *Silent* | Radio off, squelch closed, or cable unplugged. |

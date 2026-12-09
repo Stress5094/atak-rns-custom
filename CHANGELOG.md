@@ -12,6 +12,32 @@ list.
 
 ## Unreleased
 
+### Breaking
+
+- **Radio frame format 2. Phones and trackers on this release cannot talk to
+  older ones: update every phone and reflash every tracker together.** An
+  older peer is reported ("another node uses radio frame format 1"), not
+  mistaken for a wrong passphrase.
+  - The transmit counter is two bytes instead of one, so a passphrase allows
+    65,536 app starts instead of 256. Costs one byte per frame (about 1% of
+    airtime on LoRa and APRS, none on codec2).
+  - The hop count is now authenticated. A relay re-encrypts the frame with one
+    hop spent, so nobody without the passphrase can make a relayed frame look
+    like it came straight from its sender and plant a false neighbour.
+  - Trackers now save their transmit counter to flash. Before, every reboot
+    started again at 0 and reused the previous boot's encryption nonces. The
+    counter is stored with a random node id: on the first boot of this
+    firmware, and after a wipe, a tracker takes a new id (it shows up as a new
+    node once) instead of reusing a nonce. A tracker that runs out of counter
+    values takes a new id rather than stopping.
+  - Trackers now keep a replay window per sender, as phones already did, so
+    a recording played back after the 5-minute duplicate cache is refused.
+    Phones and trackers both save each sender's newest counter, so a restart
+    no longer reopens replay of that sender's earlier boots. Still open, and
+    documented: right after a restart, one recording from a sender's current
+    boot can get through; and a frame recorded in one place and played back
+    somewhere else is accepted once there.
+
 ### Added
 
 - **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can

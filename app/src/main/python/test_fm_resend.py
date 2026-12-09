@@ -360,7 +360,7 @@ class TestTheDigestFitsOnTheBeacon(unittest.TestCase):
 
     def test_the_budget_is_no_longer_the_binding_constraint(self):
         """Three tags used to consume it exactly. Now they are a sixth of it."""
-        self.assertEqual(self.budget(), 113)
+        self.assertEqual(self.budget(), 112)
         self.assertLess(len(self.beacon(self.tags(3))), self.budget() // 4)
 
     def test_the_heard_cap_is_now_a_choice_rather_than_a_ceiling(self):

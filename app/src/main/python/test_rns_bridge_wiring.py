@@ -93,7 +93,7 @@ FM_MAX_PAYLOAD = FM_MAX_PACKET - mesh.OVERHEAD
 # carries" against "what the position path needs" -- and their having differed is
 # the whole content of the change. If they diverge again the position path has
 # broken again, and this is where that shows.
-SA_CAPABLE_PAYLOAD = 113
+SA_CAPABLE_PAYLOAD = 112   # 113 before mesh frame format 2 added a byte
 
 
 def setUpModule():
@@ -4191,7 +4191,7 @@ class TestExhaustedMeshStopsTransmitting(unittest.TestCase):
         self._orig_logged = rns_bridge._tx_stopped_logged
         rns_bridge._tx_stopped_logged = None
         self.exhausted = mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1),
-                                   epoch=256)
+                                   epoch=mesh.EPOCH_SPACE)
         rns_bridge._mesh = self.exhausted
 
     def tearDown(self):
@@ -4216,7 +4216,7 @@ class TestExhaustedMeshStopsTransmitting(unittest.TestCase):
 
     def test_status_carries_the_counter_used(self):
         import json
-        self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], 256)
+        self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], mesh.EPOCH_SPACE)
         rns_bridge._mesh = mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1),
                                      epoch=241)
         self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], 241)

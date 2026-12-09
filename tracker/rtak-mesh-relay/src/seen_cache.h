@@ -15,7 +15,7 @@ static const size_t MAX_SEEN = 512;           // mesh.DEFAULT_MAX_SEEN
 
 struct FrameId {
     uint8_t origin[3];
-    uint8_t epoch;
+    uint16_t epoch;
     uint16_t seq;
 };
 bool frame_id_eq(const FrameId &a, const FrameId &b);

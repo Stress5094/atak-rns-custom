@@ -54,7 +54,8 @@ void message_shape(const uint8_t *frame, size_t len,
 }
 
 MeshRelay::MeshRelay()
-    : epoch_(0), seq_(0), beacon_seq_(0), ready_(false), policy_(0, 0),
+    : epoch_(0), tx_stopped_(false), persist_epoch_(0), seq_(0),
+      beacon_seq_(0), ready_(false), policy_(0, 0),
       last_beacon_s_(0.0), airtime_(0), jitter_(0) {
     memset(key_, 0, sizeof(key_));
     memset(origin_, 0, sizeof(origin_));
@@ -64,8 +65,11 @@ MeshRelay::MeshRelay()
 
 void MeshRelay::begin(const uint8_t key[KEY_BYTES],
                       const uint8_t origin[ORIGIN_LEN],
-                      const char *name, double now_s) {
+                      const char *name, double now_s, uint32_t epoch) {
     memcpy(key_, key, KEY_BYTES);
+    epoch_ = epoch;
+    seq_ = 0;
+    tx_stopped_ = epoch_ >= EPOCH_SPACE;
     memcpy(origin_, origin, ORIGIN_LEN);
     if (name) {
         strncpy(name_, name, sizeof(name_) - 1);
@@ -83,6 +87,12 @@ bool MeshRelay::on_frame(const uint8_t *payload, size_t len,
                          bool has_snr, double snr, double now_s,
                          Inbound *inbound) {
     if (!ready_) return false;
+    if (is_legacy_mesh(payload, len)) {
+        // A peer on frame format 1. Not noise: it needs updating, and saying
+        // so beats letting it look like a wrong passphrase.
+        stats_.legacy_frames++;
+        return false;
+    }
     if (!unwrap(key_, payload, len, inbound)) {
         // Noise, a foreign network and a forgery are indistinguishable here,
         // and the caller must not act on any of them.
@@ -105,8 +115,18 @@ bool MeshRelay::on_frame(const uint8_t *payload, size_t len,
         return false;
     }
 
+    // The replay window first, and only now that the tag verified. Behind the
+    // window or from an older epoch: dropped outright. Heard before: the
+    // same as a duplicate below.
+    const ReplayVerdict rv = replay_.check(inbound->origin, inbound->epoch,
+                                           inbound->seq);
+    if (rv == REPLAY_REJECT) {
+        stats_.replayed++;
+        return false;
+    }
+
     const uint32_t now_ms = (uint32_t)(now_s * 1000.0);
-    if (!seen_.check(id, now_ms)) {
+    if (!seen_.check(id, now_ms) || rv == REPLAY_DUPLICATE) {
         // Heard twice means it is already circulating, so a relay of ours
         // would add nothing.
         queue_.cancel(id);
@@ -139,7 +159,7 @@ bool MeshRelay::on_frame(const uint8_t *payload, size_t len,
     if (d.relay) {
         uint8_t fwd[MAX_FRAME + OVERHEAD];
         size_t fwd_len = 0;
-        if (forward(payload, len, fwd, sizeof(fwd), &fwd_len)) {
+        if (forward(key_, payload, len, fwd, sizeof(fwd), &fwd_len)) {
             // Scheduled, not sent: a nearer node's transmission arriving first
             // cancels this one, which is what stops a single radio cell
             // relaying the same frame once per node.
@@ -164,7 +184,9 @@ bool MeshRelay::build_beacon(double now_s, uint8_t *out, size_t cap,
     // HOPS_BEACON, and it is a floor the receiver re-enforces: flooding
     // beacons would make every node look adjacent to every other and destroy
     // the coverage test the entire budget depends on.
-    return wrap(key_, origin_, epoch_, next_seq(), HOPS_BEACON, inner,
+    uint16_t epoch, seq;
+    if (!next_frame_id(&epoch, &seq)) return false;
+    return wrap(key_, origin_, epoch, seq, HOPS_BEACON, inner,
                 inner_len, out, cap, len);
 }
 
@@ -196,7 +218,9 @@ bool MeshRelay::originate(const uint8_t *frame, size_t frame_len, double now_s,
     (void)now_s;
     if (!ready_ || !frame || !frame_len) return false;
     const uint8_t hops = hops_for(frame, frame_len);
-    return wrap(key_, origin_, epoch_, next_seq(), hops, frame, frame_len,
+    uint16_t epoch, seq;
+    if (!next_frame_id(&epoch, &seq)) return false;
+    return wrap(key_, origin_, epoch, seq, hops, frame, frame_len,
                 out, out_cap, out_len);
 }
 

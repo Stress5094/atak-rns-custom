@@ -3293,10 +3293,11 @@ class MainActivity : AppCompatActivity() {
                 "TRANSMITTING STOPPED: $txStopped. Set a NEW passphrase in " +
                     "Network settings (every phone needs it).",
                 COLOR_DOWN))
-        } else if (txUsed >= 240) {
+        } else if (txUsed >= status.optInt("tx_counter_warn_at", Int.MAX_VALUE)) {
+            val txLimit = status.optInt("tx_counter_limit", 0)
             localBox.addView(line(
-                "Change the passphrase soon: transmit counter $txUsed of 256 " +
-                    "used. The app stops transmitting at 256.",
+                "Change the passphrase soon: transmit counter $txUsed of $txLimit " +
+                    "used. The app stops transmitting at $txLimit.",
                 COLOR_WARN))
         }
         if (status.optBoolean("node_id_changed")) {
@@ -3615,7 +3616,15 @@ class MainActivity : AppCompatActivity() {
         if (wrongVersion > 0) {
             val peer = meshStats?.optInt("peer_version", 0) ?: 0
             val mine = meshStats?.optInt("version", 0) ?: 0
-            keyLine.text = "Another node is on protocol v$peer, this one is v$mine — update it"
+            val peerFormat = meshStats?.optInt("peer_frame_format", 0) ?: 0
+            val myFormat = meshStats?.optInt("frame_format", 0) ?: 0
+            keyLine.text = if (peerFormat > 0) {
+                // Same protocol version, older radio envelope: the version
+                // numbers alone would read "v15, this one is v15".
+                "Another node uses radio frame format $peerFormat, this one uses $myFormat — update it"
+            } else {
+                "Another node is on protocol v$peer, this one is v$mine — update it"
+            }
             keyLine.setTextColor(COLOR_DOWN)
             return
         }

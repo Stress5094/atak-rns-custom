@@ -1444,8 +1444,8 @@ def _build_mesh(passphrase):
     sequence counter, and the generation is what keeps (epoch, seq) -- and
     therefore the nonce -- from repeating something this node has already sent.
     The counter is tied to the key's fingerprint (see mesh.load_epoch): a new
-    key starts at 0, the same key keeps counting, and after 256 values under one
-    key the Mesh refuses to transmit until the passphrase is changed. The same
+    key starts at 0, the same key keeps counting, and after 65536 values under
+    one key the Mesh refuses to transmit until the passphrase is changed. The same
     refusal applies when the counter cannot be written; there is no random
     fallback.
     """
@@ -1475,9 +1475,13 @@ def _build_mesh(passphrase):
         RNS.log("[cot-bridge] " + mesh.STATUS_SPACE, RNS.LOG_ERROR)
     elif claim.exhausted == mesh.EXHAUSTED_PERSIST:
         RNS.log("[cot-bridge] " + mesh.STATUS_PERSIST, RNS.LOG_ERROR)
+    # Each peer's newest epoch under this key, kept on disk so a restart of
+    # this phone does not reopen replay of their older recordings.
+    replay = mesh.ReplayWindow(floors=mesh.PeerEpochStore(fp))
     m = mesh.Mesh(_NODE_ID, key, epoch=claim.counter,
                   on_epoch_change=lambda c: mesh.save_epoch(c, fp),
-                  exhausted=claim.exhausted, counter_reset=counter_reset)
+                  exhausted=claim.exhausted, counter_reset=counter_reset,
+                  replay=replay)
     m.accept_clear = _fm_clear
     return m
 
@@ -8187,9 +8191,12 @@ def get_status():
             # How long until an auto-erase fires, for the status screen.
             # Absent/null when both timers are off.
             "wipe": _wipe_status(),
-            # How much of this key's 256-value transmit counter is spent; the
+            # How much of this key's transmit counter (mesh.EPOCH_SPACE) is spent; the
             # status screen warns from mesh.COUNTER_WARN_AT.
             "tx_counter_used": _mesh.stats()["nonce_counter"] if _mesh is not None else 0,
+            # The limits travel with the count so the app never restates them.
+            "tx_counter_limit": mesh.EPOCH_SPACE,
+            "tx_counter_warn_at": mesh.COUNTER_WARN_AT,
             # Four characters the operator can compare across devices. Matching
             # is the only quick proof two nodes share a key, because a wrong
             # passphrase and a dead radio look identical from the outside.

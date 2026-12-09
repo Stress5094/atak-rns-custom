@@ -11,6 +11,8 @@
 #include "gnss_duty.h"
 #include "gnss_sleep.h"
 #include "key_cache.h"
+#include "node_identity.h"
+#include "replay_window.h"
 #include <string.h>
 
 // The bridge's shared broadcast namespace. PLAIN is unauthenticated and
@@ -52,8 +54,14 @@ extern uint32_t lora_bitrate;
 #define PROV_MR_METRIC_UNAUTH      6
 // 1-41 are taken in namespace 111; only ever add.
 #define PROV_MR_METRIC_CACHED     42
+#define PROV_MR_METRIC_REPLAYED   43
+#define PROV_MR_METRIC_LEGACY     44
+#define PROV_MR_METRIC_TX_STOPPED 45
+#define PROV_MR_METRIC_EPOCH      46
 #define PROV_NS_MESHRELAY_CACHE  112
 #define PROV_MR_CACHE_RECORD       1
+#define PROV_MR_IDENTITY_RECORD    2
+#define PROV_MR_PEER_FLOORS        3
 
 // Provisioned values, with the compile-time defaults as the fallback for a
 // node nobody has provisioned yet.
@@ -63,7 +71,8 @@ static bool g_enabled = true;
 static char g_fingerprint[5] = "----";
 // Tracker identity. The uid MUST be stable across reboots -- the receiver
 // keys a marker on it, so a new uid every boot churns every operator's map.
-// Derived from the device UID, same source as the mesh origin.
+// Derived from the mesh origin, which is stored with the transmit counter
+// (src/node_identity.h) and so survives every reboot; only a wipe changes it.
 static char g_callsign[24] = "RTAK-TRACKER";
 static char g_uid[32] = "";
 static int32_t g_cot_type = 1;        // TYPE_TABLE index: a-f-G-U-C (person)
@@ -78,6 +87,22 @@ static char g_origin_hex[7] = "------";
 static uint8_t g_key_cache[meshrelay::KEY_CACHE_BYTES];
 static size_t g_key_cache_len = 0;
 static bool g_key_from_cache = false;
+
+// This node's origin and transmit counter, one record (src/node_identity.h).
+// Loaded by the provisioning subsystem before meshrelay_setup(); rewritten
+// once per boot and once per 65536 frames.
+static uint8_t g_identity[meshrelay::IDENTITY_BYTES];
+static size_t g_identity_len = 0;
+static uint8_t g_origin[meshrelay::ORIGIN_LEN];
+
+// Each peer's newest epoch, so a reboot does not reopen replay of their
+// earlier boots (src/replay_window.h). Written at most every
+// FLOORS_SAVE_INTERVAL_MS, and only when a peer's epoch actually advanced.
+static uint8_t g_floors_rec[meshrelay::PEER_FLOORS_RECORD_MAX];
+static size_t g_floors_len = 0;
+static meshrelay::PeerFloors g_floors;
+static unsigned long g_floors_saved_ms = 0;
+static const unsigned long FLOORS_SAVE_INTERVAL_MS = 30000;
 
 // Evidence that the SNR plumbing is live. Without an observable counter the
 // change is unverifiable from outside, and a silently broken wire looks
@@ -940,6 +965,30 @@ void meshrelay_register_provisioning() {
               return true;
           },
           []() { return fbytes_t(g_key_cache, g_key_cache_len); })
+        // The origin and transmit counter. Not secret, but flagged the same
+        // way as the key cache for the same persistence reason. Losing it is
+        // safe by construction: the next boot takes a NEW origin.
+        .field_bytes("Identity", PROV_MR_IDENTITY_RECORD,
+                     FF_REBOOT_REQUIRED,
+                     fbytes_t(), meshrelay::IDENTITY_BYTES,
+          [](const Value& v) {
+              const fbytes_t& b = v.as_bytes();
+              g_identity_len =
+                  (b.size() == meshrelay::IDENTITY_BYTES) ? b.size() : 0;
+              if (g_identity_len > 0) memcpy(g_identity, b.data(), g_identity_len);
+              return true;
+          },
+          []() { return fbytes_t(g_identity, g_identity_len); })
+        .field_bytes("Peer Floors", PROV_MR_PEER_FLOORS,
+                     FF_REBOOT_REQUIRED,
+                     fbytes_t(), meshrelay::PEER_FLOORS_RECORD_MAX,
+          [](const Value& v) {
+              const fbytes_t& b = v.as_bytes();
+              g_floors_len = b.size() <= sizeof(g_floors_rec) ? b.size() : 0;
+              if (g_floors_len > 0) memcpy(g_floors_rec, b.data(), g_floors_len);
+              return true;
+          },
+          []() { return fbytes_t(g_floors_rec, g_floors_len); })
       .end();   // close "Mesh Relay Cache"
 
     // Read-only counterparts. The FINGERPRINT is the important one: it is how
@@ -962,6 +1011,16 @@ void meshrelay_register_provisioning() {
           []() { return (int)g_relay.stats().duplicates; })
         .metric_int("Unauthenticated", PROV_MR_METRIC_UNAUTH,
           []() { return (int)g_relay.stats().unauthenticated; })
+        .metric_int("Replays Refused", PROV_MR_METRIC_REPLAYED,
+          []() { return (int)g_relay.stats().replayed; })
+        // Non-zero means a peer still runs frame format 1 and must be
+        // updated: the two formats cannot hear each other.
+        .metric_int("Old-Format Frames", PROV_MR_METRIC_LEGACY,
+          []() { return (int)g_relay.stats().legacy_frames; })
+        .metric_bool("TX Stopped", PROV_MR_METRIC_TX_STOPPED,
+          []() { return g_relay.tx_stopped(); })
+        .metric_int("Transmit Epoch", PROV_MR_METRIC_EPOCH,
+          []() { return (int)g_relay.epoch(); })
         .metric_int("Positions Sent", 7, []() { return (int)g_positions_sent; })
         .metric_int("GNSS Satellites", 8, []() { return (int)g_nmea.fix().sats; })
         .metric_int("GNSS Fix Quality", 9, []() { return (int)g_nmea.fix().quality; })
@@ -1241,6 +1300,56 @@ static void meshrelay_store_key_cache(const uint8_t key[meshrelay::KEY_BYTES]) {
 }
 
 
+// Draft and commit one field of the cache namespace. True only when both
+// steps report success.
+static bool meshrelay_persist_cache_field(uint8_t field, const uint8_t *p,
+                                          size_t n) {
+    using namespace RNS::Provisioning;
+    auto& prov = Provisioner::instance();
+    const bool drafted = prov.field(PROV_NS_MESHRELAY_CACHE, field,
+                                    Value(fbytes_t(p, n)));
+    const bool committed = drafted && prov.commit(PROV_NS_MESHRELAY_CACHE);
+    return drafted && committed;
+}
+
+// A seq wrap moved to a new epoch mid-run. Persisted the same way as a boot
+// claim, so the next boot starts above it; false stops transmission.
+static bool meshrelay_persist_epoch(uint32_t epoch) {
+    meshrelay::identity_build(g_origin, epoch, g_identity);
+    g_identity_len = meshrelay::IDENTITY_BYTES;
+    const bool ok = meshrelay_persist_cache_field(
+        PROV_MR_IDENTITY_RECORD, g_identity, g_identity_len);
+    INFOF("[meshrelay] epoch %lu saved=%d", (unsigned long)epoch, (int)ok);
+    return ok;
+}
+
+static void meshrelay_random_bytes(uint8_t *out, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
+        out[i] = (uint8_t)(esp_random() & 0xFF);
+#else
+        out[i] = (uint8_t)random(0, 256);
+#endif
+    }
+}
+
+static void meshrelay_save_floors_if_due() {
+    if (!g_floors.dirty()) return;
+    const unsigned long now = millis();
+    if (g_floors_saved_ms && now - g_floors_saved_ms < FLOORS_SAVE_INTERVAL_MS)
+        return;
+    g_floors_len = g_floors.serialize(g_floors_rec, sizeof(g_floors_rec));
+    const bool ok = g_floors_len &&
+        meshrelay_persist_cache_field(PROV_MR_PEER_FLOORS, g_floors_rec,
+                                      g_floors_len);
+    g_floors_saved_ms = now ? now : 1;
+    // Cleared even on failure: retrying every loop pass would hammer a store
+    // that just refused. The next advance tries again.
+    g_floors.clear_dirty();
+    INFOF("[meshrelay] peer floors saved=%d (%u peers)", (int)ok,
+          (unsigned)g_floors.size());
+}
+
 void meshrelay_setup() {
     if (g_ready) return;
     if (!g_enabled) {
@@ -1272,15 +1381,51 @@ void meshrelay_setup() {
 
     // The mesh origin must be STABLE across reboots: it is this node's flood
     // identity and what every peer's duplicate cache and neighbour digest are
-    // keyed on. A fresh random value each boot would churn every peer's table.
+    // keyed on. It is stored WITH the transmit counter, and this boot claims
+    // the next counter value (src/node_identity.h). A missing record -- first
+    // boot on frame format 2, or a wipe -- gives a new random origin from 0,
+    // which is a fresh nonce space rather than a reused one.
+    uint8_t fresh[meshrelay::ORIGIN_LEN];
+    meshrelay_random_bytes(fresh, sizeof(fresh));
+    meshrelay::BootClaim claim;
+    meshrelay::identity_claim_boot(g_identity, g_identity_len, fresh, &claim);
+    memcpy(g_identity, claim.record, meshrelay::IDENTITY_BYTES);
+    g_identity_len = meshrelay::IDENTITY_BYTES;
+    const bool claim_saved = meshrelay_persist_cache_field(
+        PROV_MR_IDENTITY_RECORD, g_identity, g_identity_len);
+    static const char *const REASONS[] = {"continued", "new (no record)",
+                                          "new (counter used up)"};
+    INFOF("[meshrelay] identity %s, epoch %lu, saved=%d",
+          REASONS[claim.reason], (unsigned long)claim.counter,
+          (int)claim_saved);
+    // Not saved means the next boot could claim this epoch again, i.e. reuse
+    // its nonces. Receive and relay nothing of our own until it is fixed:
+    // EPOCH_SPACE is out of range, so the relay starts with transmit stopped.
+    const uint32_t epoch = claim_saved ? claim.counter : meshrelay::EPOCH_SPACE;
+    if (!claim_saved)
+        INFO("[meshrelay] TRANSMIT STOPPED: cannot save the transmit counter");
     uint8_t origin[meshrelay::ORIGIN_LEN];
-    memcpy(origin, device_uid + 3, meshrelay::ORIGIN_LEN);
+    memcpy(origin, claim.origin, meshrelay::ORIGIN_LEN);
+    memcpy(g_origin, origin, meshrelay::ORIGIN_LEN);
+
+    // Peer floors belong to one key; the fingerprint's two bytes say which.
+    uint8_t key_tag[2] = {0, 0};
+    for (int i = 0; i < 4; i++) {
+        const char ch = g_fingerprint[i];
+        const uint8_t v = (ch >= '0' && ch <= '9') ? ch - '0'
+                        : (ch >= 'a' && ch <= 'f') ? ch - 'a' + 10 : 0;
+        key_tag[i / 2] = (uint8_t)((key_tag[i / 2] << 4) | v);
+    }
+    g_floors.load(g_floors_rec, g_floors_len, key_tag);
+    INFOF("[meshrelay] %u peer floors loaded", (unsigned)g_floors.size());
+    g_relay.set_peer_floors(&g_floors);
+    g_relay.set_epoch_persist_fn(meshrelay_persist_epoch);
 
     g_relay.set_airtime_fn(meshrelay_airtime);
     g_relay.set_jitter_fn(meshrelay_jitter);
     meshrelay::node_id_hex(origin, g_origin_hex);
     if (!g_uid[0]) snprintf(g_uid, sizeof(g_uid), "RTAK-%s", g_origin_hex);
-    g_relay.begin(key, origin, g_node_name, meshrelay_now());
+    g_relay.begin(key, origin, g_node_name, meshrelay_now(), epoch);
 
     // One destination serves both directions, as rtak's bridge does:
     // RNS.Packet(_destination, sealed).send() sends on the same object the
@@ -1321,6 +1466,7 @@ void meshrelay_loop() {
     return;
 #else
     if (g_gnss_enabled) gnss_pump(meshrelay_now());
+    meshrelay_save_floors_if_due();
     uint8_t out[meshrelay::MAX_FRAME + meshrelay::OVERHEAD];
     size_t len = 0;
     if (!g_relay.poll(meshrelay_now(), out, sizeof(out), &len)) return;
