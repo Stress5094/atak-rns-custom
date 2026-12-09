@@ -607,6 +607,24 @@ object RadioLink {
         prefs(context).edit().putString(KEY_TRANSPORT, transport).apply()
     }
 
+    /** The transport and firmware exactly as stored, null where nothing was
+     *  ever saved -- unlike transport()/radioFirmware(), which fill in
+     *  defaults. The setup guide snapshots these so leaving it can put them
+     *  back as they were, absent included. */
+    fun rawTransport(context: Context): String? =
+        prefs(context).getString(KEY_TRANSPORT, null)
+
+    fun rawRadioFirmware(context: Context): String? =
+        prefs(context).getString(KEY_RADIO_FIRMWARE, null)
+
+    fun restoreStoredLink(context: Context, transport: String?, firmware: String?) {
+        val e = prefs(context).edit()
+        if (transport == null) e.remove(KEY_TRANSPORT) else e.putString(KEY_TRANSPORT, transport)
+        if (firmware == null) e.remove(KEY_RADIO_FIRMWARE)
+        else e.putString(KEY_RADIO_FIRMWARE, firmware)
+        e.apply()
+    }
+
     /** Remember the radio the operator picked. Null address clears the choice. */
     fun setBleDevice(context: Context, address: String?, name: String?) {
         prefs(context).edit()

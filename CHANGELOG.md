@@ -53,6 +53,10 @@ list.
   refused instead of wrapping.
 - **Tracker flasher:** `flash_web.py` refuses requests whose Host is not
   loopback (DNS rebinding) and compares its token in constant time.
+- **Android backup:** the PIN hash, trusted hosts, mesh passphrase, node id
+  and transmit counter are no longer included in cloud backup or
+  phone-to-phone transfer. A new phone needs its PIN and passphrase set
+  again; restoring them had given a second phone the first one's identity.
 - **Release workflow:** the signing job no longer runs `curl | sh` for uv.
   uv comes from `astral-sh/setup-uv` at a fixed version, every action in the
   three workflows is pinned to a commit, checkout no longer leaves a token in
@@ -173,6 +177,22 @@ list.
   timestamped, removed when the gateway stops, and greyed out when stale.
 - **Trackers stopped beaconing after 49.7 days of uptime** (the millisecond
   clock wrapped). The clock is now 64-bit.
+- **Setup guide.** Choosing a radio is a draft until Finish: tapping USB
+  then Bluetooth no longer leaves the phone on USB, tapping Bluetooth no
+  longer turns a Meshtastic setup into RNode, and Back or Skip keep what was
+  there before. A fresh install that picks USB is no longer told "No radio
+  chosen yet". Rotating the phone keeps the guide's progress, and a pairing
+  dialog after rotation no longer crashes the app. Leaving the guide after
+  cable pairing stops the bridge it started and shows the guide again next
+  time. The radio-screen node ID switch shows the saved setting instead of
+  turning it back on. The PIN step offers Retry instead of a new-PIN form when
+  it could not check for an existing PIN, so no lockout attempts are spent.
+  A permission is shown as Blocked only after a real permanent refusal, and
+  approximate location shows as "Approximate location only".
+- **FM radio profiles:** deleting the profile loaded in the dialog and then
+  saving no longer overwrites the active profile with the deleted one.
+- **Tracker flash screen:** the 2 MB built-in image is unpacked off the UI
+  thread, and rotating mid-flash keeps the progress, log and busy state.
 - **Garbled GPS sentences** (bad coordinates, dates or times) are refused
   instead of being converted, which could put a marker on the equator or hit
   undefined behaviour.

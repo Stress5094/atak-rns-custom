@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6-11 (android:fullBackupContent). See data_extraction_rules.xml
+     for why the whole files directory is excluded. -->
+<full-backup-content>
+    <exclude domain="file" path="." />
+</full-backup-content>

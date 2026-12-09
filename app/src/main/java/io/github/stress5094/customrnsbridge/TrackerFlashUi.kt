@@ -77,6 +77,25 @@ class TrackerFlashUi(private val act: MainActivity) {
          */
         @Volatile private var flashBusy = false
 
+        /**
+         * The run in progress, owned by the PROCESS rather than the view.
+         * MainActivity is rebuilt on rotation, and with it this class; a
+         * per-instance busy flag, log and progress bar made a two-minute
+         * flash look idle (buttons enabled, log empty) the moment the phone
+         * turned (review finding 23). The worker writes here, on the main
+         * thread, and whichever instance is current draws it.
+         */
+        private object Run {
+            val lines = ArrayList<String>()
+            var status = ""
+            var barVisible = false
+            var indeterminate = true
+            var progress = 0
+            var ui: java.lang.ref.WeakReference<TrackerFlashUi>? = null
+
+            fun redraw() { ui?.get()?.renderRun() }
+        }
+
         /** Espressif USB Serial/JTAG: the S3 in firmware AND in the ROM. */
         const val ESP_VENDOR_ID = 0x303A
         const val ESP_PRODUCT_ID = 0x1001
@@ -180,9 +199,10 @@ class TrackerFlashUi(private val act: MainActivity) {
     private lateinit var nodeNameInput: EditText
 
     private var chosen: File? = null
-    private var busy = false
+    private val busy: Boolean get() = flashBusy
     private var hasMeshKey = false
-    private val lines = ArrayList<String>()
+    // The bundled image is unpacked (about 2 MB) off the main thread.
+    private var imagesLoading = false
 
     // -- discovery ---------------------------------------------------------
 
@@ -331,9 +351,10 @@ class TrackerFlashUi(private val act: MainActivity) {
             // and the last, so this is a handful of lines over two minutes.
             Log.i(TAG, "writing $seq/$blocks blocks ($pct%)")
             main.post {
-                bar.isIndeterminate = false
-                bar.progress = pct
-                statusLine.text = "writing $seq/$blocks blocks ($pct%)"
+                Run.indeterminate = false
+                Run.progress = pct
+                Run.status = "writing $seq/$blocks blocks ($pct%)"
+                Run.redraw()
             }
         }
     }
@@ -470,11 +491,44 @@ class TrackerFlashUi(private val act: MainActivity) {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
         })
-        // Not refresh() here: pageVisible(true) does it on the first tap, and
-        // refresh() can unpack the bundled 2 MB image. Doing that during
-        // start-up would charge every launch for a feature that is off by
-        // default and hidden behind Advanced.
+        // Not refresh() here: pageVisible(true) does it on the first tap.
+        // Only a run that is already going (this page rebuilt mid-flash) is
+        // drawn now.
+        Run.ui = java.lang.ref.WeakReference(this)
+        if (flashBusy || Run.lines.isNotEmpty()) renderRun()
         return box
+    }
+
+    /** Draw the run state (Run) into this instance's views. */
+    private fun renderRun() {
+        if (!::logView.isInitialized) return
+        logView.text = Run.lines.joinToString("\n")
+        if (Run.status.isNotEmpty()) statusLine.text = Run.status
+        bar.visibility = if (Run.barVisible) View.VISIBLE else View.GONE
+        bar.isIndeterminate = Run.indeterminate
+        if (!Run.indeterminate) bar.progress = Run.progress
+        val keepOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (flashBusy) act.window.addFlags(keepOn) else act.window.clearFlags(keepOn)
+        refresh()
+    }
+
+    /** A run starts: clear the record and show it as under way. */
+    private fun beginRun(status: String) {
+        Run.lines.clear()
+        Run.status = status
+        Run.barVisible = true
+        Run.indeterminate = true
+        Run.progress = 0
+        renderRun()
+    }
+
+    /** A run ended; called on the main thread. */
+    private fun endRun(verdict: String, progress: Int?, keepBar: Boolean) {
+        Run.status = verdict
+        Run.indeterminate = false
+        if (progress != null) Run.progress = progress
+        Run.barVisible = keepBar
+        Run.redraw()
     }
 
     fun pageVisible(visible: Boolean) {
@@ -491,11 +545,13 @@ class TrackerFlashUi(private val act: MainActivity) {
         // later that shows on screen and leaves no trace.
         Log.i(TAG, m)
         main.post {
-            lines.add(m)
+            Run.lines.add(m)
             // The log is the record of what happened to the board; keep it
             // bounded but generous.
-            while (lines.size > 400) lines.removeAt(0)
-            logView.text = lines.joinToString("\n")
+            while (Run.lines.size > 400) Run.lines.removeAt(0)
+            Run.ui?.get()?.let { ui ->
+                if (ui::logView.isInitialized) ui.logView.text = Run.lines.joinToString("\n")
+            }
         }
     }
 
@@ -527,9 +583,22 @@ class TrackerFlashUi(private val act: MainActivity) {
             else -> "Board: ${Ui.usbName(devs[0].productName, devs[0].deviceName)}" +
                 "  (%04x:%04x)".format(devs[0].vendorId, devs[0].productId)
         }
-        if (chosen == null) chosen = candidates().firstOrNull()
+        if (chosen == null && !imagesLoading) {
+            // candidates() can unpack the 2 MB bundled image: never on the
+            // main thread (review finding 23).
+            imagesLoading = true
+            worker.execute {
+                val first = candidates().firstOrNull()
+                main.post {
+                    imagesLoading = false
+                    if (chosen == null) chosen = first
+                    if (::imageLine.isInitialized) refresh()
+                }
+            }
+        }
         val c = chosen
         imageLine.text = when {
+            c == null && imagesLoading -> "Preparing the built-in image…"
             c == null -> "No image chosen, and this build bundles none. Put a " +
                 ".bin in ${imageDir(act)?.absolutePath ?: "the app's files directory"} " +
                 "or press Choose image."
@@ -588,16 +657,9 @@ class TrackerFlashUi(private val act: MainActivity) {
     }
 
     private fun startFlash(img: File) {
-        if (busy || flashBusy) return
-        busy = true
+        if (flashBusy) return
         flashBusy = true
-        lines.clear()
-        logView.text = ""
-        bar.visibility = View.VISIBLE
-        bar.isIndeterminate = true
-        statusLine.text = "starting"
-        refresh()
-        act.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        beginRun("starting")
 
         // The radio bridge may be holding this very board open as a radio --
         // it is a real RNode, so it legitimately claims it. Stand it off for
@@ -627,19 +689,13 @@ class TrackerFlashUi(private val act: MainActivity) {
                 flashBusy = false
                 val ok = rc == 0
                 main.post {
-                    busy = false
-                    bar.isIndeterminate = false
-                    bar.progress = if (ok) 100 else bar.progress
                     val verdict = if (ok)
                         "done — verify with the board's own settings before trusting it"
                     else "FAILED — see the log"
                     // The outcome, so a trace says how a run ended and not
                     // merely what it was doing when the log was last read.
                     Log.i(TAG, "result rc=$rc: $verdict")
-                    statusLine.text = verdict
-                    act.window.clearFlags(
-                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    refresh()
+                    endRun(verdict, if (ok) 100 else null, keepBar = true)
                 }
             }
         }
@@ -730,18 +786,11 @@ class TrackerFlashUi(private val act: MainActivity) {
     }
 
     private fun runProvision(useCurrent: Boolean) {
-        if (busy || flashBusy) return
+        if (flashBusy) return
         val nodeName = nodeNameInput.text.toString().trim()
         val newKey = newKeyInput.text.toString().trim()
-        busy = true
         flashBusy = true
-        lines.clear()
-        logView.text = ""
-        bar.visibility = View.VISIBLE
-        bar.isIndeterminate = true
-        statusLine.text = "provisioning"
-        refresh()
-        act.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        beginRun("provisioning")
 
         // Same claim-release dance as flashing: the radio bridge may hold this
         // board open as a radio, and the provisioner needs the USB port.
@@ -770,17 +819,11 @@ class TrackerFlashUi(private val act: MainActivity) {
                 flashBusy = false
                 val ok = rc == 0
                 main.post {
-                    busy = false
-                    bar.isIndeterminate = false
-                    bar.visibility = View.GONE
                     val verdict = if (ok)
                         "provisioned — the log shows the key fingerprint matched"
                     else "FAILED — see the log"
                     Log.i(TAG, "result rc=$rc: $verdict")
-                    statusLine.text = verdict
-                    act.window.clearFlags(
-                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    refresh()
+                    endRun(verdict, null, keepBar = false)
                 }
             }
         }

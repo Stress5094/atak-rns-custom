@@ -19,6 +19,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
 
 /**
@@ -62,6 +65,22 @@ class BluetoothSetup(
     // true when there is no cable: the radio must already be in pairing mode
     // and the operator reads the code off its screen.
     private var manualPairing = false
+
+    init {
+        // The screen this runs on can be destroyed mid-pairing (rotation,
+        // Back). Cancel then: stop the scan, unregister the receivers and
+        // never show a dialog on a dead window, which crashed the app
+        // (review finding 10).
+        (activity as? LifecycleOwner)?.lifecycle?.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY) cancel()
+            })
+    }
+
+    private fun alive(): Boolean = !activity.isFinishing && !activity.isDestroyed
+
+    private fun MaterialAlertDialogBuilder.showIfAlive(): AlertDialog? =
+        if (alive()) show() else null
 
     fun start() {
         manualPairing = false
@@ -120,7 +139,7 @@ class BluetoothSetup(
             .setView(status)
             .setNegativeButton("Cancel") { _, _ -> cancel() }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     private fun say(text: String) = handler.post { if (::status.isInitialized) status.text = text }
@@ -275,7 +294,7 @@ class BluetoothSetup(
                 cancel()
             }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     /**
@@ -306,7 +325,7 @@ class BluetoothSetup(
             }
             .setNegativeButton("Cancel") { _, _ -> cancel() }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     @SuppressLint("MissingPermission")
@@ -407,12 +426,15 @@ class BluetoothSetup(
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("OK", null)
-            .show()
+            .showIfAlive()
     }
 
     private fun cancel() {
+        if (cancelled) return
         cancelled = true
         cleanup()
+        try { dialog?.dismiss() } catch (e: Exception) { }
+        dialog = null
     }
 
     private fun cleanup() {

@@ -556,16 +556,28 @@ class RadioLinkDialog(
             return
         }
         selectedProfileName = name
-        toneProfile = plan.toneProfile
-        customSpec = plan.customSpec
-        voxCable = plan.voxCable
-        selectTone(toneProfile)
-        voxCheck?.isChecked = voxCable
-        silentLeadInMs = plan.silentLeadInMs
-        preRollButtons.entries.forEach { (ms, b) -> b.isChecked = ms == silentLeadInMs }
-        showCustomState()
+        showFmPlan(plan.toneProfile, plan.customSpec, plan.voxCable, plan.silentLeadInMs)
         profileDeleteButton?.isEnabled = true
         Toast.makeText(activity, "Loaded profile: $name", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Put one FM plan into the dialog's fields and controls. */
+    private fun showFmPlan(tone: String, custom: String, vox: Boolean, leadInMs: Int) {
+        toneProfile = tone
+        customSpec = custom
+        voxCable = vox
+        selectTone(toneProfile)
+        voxCheck?.isChecked = voxCable
+        silentLeadInMs = leadInMs
+        preRollButtons.entries.forEach { (ms, b) -> b.isChecked = ms == silentLeadInMs }
+        showCustomState()
+    }
+
+    /** Back to the FM settings actually in use, e.g. after the profile that
+     * was loaded into the dialog has been deleted. */
+    private fun showLiveFmSettings() {
+        showFmPlan(RadioLink.fmToneProfile(activity), RadioLink.fmCustomSpec(activity),
+                   RadioLink.fmVoxCable(activity), RadioLink.fmSilentLeadInMs(activity))
     }
 
     private fun selectTone(name: String) {
@@ -710,7 +722,14 @@ class RadioLinkDialog(
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
                 RadioLink.deleteFmRadioProfile(activity, name)
-                if (selectedProfileName == name) selectedProfileName = null
+                if (selectedProfileName == name) {
+                    // The dialog is still showing the deleted profile's
+                    // settings. Left there, the next Save wrote them into the
+                    // ACTIVE profile (review finding 17). Show what is
+                    // actually in use instead.
+                    selectedProfileName = null
+                    showLiveFmSettings()
+                }
                 refreshProfileSpinner()
                 Toast.makeText(
                     activity, "Deleted profile: $name", Toast.LENGTH_SHORT).show()

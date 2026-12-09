@@ -340,6 +340,13 @@ settings — so other phones list it as a new node, and giving it the team
 passphrase back is *not* enough to put it on the air. Its radio has to be
 chosen again in [Radio link](#3-connecting-the-radio).
 
+**Moving to a new phone works the same way.** Android's cloud backup and
+phone-to-phone transfer do not carry the passphrase, PIN, trusted hosts, node
+id or transmit counter: restoring them onto a second phone would hand the
+secrets over and make two phones share one identity. On the new phone, set
+the PIN and the mesh passphrase again and choose the radio. Display and
+coverage settings do come across.
+
 **The clock.** Each timer counts seconds it has actually been running, charged
 as the larger of two readings: the phone's uptime clock (which keeps counting
 while the phone is asleep) and the wall clock (which covers the time the phone
