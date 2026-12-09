@@ -1118,6 +1118,17 @@ class TestOnlyThisModuleCrossesIntoRns(unittest.TestCase):
         self.assertIn("RNS.Interfaces.Interface", self._source("fm_link"))
 
 
+# THIS FILE TESTS THE CODEC2 PATH. The transmit default is now "auto", which
+# sends APRS first (fm_modem_select); these tests build a burst and decode it
+# at 8 kHz, where only codec2 is received. test_fm_link_aprs covers APRS.
+def setUpModule():
+    fm_link.set_modem_mode("codec2")
+
+
+def tearDownModule():
+    fm_link.set_modem_mode("auto")
+
+
 if __name__ == "__main__":
     unittest.main()
 

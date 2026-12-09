@@ -213,6 +213,11 @@ chaquopy {
             // version is pinned: the client talks to firmware, and an
             // unpinned upgrade is an unmeasured change to the protocol layer.
             install("meshtastic==2.7.11")
+            // The APRS modem (fm_aprs): its filters and tone envelopes, and
+            // the 48 kHz -> 8 kHz split that feeds codec2. Pinned to the
+            // version the aprs-modem-test fork ran on the phones (2026-12-06).
+            // Without it fm_link falls back to codec2 alone.
+            install("numpy==1.26.2")
         }
     }
     sourceSets {

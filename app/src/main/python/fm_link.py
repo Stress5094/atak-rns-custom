@@ -58,6 +58,7 @@ import fm_carrier
 import fm_config
 import fm_custom
 import fm_modem
+import fm_modem_select
 import fm_rx
 
 from RNS.Interfaces.Interface import Interface as RNSInterface
@@ -359,6 +360,11 @@ def audio_plan():
     cfg = config()
     return json.dumps({
         "sample_rate_hz": cfg.profile.sample_rate_hz,
+        # What AudioRecord opens at: 48 kHz when the APRS receiver runs (see
+        # RX_CAPTURE_HZ), and passed back to feed_audio() with every chunk.
+        # Transmit stays at sample_rate_hz for both modems.
+        "rx_sample_rate_hz": rx_capture_hz(),
+        "modem": _SELECT.mode,
         # "cm108" or "vox". The service keys GPIO for the first and plays into
         # a silent transmitter for the second, so getting this from the config
         # is what keeps the lead-in and the keying from disagreeing -- they are
@@ -503,7 +509,96 @@ def audio_alive(max_age_s=AUDIO_ALIVE_S, now=None):
     return last is not None and now - last <= max_age_s
 
 
-def build_tx_burst(native_lib_dir, payload):
+# ---------------------------------------------------------------------------
+# Which modem: APRS or codec2 (fm_modem_select decides, fm_aprs is the modem).
+#
+# numpy is imported lazily, through fm_aprs, and its absence is not fatal: a
+# build without it transmits and receives codec2 exactly as before, and the
+# status line says APRS is unavailable.
+# ---------------------------------------------------------------------------
+
+_SELECT = fm_modem_select.ModemSelect()
+
+# Payloads rns_bridge is RESENDING, by hash -> expiry. A resend goes out on
+# codec2 (fm_modem_select rule 1), and build_tx_burst only ever sees bytes, so
+# rns_bridge marks them before they are queued. Bounded by age, not size: the
+# mark only has to outlive the trip through the TX queue.
+_RESEND_MARKS = {}
+_RESEND_MARK_TTL_S = 120.0
+_MARK_LOCK = threading.Lock()
+
+
+def _aprs():
+    """fm_aprs, or None when numpy is missing from this build."""
+    try:
+        import fm_aprs
+        return fm_aprs
+    except ImportError:
+        return None
+
+
+def aprs_available():
+    return _aprs() is not None
+
+
+def set_modem_mode(mode):
+    """RadioLink.fmModem(): "auto", "codec2" or "aprs". Returns the mode in
+    force (unknown values become the default, see fm_modem_select)."""
+    _SELECT.set_mode(mode)
+    return _SELECT.mode
+
+
+def modem_mode():
+    return _SELECT.mode
+
+
+def modem_snapshot():
+    out = _SELECT.snapshot()
+    out["aprs_available"] = aprs_available()
+    return out
+
+
+def modem_line():
+    if not aprs_available():
+        return "Modem: codec2 only (APRS unavailable: numpy missing)"
+    return _SELECT.summary_line()
+
+
+def _payload_key(payload):
+    import hashlib
+    return hashlib.sha256(bytes(payload)).digest()[:8]
+
+
+def mark_resend(payload):
+    """rns_bridge: this exact payload is a resend, send it on codec2.
+
+    rns_bridge marks the UNSEALED frame when the resend is queued and moves
+    the mark to the sealed bytes when its transmit loop wraps it (and to the
+    clear bytes in FM clear mode), so the mark always names what reaches
+    build_tx_burst."""
+    now = time.monotonic()
+    with _MARK_LOCK:
+        for k in [k for k, exp in _RESEND_MARKS.items() if exp < now]:
+            del _RESEND_MARKS[k]
+        _RESEND_MARKS[_payload_key(payload)] = now + _RESEND_MARK_TTL_S
+
+
+def take_resend_mark(payload):
+    """True (once) if `payload` was marked as a resend."""
+    with _MARK_LOCK:
+        exp = _RESEND_MARKS.pop(_payload_key(payload), None)
+    return exp is not None and exp >= time.monotonic()
+
+
+def _choose_modem(payload):
+    resend = take_resend_mark(payload)
+    if not aprs_available():
+        _SELECT.sent[fm_modem_select.CODEC2] += 1
+        return fm_modem_select.CODEC2
+    return _SELECT.choose(resend=resend)
+
+
+def build_tx_burst(native_lib_dir, payload, callsign=""):
     """One payload -> raw PCM16LE mono samples for AudioTrack.
 
     Called from Kotlin once it has pulled one complete frame off the socket.
@@ -518,6 +613,9 @@ def build_tx_burst(native_lib_dir, payload):
     correct. Going through the buffer protocol here is zero-copy and genuinely
     unsigned.
 
+    `callsign` is RadioLink.fmCallsign(), the AX.25 source of an APRS burst
+    (NOCALL when blank or not a valid callsign). Unused for codec2.
+
     A MODEM PER BURST, deliberately, unlike the receive path's one persistent
     instance. There is no state to carry between bursts on this side -- each
     modulation is self-contained -- and a cached transmit handle would be a
@@ -527,6 +625,23 @@ def build_tx_burst(native_lib_dir, payload):
     payload = bytes(payload)
     cfg = config()
     _note_audio()
+    if len(payload) > cfg.capacity_bytes():
+        # The same refusal for both modems, BEFORE one is chosen. APRS could
+        # carry more, but the MTU is codec2's so that a message APRS can send
+        # can also be resent on codec2.
+        import fm_framing
+        raise fm_framing.FramingError(
+            "payload %d B exceeds this link's %d B capacity"
+            % (len(payload), cfg.capacity_bytes()))
+    if _choose_modem(payload) == fm_modem_select.APRS:
+        # At the link's own sample rate, so Kotlin's AudioTrack, key-up wait
+        # and pre-roll are the codec2 path's, unchanged. The preamble is at
+        # least the configured lead-in, which under VOX is what keys the radio.
+        aprs = _aprs()
+        return aprs.build_burst(
+            payload, cfg.profile.sample_rate_hz,
+            src=_aprs_source(callsign),
+            preamble_s=max(aprs.PREAMBLE_S, cfg.lead_in_s))
     with fm_modem.Codec2Fsk(cfg.profile, codename=cfg.codename) as modem:
         samples = fm_burst.build(modem, payload, cfg)
     return fm_burst.to_pcm16(samples)
@@ -543,6 +658,14 @@ def build_tx_burst(native_lib_dir, payload):
 # FmInterface because Kotlin's audio loop calls feed_audio() directly and
 # never touches the interface object.
 # ---------------------------------------------------------------------------
+
+def _aprs_source(callsign):
+    try:
+        import fm_callsign
+        return fm_callsign.normalize(callsign or "") or None
+    except Exception:
+        return None
+
 
 _RX = [None]
 _RX_LOCK = threading.Lock()
@@ -585,21 +708,109 @@ def reset_rx():
                 pass
 
 
-def feed_audio(native_lib_dir, pcm_bytes):
+# THE CAPTURE RATE FOR BOTH MODEMS AT ONCE. APRS needs the phone to capture
+# at the USB card's native 48 kHz (fm_aprs's docstring has the 8 kHz
+# distortion); codec2 and the tone sweep run at the profile's 8 kHz. So Kotlin
+# captures once, at RX_CAPTURE_HZ, and this module splits it: the APRS
+# receiver takes the 48 kHz samples, and codec2 gets them low-passed and
+# decimated by its own stateful filter.
+RX_CAPTURE_HZ = 48000
+_SPLIT = {"aprs": None, "down": None, "down_key": None}
+
+
+def rx_capture_hz():
+    """The rate Kotlin should open AudioRecord at: 48 kHz when the APRS
+    receiver can run and the profile rate divides it, else the profile rate
+    (the pre-APRS behaviour, codec2 alone)."""
+    rate = config().profile.sample_rate_hz
+    if aprs_available() and RX_CAPTURE_HZ % rate == 0:
+        return RX_CAPTURE_HZ
+    return rate
+
+
+def _split_capture(pcm_bytes, rate_hz):
+    """48 kHz PCM -> (8 kHz PCM for codec2, APRS content decoded)."""
+    import fm_aprs
+    import numpy as np
+    target = config().profile.sample_rate_hz
+    key = (rate_hz, target)
+    if _SPLIT["down_key"] != key:
+        factor = rate_hz // target
+        # Cut-off below the 4 kHz Nyquist of an 8 kHz codec2 stream, with the
+        # transition band (~0.8 kHz at 193 taps) ending before it; every codec2
+        # tone plan sits at or under 3 kHz.
+        _SPLIT["down"] = fm_aprs.Decimator(rate_hz, factor, 3400.0,
+                                           32 * factor + 1)
+        _SPLIT["down_key"] = key
+    x = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768.0
+    y = _SPLIT["down"](x)
+    pcm8 = np.clip(np.round(y * 32768.0), -32768, 32767).astype("<i2").tobytes()
+    # FENCED OFF FROM CODEC2: codec2 is the proven link, and a fault in the
+    # APRS receiver must cost APRS, not the chunk codec2 is about to decode.
+    content = []
+    try:
+        if _SPLIT["aprs"] is None:
+            _SPLIT["aprs"] = fm_aprs.AprsRx(rate_hz)
+        aprs_rx = _SPLIT["aprs"]
+        content = aprs_rx.feed(x)
+        verdicts = aprs_rx.pop_verdicts()
+    except Exception as e:
+        _SPLIT["aprs"] = None
+        verdicts = []
+        _log_once("aprs-rx", "[fm] APRS receive failed, rebuilding it: %r" % e)
+    for result, _start in verdicts:
+        _SELECT.note_verdict(result)
+        _log("[fm] APRS burst heard: %s" % result, notice=(result != "ok"))
+    return pcm8, content
+
+
+_LOGGED_ONCE = set()
+
+
+def _log(msg, notice=False):
+    try:
+        import RNS
+        RNS.log(msg, RNS.LOG_NOTICE if notice else RNS.LOG_DEBUG)
+    except Exception:
+        pass
+
+
+def _log_once(key, msg):
+    if key not in _LOGGED_ONCE:
+        _LOGGED_ONCE.add(key)
+        _log(msg, notice=True)
+
+
+def feed_audio(native_lib_dir, pcm_bytes, rate_hz=0):
     """Called from Kotlin's continuously-running AudioRecord loop.
 
     Returns zero or more decoded payloads, each already wrapped with
     pack_frame(), concatenated -- so Kotlin forwards the bytes verbatim to
     deliverFromLink() with no framing logic of its own on this side.
 
+    `rate_hz` is the rate AudioRecord was opened at (rx_capture_hz()). 0, or
+    the profile's own rate, is the codec2-only path, unchanged; 48 kHz runs
+    the APRS receiver as well, and its frames come back through the same
+    return value.
+
     Returning nothing is the NORMAL case: a chunk is milliseconds and a burst
     is seconds.
     """
     _note_audio()
+    pcm_bytes = bytes(pcm_bytes)
+    rate_hz = int(rate_hz or 0)
+    aprs_content = []
+    if rate_hz and rate_hz != config().profile.sample_rate_hz:
+        pcm_bytes, aprs_content = _split_capture(pcm_bytes, rate_hz)
     _tune_feed(pcm_bytes)
     with _FEED_LOCK:
         rx = _rx(native_lib_dir)
         out = b"".join(pack_frame(c) for c in rx.feed_pcm(pcm_bytes))
+        if aprs_content:
+            # Counted as decodes in the link's health, so "Hearing" and the
+            # delivered count mean the same thing whichever modem carried it.
+            rx.health.note_decoded(len(aprs_content))
+            out += b"".join(pack_frame(c) for c in aprs_content)
         _log_burst_verdicts(rx)
     return out
 
@@ -815,6 +1026,10 @@ def channel_busy(native_lib_dir):
     discriminator tap on this hardware sits at RMS 0.65-0.75 with zero
     traffic, so no threshold can discriminate. See fm_modem.Modem.has_sync.
     """
+    aprs_rx = _SPLIT["aprs"]
+    if aprs_rx is not None and aprs_rx.busy():
+        # fm_carrier listens for the codec2 tones and does not see Bell 202.
+        return True
     return _rx(native_lib_dir).channel_busy()
 
 
@@ -832,6 +1047,7 @@ def status_lines():
     one thing on the screen they can act on."""
     rx = _RX[0]
     lines = list(rx.summary_lines()) if rx is not None else []
+    lines.append(modem_line())
     lines.append(summary_line())
     lines.append(evidence_line())
     return lines

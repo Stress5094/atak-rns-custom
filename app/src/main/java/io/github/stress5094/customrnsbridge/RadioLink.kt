@@ -2,6 +2,7 @@ package io.github.stress5094.customrnsbridge
 
 import android.content.Context
 import android.content.Intent
+import org.json.JSONObject
 
 /**
  * How this phone reaches its radio: down a USB cable, or over Bluetooth.
@@ -102,6 +103,7 @@ object RadioLink {
     private const val KEY_FM_TX_GAIN = "fm_tx_gain"
     private const val KEY_FM_CALLSIGN = "fm_callsign"
     private const val KEY_FM_CLEAR = "fm_clear"
+    private const val KEY_FM_MODEM = "fm_modem"
     private const val KEY_FM_CALLSIGN_INTERVAL_MIN = "fm_callsign_interval_min"
     // The operator's own settings (fm_custom JSON), used when the profile is
     // PROFILE_CUSTOM. Kept even while a preset is selected, so switching to a
@@ -256,6 +258,162 @@ object RadioLink {
         prefs(context).edit().putString(KEY_FM_CUSTOM_SPEC, specJson).apply()
     }
 
+    // -- radio profiles -----------------------------------------------------
+    //
+    // A named snapshot of the FM modem plan: the tone placement, the custom
+    // settings and the cable's keying. The USB audio interface is anonymous --
+    // every Digirig reports the same vendor/product and no serial -- so the
+    // app cannot tell which radio is on the other end of the cable. The
+    // operator names the profile once and picks it when swapping radios; that
+    // is one tap instead of re-entering tones, rate, keying and lead-in.
+    //
+    // NOT A CLAIM THAT THE RADIO IS IDENTIFIED. The selected profile is a
+    // label plus a saved plan, exactly as honest as the operator's choice. The
+    // status screen's net code remains the only check that both ends agree.
+    private const val KEY_FM_RADIO_PROFILES = "fm_radio_profiles"
+    private const val KEY_FM_ACTIVE_RADIO = "fm_active_radio"
+    private const val KEY_FM_SILENT_LEAD_IN_MS = "fm_silent_lead_in_ms"
+    private const val RADIO_NAME_MAX = 40
+
+    data class FmRadioPlan(
+        val toneProfile: String,
+        val customSpec: String,
+        val voxCable: Boolean,
+        val silentLeadInMs: Int,
+    )
+
+    /** Every saved profile, name -> plan. Malformed storage reads as empty
+     * rather than stopping the dialog: a profile is a convenience, and a
+     * damaged one must not be able to hide the FM settings entirely. */
+    fun fmRadioProfiles(context: Context): Map<String, FmRadioPlan> {
+        val raw = prefs(context).getString(KEY_FM_RADIO_PROFILES, "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = linkedMapOf<String, FmRadioPlan>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val p = obj.optJSONObject(name) ?: continue
+                out[name] = FmRadioPlan(
+                    toneProfile = p.optString("tone_profile", TONE_PROFILE_DEFAULT),
+                    customSpec = p.optString("custom_spec", ""),
+                    voxCable = p.optBoolean("vox_cable", false),
+                    silentLeadInMs = p.optInt("silent_lead_in_ms", 0).coerceIn(0, 2000),
+                )
+            }
+            out
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun fmRadioProfileNames(context: Context): List<String> =
+        fmRadioProfiles(context).keys.sorted()
+
+    /** The profile the operator last chose, or "" for none. */
+    fun fmActiveRadio(context: Context): String =
+        prefs(context).getString(KEY_FM_ACTIVE_RADIO, "")?.trim().orEmpty()
+
+    fun setFmActiveRadio(context: Context, name: String) {
+        prefs(context).edit().putString(KEY_FM_ACTIVE_RADIO, name.trim()).apply()
+    }
+
+    /** Silent carrier time after key-up before the waveform. 0 for radios
+     * that do not need it; the Baofeng Mini needs about 1 s. Read per burst
+     * by FmAudioBridgeService, so a change does not need a restart. */
+    fun fmSilentLeadInMs(context: Context): Int =
+        prefs(context).getInt(KEY_FM_SILENT_LEAD_IN_MS, 0).coerceIn(0, 2000)
+
+    fun setFmSilentLeadInMs(context: Context, ms: Int) {
+        prefs(context).edit().putInt(
+            KEY_FM_SILENT_LEAD_IN_MS, ms.coerceIn(0, 2000)).apply()
+    }
+
+    /** Save `plan` under `name` and make it the active profile. Returns false
+     * for a blank name. An existing name is overwritten: the dialog asks the
+     * operator before it gets here. */
+    fun saveFmRadioPlan(
+        context: Context,
+        name: String,
+        toneProfile: String,
+        customSpec: String,
+        voxCable: Boolean,
+        silentLeadInMs: Int = 0,
+        activate: Boolean = true,
+    ): Boolean {
+        val clean = name.trim().take(RADIO_NAME_MAX)
+        if (clean.isEmpty()) return false
+        val plans = fmRadioProfiles(context).toMutableMap()
+        plans[clean] = FmRadioPlan(
+            toneProfile, customSpec, voxCable, silentLeadInMs.coerceIn(0, 2000))
+        writeFmRadioPlans(context, plans)
+        if (activate) setFmActiveRadio(context, clean)
+        return true
+    }
+
+    /** Snapshot the settings currently stored (what the bridge would use). */
+    fun saveCurrentFmRadioProfile(context: Context, name: String): Boolean =
+        saveFmRadioPlan(
+            context, name,
+            fmToneProfile(context), fmCustomSpec(context), fmVoxCable(context),
+            fmSilentLeadInMs(context))
+
+    /** Load a saved plan into the settings the bridge reads and mark it active.
+     * False when the name is gone -- the caller should refresh its list. */
+    fun applyFmRadioProfile(context: Context, name: String): Boolean {
+        val plan = fmRadioProfiles(context)[name] ?: return false
+        setFmToneProfile(context, plan.toneProfile)
+        setFmCustomSpec(context, plan.customSpec)
+        setFmVoxCable(context, plan.voxCable)
+        setFmSilentLeadInMs(context, plan.silentLeadInMs)
+        setFmActiveRadio(context, name)
+        return true
+    }
+
+    /** Apply the active profile at bridge start, so the saved plan wins over
+     * a preference edited outside the dialog. No-op when there is none. */
+    fun applyActiveFmRadioProfile(context: Context): Boolean {
+        val name = fmActiveRadio(context)
+        if (name.isBlank()) return false
+        val plan = fmRadioProfiles(context)[name] ?: return false
+        setFmToneProfile(context, plan.toneProfile)
+        setFmCustomSpec(context, plan.customSpec)
+        setFmVoxCable(context, plan.voxCable)
+        setFmSilentLeadInMs(context, plan.silentLeadInMs)
+        return true
+    }
+
+    /** Re-snapshot the active profile from the settings now stored. For a
+     * shared FM change: without it applyActiveFmRadioProfile would put the
+     * profile's old tones and pre-roll back at the next bridge start, and
+     * this phone would quietly leave the net it was just put on. */
+    fun syncActiveFmRadioProfile(context: Context) {
+        val name = fmActiveRadio(context)
+        if (name.isBlank() || name !in fmRadioProfiles(context)) return
+        saveCurrentFmRadioProfile(context, name)
+    }
+
+    fun deleteFmRadioProfile(context: Context, name: String) {
+        val plans = fmRadioProfiles(context).toMutableMap()
+        plans.remove(name)
+        writeFmRadioPlans(context, plans)
+        if (fmActiveRadio(context) == name) setFmActiveRadio(context, "")
+    }
+
+    private fun writeFmRadioPlans(context: Context, plans: Map<String, FmRadioPlan>) {
+        val obj = JSONObject()
+        for ((name, p) in plans) {
+            obj.put(name, JSONObject().apply {
+                put("tone_profile", p.toneProfile)
+                put("custom_spec", p.customSpec)
+                put("vox_cable", p.voxCable)
+                put("silent_lead_in_ms", p.silentLeadInMs)
+            })
+        }
+        prefs(context).edit().putString(KEY_FM_RADIO_PROFILES, obj.toString()).apply()
+    }
+
     /** Record the CURRENT FM profile and custom settings as the ones
      * running, so pendingRestart() does not ask for a restart. Only for a
      * change the bridge has already applied live -- a shared FM setting
@@ -285,6 +443,21 @@ object RadioLink {
     fun setFmVoxCable(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FM_VOX_CABLE, enabled).apply()
     }
+
+    /** What the RUNNING bridge is actually using, as opposed to what is
+     * stored. The dialog compares against these so a change made while the
+     * bridge runs still asks for the restart it needs; RadioLinkDialog's
+     * pendingRestart() uses the same three keys. */
+    fun activeFmToneProfile(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_FM_TONE_PROFILE, fmToneProfile(context))
+            ?: fmToneProfile(context)
+
+    fun activeFmVoxCable(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ACTIVE_FM_VOX_CABLE, fmVoxCable(context))
+
+    fun activeFmCustomSpec(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_FM_CUSTOM_SPEC, fmCustomSpec(context))
+            ?: fmCustomSpec(context)
 
     /** TEST MODE: FM receives but never transmits. Every outgoing burst is
      * dropped just before the radio would key (see FmAudioBridgeService), so
@@ -326,6 +499,26 @@ object RadioLink {
 
     fun setFmClear(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FM_CLEAR, enabled).apply()
+    }
+
+    const val FM_MODEM_AUTO = "auto"
+    const val FM_MODEM_CODEC2 = "codec2"
+    const val FM_MODEM_APRS = "aprs"
+    val FM_MODEMS = listOf(FM_MODEM_AUTO, FM_MODEM_CODEC2, FM_MODEM_APRS)
+
+    /** Which modem this node TRANSMITS FM on (fm_modem_select): "auto" sends
+     * APRS while it is getting through and falls back to codec2, "codec2"
+     * and "aprs" pin one. Receiving always decodes both, so unlike the tone
+     * plan this does not have to match across the net. Applied live through
+     * set_fm_modem, no restart. */
+    fun fmModem(context: Context): String =
+        prefs(context).getString(KEY_FM_MODEM, FM_MODEM_AUTO)
+            ?.takeIf { it in FM_MODEMS } ?: FM_MODEM_AUTO
+
+    fun setFmModem(context: Context, mode: String) {
+        prefs(context).edit()
+            .putString(KEY_FM_MODEM, if (mode in FM_MODEMS) mode else FM_MODEM_AUTO)
+            .apply()
     }
 
     /** Minutes between station IDs. Default 10, the US amateur (Part 97)

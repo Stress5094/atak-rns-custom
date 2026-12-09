@@ -70,6 +70,10 @@ class TestTheSweep(unittest.TestCase):
                          2 * len(fm_tune.sweep_samples()))
 
 
+# The pre-roll probe and its gap come before the lead.
+PRE = fm_tune.PROBE_S + fm_tune.PROBE_GAP_S
+
+
 class TestTheAnalysis(unittest.TestCase):
 
     def test_a_clean_sweep_is_found_flat_at_the_right_moment(self):
@@ -77,15 +81,21 @@ class TestTheAnalysis(unittest.TestCase):
         m = fm_tune.analyse([0.0] * pad + fm_tune.sweep_samples() + [0.0] * pad)
         self.assertGreater(m["score"], 0.95)
         # Resolution is one 20 ms block.
-        self.assertAlmostEqual(m["offset_s"], pad / 8000.0 + fm_tune.LEAD_S, delta=0.03)
+        self.assertAlmostEqual(m["offset_s"], pad / 8000.0 + PRE + fm_tune.LEAD_S, delta=0.03)
         self.assertEqual(m["band_hz"], [300, 3500])
         self.assertEqual(m["tilt_db_per_khz"], 0.0)
 
     def test_a_narrow_path_finds_its_edges(self):
         m = fm_tune.analyse(shaped(lo=1100, hi=2600))
-        self.assertAlmostEqual(m["offset_s"], 1.37 + fm_tune.LEAD_S, delta=0.03)
-        # 6 dB per 100 Hz outside the band, so the -6 dB edge is one step out.
-        self.assertEqual(m["band_hz"], [1000, 2700])
+        # 1.37 s puts the sweep half-way through a 20 ms block, so the
+        # search lands 1.5 blocks either side depending on the noise (both
+        # ways seen over 12 seeds, before and after the probe was added).
+        self.assertAlmostEqual(m["offset_s"], 1.37 + PRE + fm_tune.LEAD_S, delta=0.031)
+        # 6 dB per 100 Hz outside the band puts 1000 Hz EXACTLY on the 6 dB
+        # bar, so noise decides whether it counts (about half of 12 seeds
+        # each way). 900 Hz is 12 dB down and must not.
+        self.assertIn(m["band_hz"][0], (1000, 1100))
+        self.assertEqual(m["band_hz"][1], 2700)
 
     def test_a_tilt_is_measured_with_its_sign(self):
         m = fm_tune.analyse(shaped(lo=300, hi=3500, tilt_db_per_khz=-4.0))
@@ -139,10 +149,68 @@ class TestTheRecommendation(unittest.TestCase):
         self.assertFalse(cands[0]["unproven"], cands[0])
         self.assertLessEqual(sum(c["unproven"] for c in cands), 1)
 
-    def test_proven_ones_are_shortest_burst_first(self):
-        proven = [c for c in self.r["candidates"] if not c["unproven"]]
-        self.assertEqual([c["burst_s"] for c in proven],
-                         sorted(c["burst_s"] for c in proven))
+    def test_the_first_is_the_best_balance(self):
+        first = self.r["candidates"][0]
+        self.assertEqual(first["roles"][0], fm_tune.ROLE_BALANCE)
+        self.assertFalse(first["unproven"])
+        proven = [c for c in fm_tune.recommend(self.m, limit=50)["candidates"]
+                  if not c["unproven"]]
+        self.assertEqual(fm_tune._rank_key(first),
+                         min(fm_tune._rank_key(c) for c in proven))
+
+    def test_every_role_is_given_once(self):
+        cands = self.r["candidates"]
+        roles = [r for c in cands for r in c["roles"]]
+        for role in (fm_tune.ROLE_BALANCE, fm_tune.ROLE_RELIABLE, fm_tune.ROLE_FASTEST):
+            self.assertEqual(roles.count(role), 1, role)
+        for c in cands:
+            self.assertEqual(len(c["roles"]), len(set(c["roles"])), c["roles"])
+
+    def test_fastest_is_the_shortest_burst_offered(self):
+        everything = fm_tune.recommend(self.m, limit=50)["candidates"]
+        fastest = [c for c in self.r["candidates"]
+                   if fm_tune.ROLE_FASTEST in c["roles"]][0]
+        self.assertEqual(fastest["burst_s"], min(c["burst_s"] for c in everything))
+
+    def test_most_reliable_is_four_tone_evenest_and_no_slower_than_a_preset(self):
+        rel = [c for c in self.r["candidates"]
+               if fm_tune.ROLE_RELIABLE in c["roles"]][0]
+        self.assertEqual(rel["spec"]["tones"], 4)
+        self.assertFalse(rel["unproven"])
+        self.assertLessEqual(rel["burst_s"], fm_tune._slowest_preset_burst_s() + 0.005)
+        step = fm_tune.RELIABLE_STEP_DB
+        for c in fm_tune.recommend(self.m, limit=50)["candidates"]:
+            if (c["spec"]["tones"] == 4 and not c["unproven"]
+                    and c["burst_s"] <= fm_tune._slowest_preset_burst_s() + 0.005):
+                self.assertLessEqual(round(rel["spread_db"] / step),
+                                     round(c["spread_db"] / step), c)
+
+    def test_candidates_are_numbered_labelled_and_each_says_why(self):
+        cands = self.r["candidates"]
+        self.assertEqual([c["rank"] for c in cands], list(range(1, len(cands) + 1)))
+        self.assertTrue(cands[0]["why"].startswith("Recommended"))
+        for c in cands:
+            self.assertTrue(c["why"])
+            self.assertEqual(c["label"], " · ".join(c["roles"]))
+
+    def test_on_the_baofeng_leg_each_role_goes_where_the_air_says(self):
+        # The Baofeng phone->laptop leg, 2026-12-06: 4T-1350/500 is faster but
+        # 3.4 dB uneven; 4T-1700/400 (2.7 dB) is what decoded 3/3 on the air.
+        # The measured points of that leg, copied from
+        # results/2026-12-06_baofeng_passband/atob_points.json.
+        levels = {300: -25.8, 400: -22.3, 500: -21.0, 600: -18.3, 700: -15.5, 800: -11.4, 900: -9.8, 1000: -9.4, 1100: -7.8, 1200: -7.0, 1300: -5.0, 1400: -4.8, 1500: -4.0, 1600: -3.4, 1700: -3.1, 1800: -2.9, 1900: -1.0, 2000: 0.0, 2100: -0.4, 2200: -0.2, 2300: -1.1, 2400: -1.9, 2500: -1.5, 2600: -1.8, 2700: -2.3, 2800: -2.7, 2900: -2.9, 3000: -2.9, 3100: -10.5, 3200: -22.1, 3300: -29.3, 3400: -40.7, 3500: -43.0}
+        purity = {300: 0.25, 400: 0.35, 500: 0.41, 600: 0.51, 700: 0.51, 800: 0.62, 900: 0.63, 1000: 0.64, 1100: 0.60, 1200: 0.63, 1300: 0.68, 1400: 0.69, 1500: 0.70, 1600: 0.70, 1700: 0.70, 1800: 0.99, 1900: 0.77, 2000: 0.78, 2100: 0.81, 2200: 0.80, 2300: 0.73, 2400: 0.69, 2500: 0.66, 2600: 0.71, 2700: 0.69, 2800: 0.67, 2900: 0.65, 3000: 0.83, 3100: 0.49, 3200: 0.04, 3300: 0.01, 3400: 0.00, 3500: 0.00}
+        pts = [{"hz": h, "level_db": levels[h], "purity": purity[h]}
+               for h in sorted(levels)]
+        band = fm_tune._band(pts)
+        self.assertEqual(band, [1300, 3000])
+        r = fm_tune.recommend({"points": pts, "band_hz": band})
+        by_role = {role: c["net_code"] for c in r["candidates"] for role in c["roles"]}
+        # The even plan that decoded 3/3 on the air is the recommendation; the
+        # faster 500 Bd plan, 3.4 dB uneven, is offered as Fastest, not first.
+        self.assertEqual(by_role[fm_tune.ROLE_BALANCE], "4T-1700/400-400Bd-H1024.2048")
+        self.assertEqual(by_role[fm_tune.ROLE_FASTEST], "4T-1350/500-500Bd-H1024.2048")
+        self.assertTrue(by_role[fm_tune.ROLE_RELIABLE].startswith("4T-"))
 
     def test_every_offered_placement_clears_the_spread_bar(self):
         for c in self.r["candidates"]:
@@ -152,13 +220,12 @@ class TestTheRecommendation(unittest.TestCase):
         ctl = self.r["control"]
         self.assertIn(ctl["preset"], fm_config.PROFILES)
 
-    def test_the_two_tone_1000_bd_result_is_cited_where_it_appears(self):
+    def test_the_two_tone_1000_bd_setting_is_never_offered(self):
+        # Measured AGAINST on the air (20/42 vs Fast's 39/42, 2026-10-12).
         m = fm_tune.analyse(fm_tune.sweep_samples())
-        found = []
         for c in fm_tune.recommend(m, limit=50)["candidates"]:
-            if c["spec"]["tones"] == 2 and c["spec"]["symbol_rate_bd"] == 1000:
-                found.append(c)
-                self.assertTrue(any("20/42" in n for n in c["notes"]))
+            self.assertFalse(c["spec"]["tones"] == 2
+                             and c["spec"]["symbol_rate_bd"] == 1000, c)
 
     def test_vox_keying_marks_rates_above_the_k1pro_ceiling(self):
         r = fm_tune.recommend(self.m, keying=fm_config.KEYING_VOX, limit=50)

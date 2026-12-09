@@ -3219,6 +3219,7 @@ def _transmit_sealed(sealed, link=None):
                 RNS.log("[cot-bridge] FM clear mode: frame did not decrypt under "
                         "this key; not sending it", RNS.LOG_WARNING)
                 return False
+            _carry_resend_mark(sealed, clear)
             sealed = clear
         return bool(send and send(sealed))
     if target == LINK_LORA and _radio_firmware == RADIO_MESHTASTIC:
@@ -3228,6 +3229,27 @@ def _transmit_sealed(sealed, link=None):
         send = getattr(_lora_iface, "process_outgoing", None)
         return bool(send and send(sealed))
     return RNS.Packet(_destination, sealed).send()
+
+
+def _enqueue_fm_resend(packets):
+    """Queue an fm_resend attempt (2 onwards) for FM, marked so it goes out on
+    codec2 rather than APRS -- see fm_modem_select's rule 1. The mark is on
+    the unsealed frame; the transmit loop moves it to the sealed bytes."""
+    for frame in packets:
+        try:
+            fm_link.mark_resend(frame)
+        except Exception:
+            pass
+    _enqueue(packets, link=LINK_FM)
+
+
+def _carry_resend_mark(before, after):
+    """`before` became `after` (sealed, or stripped to clear): move the mark."""
+    try:
+        if fm_link.take_resend_mark(before):
+            fm_link.mark_resend(after)
+    except Exception:
+        pass
 
 
 def _compute_max_packet():
@@ -4456,7 +4478,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_NOTICE,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             # Same tick, same backpressure check, separate schedule -- see
             # _fm_position_resend's own comment for why this one is a different
@@ -4472,7 +4494,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_DEBUG,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             # Same tick, same backpressure check, a THIRD schedule -- see
             # _fm_keyframe_resend's own comment for why a keyframe gets more
@@ -4488,7 +4510,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_NOTICE,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             with _reliable_lock:
                 retries, gave_up = _reliable_tx.tick()
@@ -6850,6 +6872,29 @@ def set_fm_clear(enabled):
     return _fm_clear
 
 
+def set_fm_modem(mode):
+    """RadioLink.fmModem(): which modem this node TRANSMITS on -- "auto"
+    (APRS, falling back to codec2), "codec2" or "aprs". Kotlin entry point,
+    called at startup; takes effect on the next burst. Receiving always
+    decodes both, so this is per node, not per net (see fm_modem_select).
+    MUST NOT RAISE."""
+    try:
+        mode = fm_link.set_modem_mode(mode)
+        RNS.log("[cot-bridge] FM modem: %s" % fm_link.modem_line(),
+                RNS.LOG_NOTICE)
+        return mode
+    except Exception as e:
+        RNS.log("[cot-bridge] FM modem setting not applied: %s" % e,
+                RNS.LOG_ERROR)
+        return ""
+
+
+def fm_test_modem(mode):
+    """Bench: switch the transmit modem live (not persistent), e.g.
+    `am broadcast -a <pkg>.FM_TEST --es cmd modem --es mode aprs`."""
+    return set_fm_modem(mode)
+
+
 # ---------------------------------------------------------------------------
 # Auto-erase (security): wipe every setting and key on a timer.
 #
@@ -7788,8 +7833,10 @@ def _rns_tx_loop():
                 # relayed rather than suppressed as a duplicate, while its
                 # msg_id (inside the envelope) stays the same message.
                 if not out.sealed:
+                    unsealed = frame
                     try:
                         frame = _mesh.wrap(frame, _hops_for(frame))
+                        _carry_resend_mark(unsealed, frame)
                     except mesh.MeshError as e:
                         _note_tx_stopped(e)
                         continue

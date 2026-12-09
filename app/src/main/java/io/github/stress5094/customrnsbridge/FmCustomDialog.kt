@@ -136,12 +136,14 @@ class FmCustomDialog(
             // and offers settings that fit; picking one lands here, where its
             // warnings still show and it still needs Save.
             setOnClickListener {
-                FmTuneDialog(activity) { specJson ->
+                FmTuneDialog(activity, onUse = { specJson, _ ->
                     spec = JSONObject(specJson)
                     loadChoices()
                     fillRateSpinner()
                     refresh()
-                }.show()
+                    Toast.makeText(activity, "Copied into the editor. Review, then " +
+                        "Use these and Save.", Toast.LENGTH_LONG).show()
+                }).show()
             }
         })
 

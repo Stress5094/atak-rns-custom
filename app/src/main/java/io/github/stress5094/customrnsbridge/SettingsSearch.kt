@@ -130,6 +130,11 @@ object SettingsSearch {
             "callsign station id morse licence license transmit identify", ACTION_RADIO_LINK,
         ),
         Hit(
+            "radio.fm_modem", "FM modem (APRS / codec2)", "Status → Radio link",
+            "Send FM as fast APRS, falling back to codec2 when the signal is weak.",
+            "fm modem aprs codec2 bell 202 afsk fallback speed fast weak signal", ACTION_RADIO_LINK,
+        ),
+        Hit(
             "radio.fm_clear", "Send FM unencrypted", "Status → Radio link",
             "Send FM traffic as plain text; LoRa stays encrypted.",
             "fm unencrypted clear plain text encryption secure", ACTION_RADIO_LINK,

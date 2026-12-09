@@ -14,6 +14,49 @@ list.
 
 ### Added
 
+- **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can
+  now go out as APRS (Bell 202 AFSK, AX.25 UI frames to `RTAK`, no digipeater
+  path) carrying the same encrypted mesh frames codec2 carries. A full 125 B
+  frame is 1.3 s on air against codec2's 2.95 s; a position report is about
+  4x faster. Every phone decodes both modems at once, so the new **FM modem**
+  setting (Auto / codec2 only / APRS only) is per phone, not per net. In Auto,
+  first copies go out on APRS and resends on codec2; a phone that hears APRS
+  preambles from its peers whose frames do not decode (two, and at least half
+  of the APRS it heard in 10 minutes) switches to codec2, and tries APRS again
+  after 10 minutes without a failure or after three clean APRS frames. The
+  receiver is RadioFoundry's twist-tolerant decoder (MIT), made streaming.
+  The FM capture now runs at 48 kHz (UNPROCESSED source, MIC as fallback) and
+  is split in software for the two modems. Adds numpy 1.26.2 to the app.
+  **Not yet measured on the air:** codec2 through the 48 kHz capture, APRS
+  sent at 8 kHz, and where the fallback trips on real radios.
+- **Radio profiles.** The FM settings can save the modem plan (tone placement,
+  custom tones/rate, and VOX keying) under a radio name, and the “Radio
+  profile” picker loads it again when swapping radios. The USB audio interface
+  has no serial number, so this is a named choice rather than an automatic
+  detection; the Status tab’s net code remains the check that both ends match.
+- **Measure this radio.** The existing tone sweep is now reachable from the
+  radio profile section, and its recommended plan can be saved straight into a
+  named profile instead of only being copied into the custom editor.
+- **Per-radio silent pre-roll, measured.** A radio profile holds a silent
+  carrier period after key-up. The tone sweep now starts with a 1 s probe;
+  how much of it arrives and when its level settles recommends the value, and
+  “Save as radio profile” stores it. Measured 0.5 s on the Baofeng Mini
+  (probe lost 0.4 s), where no pre-roll was 0/3 codec2 frames; 0.5 s decoded
+  the beacons on the second phone. Default off; use the same value on both
+  ends.
+- **The pre-roll travels with shared settings.** The FM group of a settings QR
+  code or WiFi share now carries the silent pre-roll, so every phone on the net
+  uses the same value. A phone on an older build refuses a bundle that
+  carries it and asks for an update. Accepting a shared FM change also updates
+  the active radio profile, so the next app start no longer puts the
+  profile's old tones and pre-roll back.
+- **Recommendations say what each is for.** “Measure this radio” labels its
+  suggestions **Best balance** (#1, the recommendation: the shortest burst
+  whose tones arrive within 3 dB), **Most reliable** (the evenest four-tone
+  plan, no slower than the slowest preset) and **Fastest** (the shortest
+  burst that fits, labelled if its rate is untested). One setting can carry
+  more than one label, and each has a line on what it costs against #1. The
+  two-tone 1000 Bd setting, which lost on the air, is no longer offered.
 - **Search settings.** The magnifier in the top bar opens a search box in the
   shape of Word's Navigation pane: type a word and every matching setting is
   listed with where it lives. Tapping a result opens that setting's dialog, or
@@ -71,6 +114,11 @@ list.
 
 ### Changed
 
+- **FM transmit now uses the media audio route.** Data bursts, the Morse
+  station ID and the measurement sweep are played as media with
+  transient-exclusive focus; the media volume is raised for the burst and put
+  back afterwards. The voice-call route delivered no audio to the USB sound
+  card on the OnePlus bench phone, while media did.
 - The console's **Add this server on a phone** field now starts with this
   machine's address on its default network, so a stale or mistyped IP is no
   longer the first thing to fix. The field is still editable for another
