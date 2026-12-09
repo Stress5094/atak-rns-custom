@@ -1212,7 +1212,7 @@ _NODE_ID_WAS_FRESH = _node_id_fresh
 # One node id per line, ignoring blanks and `#` comments:
 #
 #     adb shell run-as io.github.stress5094.customrnsbridge.debug \
-#         sh -c 'echo a1b2c3 > files/../.atakrns_deaf_to'
+#         sh -c 'echo a1b2c3 > files/.atakrns_deaf_to'
 #
 # See "Testing multi-hop on one desk" in the README.
 # ---------------------------------------------------------------------------
