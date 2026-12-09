@@ -216,6 +216,21 @@ The tab you use day to day.
 
 <img src="images/status.png" width="300" alt="The Status tab: health pills, link buttons, tiles, the Network key line and the buttons">
 
+- **The verdict:** at the very top, one coloured line says whether this phone
+  is working, for example *You're connected* (green), *Ready* (grey, nobody in
+  range yet), *Can't read your team* (amber) or *Not connected* (red). When
+  something is wrong a card under it gives the steps and a button for the
+  most likely fix. It looks at the most blocking problem first, in this order:
+  stopped sending, no radio, another node needing an update, no team key, a
+  key that does not match, ATAK not connected. Everything below it is the
+  detail behind that line.
+  - *Not connected*: plug in the radio, or use Bluetooth instead.
+  - *Radio needs USB access*: **Allow USB access** asks Android again, in case
+    the first prompt was dismissed.
+  - *Can't read your team*: compare the key fingerprint with a teammate, then
+    **Scan team QR** or **Type a passphrase**.
+  - *Not sending*: the transmit counter for this key is used up (set a new
+    passphrase on every phone) or could not be saved (free some storage).
 - **Identity:** this node's id. The radio's name appears when connected over
   Bluetooth.
 - **Network key line:** for example `Network key 63f9 · Short Slow · 915.000

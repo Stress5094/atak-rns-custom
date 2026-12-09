@@ -102,6 +102,20 @@ class UsbSerialBridgeService : RadioBridgeService() {
             }
         }
 
+        /**
+         * Ask Android, now, for permission to use the attached radio. For the
+         * Status tab's "Allow USB access" button: the service asks on its own
+         * when a radio is plugged in, but that prompt is easy to dismiss, and
+         * after it is dismissed the radio just sits there until a replug.
+         * Does nothing when the service is not running or no radio is
+         * attached.
+         */
+        fun askForAccess() {
+            live?.let { svc ->
+                svc.handler.post { svc.findAndRequestRNode(promptForPermission = true) }
+            }
+        }
+
         /** Let the radio link come back, and try to open it now. */
         fun resumeAfterSuspend() {
             if (!suspended) return

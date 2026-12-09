@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -49,6 +50,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
 import org.json.JSONArray
+import com.hoho.android.usbserial.driver.UsbSerialProber
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -3278,6 +3280,13 @@ class MainActivity : AppCompatActivity() {
             if (peerCount == 0) STATE_WARN else STATE_UP))
         localBox.addView(strip)
 
+        // The one-line verdict, and a fix card when something is wrong, above
+        // everything else on this screen. It reads the same status the pills
+        // and lines below do; it does not replace them yet.
+        localBox.addView(
+            buildVerdictCard(status, rnodeUp, atakUp, peerCount, activeNow,
+                fmHealth?.optString("state")), 0)
+
         // THE TRANSMIT COUNTER, in words. The node is online and receiving when
         // its nonce budget runs out, so nothing else on this screen looks wrong
         // while it reaches nobody -- the same trap as FM TEST MODE below, and
@@ -3920,6 +3929,133 @@ class MainActivity : AppCompatActivity() {
      * anything else. Colour is never the only signal -- the label changes too,
      * so it survives sunlight and colour blindness.
      */
+    // -- the verdict card (HomeVerdict) --------------------------------------
+
+    private val usbManager by lazy { getSystemService(Context.USB_SERVICE) as UsbManager }
+
+    /** What Android says about the attached USB radio, for the fix card. */
+    private fun usbRadioState(): HomeVerdict.Usb {
+        val driver = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).firstOrNull()
+            ?: return HomeVerdict.Usb.NONE_ATTACHED
+        return when {
+            UsbSerialBridgeService.awaitingPermissionFor != null -> HomeVerdict.Usb.WAITING_FOR_PROMPT
+            !usbManager.hasPermission(driver.device) -> HomeVerdict.Usb.NEEDS_PERMISSION
+            else -> HomeVerdict.Usb.READY
+        }
+    }
+
+    private fun buildVerdictCard(
+        status: JSONObject, rnodeUp: Boolean, atakUp: Boolean, peerCount: Int,
+        activeLink: String, fmState: String?,
+    ): View {
+        val mesh = status.optJSONObject("mesh")
+        val link = when {
+            RadioLink.isFm(this) -> HomeVerdict.Link.FM
+            RadioLink.isBluetooth(this) -> HomeVerdict.Link.BLUETOOTH
+            else -> HomeVerdict.Link.USB
+        }
+        val verdict = HomeVerdict.compute(HomeVerdict.Inputs(
+            link = link,
+            usb = if (link == HomeVerdict.Link.USB) usbRadioState() else HomeVerdict.Usb.READY,
+            radioUp = rnodeUp,
+            atakUp = atakUp,
+            peerCount = peerCount,
+            activeLink = activeLink,
+            fmState = fmState,
+            hasKey = status.optBoolean("encrypted", false),
+            keyMismatch = (mesh?.optInt("since_accept", 0) ?: 0) >= MISMATCH_FRAMES,
+            keyFingerprint = status.optString("key"),
+            peerNeedsUpdate = (mesh?.optInt("wrong_version", 0) ?: 0) > 0,
+            txStopped = status.optString("tx_stopped").removePrefix("TRANSMIT STOPPED: "),
+        ))
+        return verdictCardView(verdict)
+    }
+
+    private fun verdictCardView(v: HomeVerdict.Verdict): View {
+        val (tint, ink) = when (v.level) {
+            HomeVerdict.Level.GOOD -> TINT_UP to COLOR_UP
+            HomeVerdict.Level.WARN -> TINT_WARN to COLOR_WARN
+            HomeVerdict.Level.BAD -> TINT_DOWN to COLOR_DOWN
+            HomeVerdict.Level.IDLE -> TINT_TILE to COLOR_IDLE
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, WRAP).apply { bottomMargin = dp(10) }
+        }
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(tint, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(TextView(this@MainActivity).apply {
+                text = v.title
+                textSize = 20f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ink)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = v.subtitle
+                textSize = 14f
+                setTextColor(Ui.onSurface(this@MainActivity))
+                setPadding(0, dp(2), 0, 0)
+            })
+        })
+        v.fix?.let { box.addView(fixCardView(it)) }
+        return box
+    }
+
+    private fun fixCardView(fix: HomeVerdict.Fix): View {
+        val matchWidth = LinearLayout.LayoutParams.MATCH_PARENT
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(TINT_TILE, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(matchWidth, WRAP).apply { topMargin = dp(8) }
+            addView(TextView(this@MainActivity).apply {
+                text = fix.title
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Ui.onSurface(this@MainActivity))
+            })
+            fix.steps.forEachIndexed { index, step ->
+                addView(TextView(this@MainActivity).apply {
+                    text = if (fix.steps.size == 1) step else "${index + 1}. $step"
+                    textSize = 14f
+                    setTextColor(Ui.onSurface(this@MainActivity))
+                    setPadding(0, dp(6), 0, 0)
+                })
+            }
+            fun button(b: HomeVerdict.Button, primary: Boolean) {
+                val view = if (primary) Ui.filled(this@MainActivity, b.label)
+                           else Ui.outlined(this@MainActivity, b.label)
+                view.layoutParams = LinearLayout.LayoutParams(matchWidth, WRAP)
+                    .apply { topMargin = dp(10) }
+                view.setOnClickListener { runFixAction(b.action) }
+                addView(view)
+            }
+            fix.primary?.let { button(it, primary = true) }
+            // A lone secondary reads as the main choice.
+            fix.secondary?.let { button(it, primary = fix.primary == null) }
+            fix.hint?.let {
+                addView(TextView(this@MainActivity).apply {
+                    text = it
+                    textSize = 12f
+                    setTextColor(COLOR_IDLE)
+                    setPadding(0, dp(8), 0, 0)
+                })
+            }
+        }
+    }
+
+    private fun runFixAction(action: HomeVerdict.Action) {
+        when (action) {
+            HomeVerdict.Action.ALLOW_USB -> UsbSerialBridgeService.askForAccess()
+            HomeVerdict.Action.OPEN_RADIO_LINK -> showRadioLinkDialog()
+            HomeVerdict.Action.SCAN_TEAM_QR -> shareUi.scanQr()
+            HomeVerdict.Action.OPEN_NETWORK_SETTINGS -> showNetworkSettings()
+        }
+    }
+
     private fun pill(text: String, state: Int): View = TextView(this).apply {
         this.text = text
         textSize = 12f

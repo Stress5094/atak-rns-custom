@@ -65,6 +65,15 @@ list.
 
 ### Added
 
+- **A one-line verdict on the Status tab, with a fix card.** The top of the
+  screen now says whether the phone is working ("You're connected", "Not
+  connected", "Can't read your team") instead of leaving that to the three
+  pills below. When something is wrong, a card gives the steps and a button
+  for the likely fix: allow USB access, open Radio link, scan the team QR,
+  type a passphrase, or open Network settings. The pills, tiles and nodes
+  stay where they were. See the Status section of the user guide for what each
+  verdict means.
+
 - **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can
   now go out as APRS (Bell 202 AFSK, AX.25 UI frames to `RTAK`, no digipeater
   path) carrying the same encrypted mesh frames codec2 carries. A full 125 B
