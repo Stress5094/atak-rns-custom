@@ -199,6 +199,7 @@ class FakeBoard(object):
         self.params = {}
         self.bt = None
         self.reset = False
+        self.slept = None
         self.closed = False
         self._in = b""
         self._out = b""
@@ -227,6 +228,9 @@ class FakeBoard(object):
             self.conf_ok = False
         elif c == 0x46:
             self.bt = d
+        elif c == 0x71 and self.answers:
+            self.slept = d
+            self._out += b"\xc0\x71" + d + b"\xc0"
         elif c == 0x55 and d == b"\xf8":
             self.reset = True
         elif c == 0x51 and self.answers:
@@ -313,6 +317,38 @@ class SetRoleTests(unittest.TestCase):
     def test_the_port_is_closed_afterwards(self):
         b = FakeBoard()
         self.run_role(b, "tracker")
+        self.assertTrue(b.closed)
+
+
+
+
+class SleepBoardTests(unittest.TestCase):
+    def _run(self, board, mode):
+        return tp.sleep_board(OneBoardFactory(board), mode, sleep=lambda s: None,
+                              clock=iter([i * 0.1 for i in range(1000)]).__next__)
+
+    def test_button_only(self):
+        b = FakeBoard()
+        self.assertEqual(self._run(b, tp.SLEEP_BUTTON), 0)
+        self.assertEqual(b.slept, b"\x01")
+
+    def test_wake_on_plug(self):
+        b = FakeBoard()
+        self.assertEqual(self._run(b, tp.SLEEP_BUTTON_OR_PLUG), 0)
+        self.assertEqual(b.slept, b"\x02")
+
+    def test_no_echo_is_a_failure(self):
+        b = FakeBoard(answers=False)
+        self.assertEqual(self._run(b, tp.SLEEP_BUTTON), 1)
+
+    def test_unknown_mode_never_opens_the_port(self):
+        b = FakeBoard()
+        self.assertEqual(self._run(b, 9), 2)
+        self.assertIsNone(b.slept)
+
+    def test_port_closed(self):
+        b = FakeBoard()
+        self._run(b, tp.SLEEP_BUTTON)
         self.assertTrue(b.closed)
 
 

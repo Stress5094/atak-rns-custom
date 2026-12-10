@@ -135,6 +135,7 @@ class TrackerSetupUi(private val act: MainActivity) {
     private lateinit var renameButton: com.google.android.material.button.MaterialButton
     private lateinit var roleTrackerButton: com.google.android.material.button.MaterialButton
     private lateinit var roleRadioButton: com.google.android.material.button.MaterialButton
+    private lateinit var sleepButton: com.google.android.material.button.MaterialButton
     // A first suggestion is filled in once, so a tracker that is provisioned
     // without anyone touching the name still gets a distinct one; and the
     // callsign follows the name until the operator types a callsign of their
@@ -365,6 +366,19 @@ class TrackerSetupUi(private val act: MainActivity) {
             isEnabled = false
         }
         box.addView(roleRadioButton)
+        sleepButton = Ui.tonal(act, "Put the radio to sleep").apply {
+            setOnClickListener { confirmAndSleep() }
+            isEnabled = false
+        }
+        box.addView(sleepButton)
+        box.addView(TextView(act).apply {
+            text = "Sleep switches the radio, the amplifier and the GPS off. " +
+                "Press the radio's own button to wake it. Only a USB-connected " +
+                "radio can be put to sleep from here; it cannot be reached " +
+                "while a phone holds it over Bluetooth."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(2), 0, dp(6))
+        })
 
         // -- Names ----------------------------------------------------------
         // Two names, in two places: the NODE NAME is how phones list the
@@ -628,6 +642,7 @@ class TrackerSetupUi(private val act: MainActivity) {
             (nodeNameInput.text.isNotBlank() || callsignInput.text.isNotBlank())
         roleTrackerButton.isEnabled = !busy && devs.isNotEmpty()
         roleRadioButton.isEnabled = !busy && devs.isNotEmpty()
+        sleepButton.isEnabled = !busy && devs.isNotEmpty()
     }
 
     // -- provisioning (mesh key + node name) ------------------------------
@@ -734,6 +749,55 @@ class TrackerSetupUi(private val act: MainActivity) {
             .setNegativeButton("Cancel", null)
             .setPositiveButton(if (tracker) "Make tracker" else "Make radio") { _, _ -> runRole(role) }
             .show()
+    }
+
+    private fun confirmAndSleep() {
+        val dev = boards().firstOrNull() ?: return
+        MaterialAlertDialogBuilder(act)
+            .setTitle("Put this radio to sleep?")
+            .setMessage(
+                "${Ui.usbName(dev.productName, dev.deviceName)} will switch off " +
+                    "completely and disappear from USB. If it is this phone's " +
+                    "radio, the phone loses it.\n\n" +
+                    "To wake it: press the radio's own button (PRG). \"Also wake " +
+                    "on replug\" additionally wakes it when its cable is unplugged " +
+                    "and plugged back in; the board then checks the cable once a " +
+                    "minute, which costs some battery.")
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Also wake on replug") { _, _ -> runSleep(2) }
+            .setPositiveButton("Sleep") { _, _ -> runSleep(1) }
+            .show()
+    }
+
+    private fun runSleep(mode: Int) {
+        if (flashBusy) return
+        flashBusy = true
+        beginRun("putting the radio to sleep")
+        UsbSerialBridgeService.suspendFor("putting a board to sleep")
+        worker.execute {
+            var rc = 1
+            try {
+                Thread.sleep(400)
+                if (!Python.isStarted()) {
+                    append("error: Python is not running; start the bridge first")
+                } else {
+                    rc = Python.getInstance().getModule("tracker_provision")
+                        .callAttr("sleep_board", PortFactory(), mode, LogSink()).toInt()
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                UsbSerialBridgeService.resumeAfterSuspend()
+                flashBusy = false
+                val ok = rc == 0
+                main.post {
+                    val verdict = if (ok) "done — the radio is asleep"
+                        else "FAILED — see the log; the radio was not put to sleep"
+                    Log.i(TAG, "sleep mode=$mode rc=$rc: $verdict")
+                    endRun(verdict, null, keepBar = false)
+                }
+            }
+        }
     }
 
     private fun runRole(role: String) {

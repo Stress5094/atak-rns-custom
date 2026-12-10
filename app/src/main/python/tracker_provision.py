@@ -238,6 +238,53 @@ def _phone_radio():
     return int(cfg["frequency_hz"]), bw, int(cfg["txpower_dbm"]), sf, cr
 
 
+_CMD_SLEEP = 0x71
+SLEEP_BUTTON = 1        # wake on the board's button only
+SLEEP_BUTTON_OR_PLUG = 2  # ...or when the cable is unplugged and plugged back in
+
+
+def sleep_board(factory, mode=SLEEP_BUTTON, log=None, sleep=time.sleep,
+                clock=time.monotonic):
+    """Put the attached board into deep sleep. Returns 0 once it says so.
+
+    The firmware echoes the command before it sleeps; no echo means it did not
+    hear it (an older firmware, or a Bluetooth host holding the board), and
+    nothing is assumed. The board's USB port disappears when it sleeps, so a
+    reply is the only confirmation there is.
+    """
+    emit = (lambda m: log.log(m)) if log is not None else (lambda m: None)
+    if mode not in (SLEEP_BUTTON, SLEEP_BUTTON_OR_PLUG):
+        emit("error: unknown sleep mode %r" % (mode,))
+        return 2
+    t = None
+    try:
+        t = fw_update.AndroidUsbTransport(factory.open())
+        want = bytes([_FEND, _CMD_SLEEP, mode, _FEND])
+        t.write(want)
+        buf = b""
+        end = clock() + 3.0
+        while clock() < end:
+            chunk = t.read(256)
+            if chunk:
+                buf += chunk
+                if want in buf:
+                    emit("done: the board is asleep. " + (
+                        "Press its button to wake it." if mode == SLEEP_BUTTON else
+                        "Press its button, or unplug and replug the cable."))
+                    return 0
+            else:
+                sleep(0.05)
+        emit("error: the board did not confirm. It may have older firmware, or "
+             "a Bluetooth connection is holding it. Nothing was assumed.")
+        return 1
+    except Exception as e:
+        emit("error: %s: %s" % (type(e).__name__, e))
+        return 1
+    finally:
+        if t is not None:
+            t.close()
+
+
 def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
     """Make the attached board a tracker (boots standalone) or a plain radio.
 
