@@ -12,6 +12,13 @@ list.
 
 ## Unreleased
 
+### Removed
+
+- **Flashing trackers from the phone.** The Flash tab is now the **Tracker**
+  tab and keeps only the tracker's name and mesh key. Writing firmware is done
+  from the desktop tool, and the 2 MB firmware image is no longer packed into
+  the APK.
+
 ### Breaking
 
 - **Radio frame format 2. Phones and trackers on this release cannot talk to
@@ -71,7 +78,7 @@ list.
   ("Google Pixel 7 · a1b2c3"), so two phones of one model, or two trackers
   named alike, are still two entries; the id is added when shown and is never
   part of the name. Trackers get a random "word-trkr" name and callsign when
-  provisioned, the callsign follows the name, and the Flash tab has a
+  provisioned, the callsign follows the name, and the Tracker tab has a
   **New random name** button and a **Rename only** button that leaves the key
   alone. The web console has the same suggestion. Beacons carry at most 16
   bytes of name, so the box takes 16 characters and the preview shows what

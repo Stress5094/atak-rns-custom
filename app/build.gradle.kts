@@ -88,6 +88,13 @@ android {
     namespace = "io.github.stress5094.customrnsbridge"
     compileSdk = 34
 
+    // The tracker firmware under assets/firmware is for the desktop console
+    // build; the phone no longer flashes, so keep 2 MB of it out of the APK.
+    // (The default ignore list, plus that directory.)
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!firmware"
+    }
+
     defaultConfig {
         applicationId = "io.github.stress5094.customrnsbridge"
         minSdk = 26

@@ -181,21 +181,7 @@ class MainActivity : AppCompatActivity() {
     private val qrScan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
         r.contents?.let { shareUi.onScanned(it) }
     }
-    // Firmware image picker for the Flash tab. Registered here for the same
-    // reason qrScan is: a launcher registered after onCreate throws.
-    private val firmwarePick = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri -> flashUi.onImagePicked(uri) }
-
-    /** Opened from the Flash tab's "Choose image". */
-    fun pickFirmwareImage() {
-        // Not "application/octet-stream" alone: plenty of file providers
-        // report a .bin as something else, and a picker that hides the file
-        // the operator is looking at is worse than one that shows too much.
-        firmwarePick.launch(arrayOf("*/*"))
-    }
-
-    private val flashUi: TrackerFlashUi by lazy { TrackerFlashUi(this) }
+    private val flashUi: TrackerSetupUi by lazy { TrackerSetupUi(this) }
 
     private val shareUi: SettingsShareUi by lazy {
         SettingsShareUi(this, handler) {
@@ -257,7 +243,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageScroll: ScrollView
     // Search target key -> (tab it lives on, the view to scroll to).
     private val searchTargets = mutableMapOf<String, Pair<Int, View>>()
-    // Built always, shown only when Advanced settings turns tracker flashing
+    // Built always, shown only while Expert mode is on
     // on: building it lazily would mean the first tap on a newly enabled tab
     // opened nothing.
     private lateinit var flashPage: View
@@ -701,16 +687,15 @@ class MainActivity : AppCompatActivity() {
                    Triple(2, "Team", R.drawable.ic_nav_mesh),
                    Triple(4, "Share", R.drawable.ic_nav_share),
                    Triple(1, "More", R.drawable.ic_nav_debug),
-                   Triple(5, "Flash", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
+                   Triple(5, "Tracker", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
                 menu.add(android.view.Menu.NONE, id, order, label).setIcon(icon)
             }
             menu.findItem(4).isVisible = RadioLink.shareTabEnabled(this@MainActivity)
-            // Tracker flashing is off by default and lives behind Advanced
-            // settings. It overwrites the firmware of whatever is plugged in,
-            // so somebody looking for the map must not reach it by accident.
+            // Tracker setup (name and key) lives behind Expert mode: it
+            // writes to whatever board is plugged in.
             menu.findItem(5).isVisible =
                 RadioLink.advancedEnabled(this@MainActivity) &&
-                    TrackerFlashUi.enabled(this@MainActivity)
+                    TrackerSetupUi.enabled(this@MainActivity)
             setOnItemSelectedListener { item ->
                 val target = if (item.itemId == 2) networkSub else item.itemId
                 if (target != currentTab) showTab(target)
@@ -1944,15 +1929,15 @@ class MainActivity : AppCompatActivity() {
         // receive-only test mode. It only hides them; values already set stay.
         box.addView(sectionLabel("Expert mode"))
         box.addView(sectionCaption("One switch for everything a normal user never needs: the Share and " +
-            "Flash tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
-        // The Flash tab is an extra destination, so it is shown only while
-        // both this switch and "Tracker flashing" below are on. Rebuilt at
+            "Tracker tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
+        // The Tracker tab is an extra destination, so it is shown only while
+        // this switch is on. Rebuilt at
         // runtime because the tab bar already exists by the time either is
         // tapped.
         fun renderFlashTab() {
             if (!::nav.isInitialized) return
             val on = RadioLink.advancedEnabled(this@MainActivity) &&
-                TrackerFlashUi.enabled(this@MainActivity)
+                TrackerSetupUi.enabled(this@MainActivity)
             nav.menu.findItem(5).isVisible = on
             // Share follows the same switch, but is not gated by the
             // tracker-flashing toggle.
@@ -2012,15 +1997,6 @@ class MainActivity : AppCompatActivity() {
             setTextColor(COLOR_IDLE)
             setPadding(0, 0, 0, dp(8))
         })
-        val flashDir = TrackerFlashUi.imageDir(this)
-        if (flashDir != null) {
-            advancedBox.addView(TextView(this).apply {
-                text = "Firmware images can be dropped in:\n${flashDir.absolutePath}"
-                textSize = 11f
-                setTextColor(COLOR_IDLE)
-                setPadding(0, 0, 0, dp(8))
-            })
-        }
         // Auto-erase (security): wipe every setting and key on a timer, for a
         // phone that may be lost or captured.
         advancedBox.addView(rememberSearchTarget("adv_auto_erase", 1,

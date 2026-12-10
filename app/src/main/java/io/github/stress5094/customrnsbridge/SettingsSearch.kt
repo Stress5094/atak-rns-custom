@@ -298,9 +298,9 @@ object SettingsSearch {
             "share tab show hide navigation bar expert advanced", ACTION_GOTO, "adv_advanced_features",
         ),
         Hit(
-            "advanced.tracker_flash", "Tracker flashing (Expert mode)", "More → Expert mode",
-            "Expert mode adds the Flash tab for writing tracker firmware.",
-            "tracker flash firmware flash tab board write expert advanced", ACTION_GOTO,
+            "advanced.tracker_setup", "Tracker name and key (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Tracker tab for naming a tracker and setting its mesh key.",
+            "tracker name rename callsign key provision tab board expert advanced", ACTION_GOTO,
             "adv_advanced_features",
         ),
         Hit(

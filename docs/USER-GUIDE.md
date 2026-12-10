@@ -386,24 +386,15 @@ lost, not a phone in the hands of someone who knows what to stop.
 A wipe disarms the feature, because the file holding the countdown is erased
 along with everything else.
 
-#### Tracker flashing
+#### Tracker setup
 
-Writes firmware to a bare tracker board over USB. Off by default and hidden
-behind *Advanced → Show advanced features → Tracker flashing*, because it
-overwrites the firmware of whatever board is plugged in.
+Sets a tracker's name and mesh key over a USB cable. Shown only while *More →
+Expert mode* is on, because it writes to whatever board is plugged in.
 
-- **Which image:** the app carries one for the Heltec Tracker board, so a board
-  can be set up with no network. A `.bin` dropped into
-  `Android/data/<app>/files/firmware/` wins over the built-in image, and
-  **Choose image** reads one from the system file picker.
-- **What it writes:** the application image at `0x10000`, then the new image's
-  own hash. The hash step is not optional: a board flashed without it boots,
-  answers on every interface, and never transmits because its radio was never
-  started.
-- **Do not unplug the board** while it runs. A write takes about two minutes,
-  and an interrupted write leaves the board unbootable until it is flashed
-  again. The Flash tab keeps the screen awake and shows progress in steps of 64
-  blocks.
+The phone no longer flashes firmware. Use the desktop tool for that
+(`tracker/README.md`): a two-minute write that can leave a board unbootable is
+not something to attempt from a handset.
+
 - **Names:** a tracker has two. The **name** is how phones list it, with its
   node id after it ("maple-trkr · 5e11a7"). The **callsign** is the label on
   its marker in ATAK. Both are filled in with a random word and `trkr`, and

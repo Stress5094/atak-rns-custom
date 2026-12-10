@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Flash tab: write firmware to a tracker board over USB.
+ * Tracker tab: set a tracker board's name and mesh key over USB.
  *
  * OFF BY DEFAULT, behind Advanced settings, because this overwrites the
  * firmware of whatever is plugged in. Nobody should meet it by accident while
@@ -51,7 +51,7 @@ import java.util.concurrent.TimeUnit
  * device_filter.xml and "always open with this app" ticked, Android re-grants
  * permission by itself and the run is not interrupted by a prompt.
  */
-class TrackerFlashUi(private val act: MainActivity) {
+class TrackerSetupUi(private val act: MainActivity) {
 
     companion object {
         /**
@@ -69,7 +69,7 @@ class TrackerFlashUi(private val act: MainActivity) {
         private const val TAG = "TrackerFlash"
 
         /**
-         * One flash at a time across ALL TrackerFlashUi instances, not just
+         * One flash at a time across ALL TrackerSetupUi instances, not just
          * this view. The per-instance `busy` flag did not stop a second press
          * after the tab was rebuilt: on 2026-11-29 two workers wrote to the
          * same board, the second starting while the first waited at a block
@@ -91,7 +91,7 @@ class TrackerFlashUi(private val act: MainActivity) {
             var barVisible = false
             var indeterminate = true
             var progress = 0
-            var ui: java.lang.ref.WeakReference<TrackerFlashUi>? = null
+            var ui: java.lang.ref.WeakReference<TrackerSetupUi>? = null
 
             fun redraw() { ui?.get()?.renderRun() }
         }
@@ -103,69 +103,6 @@ class TrackerFlashUi(private val act: MainActivity) {
         private const val PERMISSION_ACTION =
             "io.github.stress5094.customrnsbridge.USB_FLASH_PERMISSION"
         private const val PERMISSION_WAIT_S = 60L
-
-        /** Where a .bin can be dropped without any storage permission. */
-        fun imageDir(c: Context): File? = c.getExternalFilesDir("firmware")
-
-        /**
-         * The firmware shipped inside the app, so a board can be commissioned
-         * in a field with no signal -- which is the whole reason for flashing
-         * from a handset rather than a laptop. It costs ~2 MB of APK per board
-         * variant and makes a firmware release an app release; both were
-         * accepted knowingly.
-         *
-         * Written by the laptop's firmware bundler, which validates the image
-         * before it is copied and records it in MANIFEST.txt.
-         */
-        private const val BUNDLE_DIR = "firmware"
-        private const val BUNDLE_MANIFEST = "firmware/MANIFEST.txt"
-
-        /** What the manifest says is bundled, or null when nothing is. */
-        fun bundledInfo(c: Context): Map<String, String>? = try {
-            val out = HashMap<String, String>()
-            c.assets.open(BUNDLE_MANIFEST).bufferedReader().useLines { lines ->
-                for (raw in lines) {
-                    val line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("#")) continue
-                    val i = line.indexOf('=')
-                    if (i > 0) out[line.substring(0, i)] = line.substring(i + 1)
-                }
-            }
-            if (out["file"] == null) null else out
-        } catch (e: Exception) {
-            null        // no bundle in this build; the tab still works
-        }
-
-        /**
-         * The bundled image as a FILE, because the flasher reads a path and an
-         * asset is not one. Extracted once into the cache and reused; a cached
-         * copy of the wrong size is replaced rather than trusted, so a write
-         * interrupted by a kill cannot leave a truncated image behind. The
-         * content is validated again by the Python side before anything is
-         * written to a board, so this size check is the cheap guard and not
-         * the only one.
-         */
-        fun bundledImage(c: Context): File? {
-            val man = bundledInfo(c) ?: return null
-            val name = man["file"] ?: return null
-            val want = man["bytes"]?.toLongOrNull() ?: -1L
-            val dest = File(c.cacheDir, "bundled-$name")
-            if (dest.isFile && want >= 0 && dest.length() == want) return dest
-            return try {
-                c.assets.open("$BUNDLE_DIR/$name").use { ins ->
-                    dest.outputStream().use { ins.copyTo(it) }
-                }
-                if (want >= 0 && dest.length() != want) {
-                    dest.delete()
-                    null
-                } else {
-                    dest
-                }
-            } catch (e: Exception) {
-                dest.delete()
-                null
-            }
-        }
 
         /** Enabled in Advanced settings; the tab does not exist until it is. */
         fun enabled(c: Context): Boolean =
@@ -184,12 +121,9 @@ class TrackerFlashUi(private val act: MainActivity) {
     private val main = Handler(Looper.getMainLooper())
 
     private lateinit var deviceLine: TextView
-    private lateinit var imageLine: TextView
     private lateinit var statusLine: TextView
     private lateinit var logView: TextView
     private lateinit var bar: LinearProgressIndicator
-    private lateinit var flashButton: com.google.android.material.button.MaterialButton
-    private lateinit var pickButton: com.google.android.material.button.MaterialButton
     private lateinit var provisionButton: com.google.android.material.button.MaterialButton
     private lateinit var generateButton: com.google.android.material.button.MaterialButton
     private lateinit var provisionNewButton: com.google.android.material.button.MaterialButton
@@ -206,11 +140,8 @@ class TrackerFlashUi(private val act: MainActivity) {
     private var suggestedOnce = false
     private var autoCallsign = ""
 
-    private var chosen: File? = null
     private val busy: Boolean get() = flashBusy
     private var hasMeshKey = false
-    // The bundled image is unpacked (about 2 MB) off the main thread.
-    private var imagesLoading = false
 
     // -- discovery ---------------------------------------------------------
 
@@ -376,13 +307,13 @@ class TrackerFlashUi(private val act: MainActivity) {
         }
 
         box.addView(TextView(act).apply {
-            text = "Tracker flashing"
+            text = "Tracker setup"
             Ui.heading(this)
         })
         box.addView(TextView(act).apply {
-            text = "Writes firmware to a tracker board over USB, through the " +
-                "board's ROM bootloader and a small in-RAM stub. This is the " +
-                "only method that can recover a board that will not start."
+            text = "Set a tracker's name and mesh key over a USB cable. " +
+                "To flash firmware, use the desktop tool: a phone is not a " +
+                "good place to rewrite a board."
             Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
             setPadding(0, dp(4), 0, dp(12))
         })
@@ -391,24 +322,6 @@ class TrackerFlashUi(private val act: MainActivity) {
             Ui.style(this, Ui.Type.BODY_MEDIUM)
         }
         box.addView(deviceLine)
-
-        imageLine = TextView(act).apply {
-            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
-            setPadding(0, dp(2), 0, dp(10))
-        }
-        box.addView(imageLine)
-
-        pickButton = Ui.outlined(act, "Choose image").apply {
-            setOnClickListener { act.pickFirmwareImage() }
-            isEnabled = false        // refresh() enables it when the tab opens
-        }
-        box.addView(pickButton)
-
-        flashButton = Ui.danger(act, "Flash board").apply {
-            setOnClickListener { confirmAndFlash() }
-            isEnabled = false
-        }
-        box.addView(flashButton)
 
         bar = LinearProgressIndicator(act).apply {
             isIndeterminate = false
@@ -671,27 +584,6 @@ class TrackerFlashUi(private val act: MainActivity) {
         }
     }
 
-    /**
-     * Images the phone can see without asking for storage permission.
-     *
-     * A file somebody dropped in deliberately comes FIRST, because choosing to
-     * put it there is a clearer statement of intent than the default, and the
-     * bundled one is always available as the fallback.
-     */
-    private fun candidates(): List<File> {
-        val dropped = imageDir(act)?.let { dir ->
-            dir.mkdirs()
-            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".bin") }
-                ?.sortedByDescending { it.lastModified() }
-        } ?: emptyList()
-        val bundled = bundledImage(act)
-        return if (bundled == null) dropped else dropped + bundled
-    }
-
-    /** True when this File is the copy extracted from the app's own assets. */
-    private fun isBundled(f: File): Boolean =
-        f.parentFile == act.cacheDir && f.name.startsWith("bundled-")
-
     private fun refresh() {
         val devs = boards()
         deviceLine.text = when {
@@ -699,125 +591,12 @@ class TrackerFlashUi(private val act: MainActivity) {
             else -> "Board: ${Ui.usbName(devs[0].productName, devs[0].deviceName)}" +
                 "  (%04x:%04x)".format(devs[0].vendorId, devs[0].productId)
         }
-        if (chosen == null && !imagesLoading) {
-            // candidates() can unpack the 2 MB bundled image: never on the
-            // main thread (review finding 23).
-            imagesLoading = true
-            worker.execute {
-                val first = candidates().firstOrNull()
-                main.post {
-                    imagesLoading = false
-                    if (chosen == null) chosen = first
-                    if (::imageLine.isInitialized) refresh()
-                }
-            }
-        }
-        val c = chosen
-        imageLine.text = when {
-            c == null && imagesLoading -> "Preparing the built-in image…"
-            c == null -> "No image chosen, and this build bundles none. Put a " +
-                ".bin in ${imageDir(act)?.absolutePath ?: "the app's files directory"} " +
-                "or press Choose image."
-            isBundled(c) -> {
-                val man = bundledInfo(act)
-                "Image: the one built into this app" +
-                    (man?.get("chip")?.let { ", for $it" } ?: "") +
-                    " (${c.length()} bytes)"
-            }
-            else -> "Image: ${c.name} (${c.length()} bytes)"
-        }
-        flashButton.isEnabled = !busy && devs.isNotEmpty() && c != null
-        pickButton.isEnabled = !busy
         provisionButton.isEnabled = !busy && devs.isNotEmpty() && hasMeshKey
         provisionNewButton.isEnabled =
             !busy && devs.isNotEmpty() && newKeyInput.text.isNotBlank()
         suggestButton.isEnabled = !busy
         renameButton.isEnabled = !busy && devs.isNotEmpty() &&
             (nodeNameInput.text.isNotBlank() || callsignInput.text.isNotBlank())
-    }
-
-    /** Called by MainActivity once the document picker returns. */
-    fun onImagePicked(uri: Uri?) {
-        if (uri == null) return
-        worker.execute {
-            try {
-                // Copied into the app's own storage because the flasher reads a
-                // PATH, and a content:// URI is not one. Named from the source
-                // so the log says which file was written.
-                val name = (uri.lastPathSegment ?: "firmware.bin")
-                    .substringAfterLast('/').ifEmpty { "firmware.bin" }
-                val dest = File(act.cacheDir, "flash-$name")
-                act.contentResolver.openInputStream(uri)!!.use { ins ->
-                    dest.outputStream().use { ins.copyTo(it) }
-                }
-                chosen = dest
-                append("chose ${dest.name} (${dest.length()} bytes)")
-                main.post { refresh() }
-            } catch (e: Exception) {
-                append("error: could not read that file: ${e.message}")
-            }
-        }
-    }
-
-    private fun confirmAndFlash() {
-        val img = chosen ?: return
-        val dev = boards().firstOrNull() ?: return
-        MaterialAlertDialogBuilder(act)
-            .setTitle("Overwrite the firmware?")
-            .setMessage(
-                "This writes ${img.name} to " +
-                    "${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
-                    "It takes about two minutes. DO NOT UNPLUG the board " +
-                    "while it runs: an interrupted write leaves it " +
-                    "unbootable, recoverable only by flashing again over USB.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Flash") { _, _ -> startFlash(img) }
-            .show()
-    }
-
-    private fun startFlash(img: File) {
-        if (flashBusy) return
-        flashBusy = true
-        beginRun("starting")
-
-        // The radio bridge may be holding this very board open as a radio --
-        // it is a real RNode, so it legitimately claims it. Stand it off for
-        // the duration, or the flasher reaches for a port that is already
-        // claimed and the ROM never answers. Restored in the finally below
-        // whatever happens, including a failed or refused flash.
-        UsbSerialBridgeService.suspendFor("flashing a tracker board")
-        worker.execute {
-            var rc = 1
-            try {
-                // Give the bridge's releaseInterface/close a moment. It is
-                // asynchronous: the flasher's first open otherwise loses the
-                // race and reports "Failed to claim interface".
-                Thread.sleep(400)
-                if (!Python.isStarted()) {
-                    append("error: Python is not running; start the bridge first")
-                } else {
-                    val py: PyObject = Python.getInstance()
-                        .getModule("tracker_flash")
-                    rc = py.callAttr("flash", PortFactory(), img.absolutePath,
-                        "0x10000", LogSink(), ProgressSink()).toInt()
-                }
-            } catch (e: Exception) {
-                append("error: ${e.javaClass.simpleName}: ${e.message}")
-            } finally {
-                UsbSerialBridgeService.resumeAfterSuspend()
-                flashBusy = false
-                val ok = rc == 0
-                main.post {
-                    val verdict = if (ok)
-                        "done — verify with the board's own settings before trusting it"
-                    else "FAILED — see the log"
-                    // The outcome, so a trace says how a run ended and not
-                    // merely what it was doing when the log was last read.
-                    Log.i(TAG, "result rc=$rc: $verdict")
-                    endRun(verdict, if (ok) 100 else null, keepBar = true)
-                }
-            }
-        }
     }
 
     // -- provisioning (mesh key + node name) ------------------------------
