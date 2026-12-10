@@ -188,5 +188,133 @@ class TrackerProvisionTest(unittest.TestCase):
         self.assertTrue(any("too long" in m for m in log.lines))
 
 
+class FakeBoard(object):
+    """A KISS board that behaves like the firmware where it matters: it saves
+    the boot config only while its radio is on, and answers an EEPROM read."""
+
+    def __init__(self, conf_ok=False, answers=True):
+        self.conf_ok = conf_ok
+        self.answers = answers
+        self.radio_on = False
+        self.params = {}
+        self.bt = None
+        self.reset = False
+        self.closed = False
+        self._in = b""
+        self._out = b""
+
+    def read(self, n):
+        out, self._out = self._out[:n], self._out[n:]
+        return out
+
+    def write(self, b):
+        self._in += bytes(b)
+        parts = self._in.split(b"\xc0")
+        self._in = b"\xc0" + parts[-1] if parts[-1] else b""
+        for seg in parts[:-1]:
+            if len(seg) >= 1:
+                self._cmd(seg[0], tp._unescape(seg[1:]))
+
+    def _cmd(self, c, d):
+        if c in (1, 2, 3, 4, 5):
+            self.params[c] = d
+        elif c == 6:
+            self.radio_on = d == b"\x01"
+        elif c == 0x53:
+            if self.radio_on:
+                self.conf_ok = True
+        elif c == 0x54:
+            self.conf_ok = False
+        elif c == 0x46:
+            self.bt = d
+        elif c == 0x55 and d == b"\xf8":
+            self.reset = True
+        elif c == 0x51 and self.answers:
+            rom = bytearray(0xB8)
+            rom[0xA7] = 0x73 if self.conf_ok else 0x00
+            body = b"".join(b"\xdb\xdc" if x == 0xC0 else b"\xdb\xdd" if x == 0xDB
+                            else bytes([x]) for x in rom)
+            self._out += b"\xc0\x51" + body + b"\xc0"
+
+    def setDtr(self, v):
+        pass
+
+    def setRts(self, v):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class OneBoardFactory(object):
+    def __init__(self, board):
+        self.board = board
+
+    def open(self):
+        return self.board
+
+
+class SetRoleTests(unittest.TestCase):
+    def run_role(self, board, role):
+        log = Log()
+        rc = tp.set_role(OneBoardFactory(board), role, log=log,
+                         sleep=lambda s: None, clock=self._clock())
+        return rc, log
+
+    @staticmethod
+    def _clock():
+        t = [0.0]
+        def clock():
+            t[0] += 0.01
+            return t[0]
+        return clock
+
+    def test_tracker_saves_the_phones_radio_settings_and_turns_bluetooth_off(self):
+        b = FakeBoard()
+        rc, log = self.run_role(b, "tracker")
+        self.assertEqual(rc, 0, log.lines)
+        self.assertTrue(b.conf_ok)
+        self.assertEqual(b.bt, b"\x00")
+        self.assertTrue(b.reset)
+        self.assertEqual(int.from_bytes(b.params[1], "big"), 915000000)
+
+    def test_radio_clears_the_boot_setting_and_leaves_bluetooth_alone(self):
+        b = FakeBoard(conf_ok=True)
+        rc, log = self.run_role(b, "radio")
+        self.assertEqual(rc, 0, log.lines)
+        self.assertFalse(b.conf_ok)
+        self.assertIsNone(b.bt)
+        self.assertTrue(b.reset)
+
+    def test_a_save_the_board_refused_is_reported_and_nothing_is_reset(self):
+        class Refusing(FakeBoard):
+            def _cmd(self, c, d):
+                if c == 0x53:
+                    return              # radio never came online: no save
+                FakeBoard._cmd(self, c, d)
+        b = Refusing()
+        rc, log = self.run_role(b, "tracker")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(b.reset)
+        self.assertIsNone(b.bt)
+        self.assertTrue(any("did not save" in m for m in log.lines))
+
+    def test_a_silent_board_is_not_reported_as_done(self):
+        b = FakeBoard(answers=False)
+        rc, log = self.run_role(b, "tracker")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(b.reset)
+
+    def test_unknown_role_never_opens_a_port(self):
+        f = FakeFactory()
+        self.assertNotEqual(tp.set_role(f, "relay"), 0)
+        self.assertEqual(f.opens, 0)
+
+    def test_the_port_is_closed_afterwards(self):
+        b = FakeBoard()
+        self.run_role(b, "tracker")
+        self.assertTrue(b.closed)
+
+
 if __name__ == "__main__":
     unittest.main()

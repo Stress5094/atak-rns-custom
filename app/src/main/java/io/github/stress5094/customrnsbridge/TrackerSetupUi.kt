@@ -133,6 +133,8 @@ class TrackerSetupUi(private val act: MainActivity) {
     private lateinit var callsignInput: EditText
     private lateinit var suggestButton: com.google.android.material.button.MaterialButton
     private lateinit var renameButton: com.google.android.material.button.MaterialButton
+    private lateinit var roleTrackerButton: com.google.android.material.button.MaterialButton
+    private lateinit var roleRadioButton: com.google.android.material.button.MaterialButton
     // A first suggestion is filled in once, so a tracker that is provisioned
     // without anyone touching the name still gets a distinct one; and the
     // callsign follows the name until the operator types a callsign of their
@@ -336,6 +338,33 @@ class TrackerSetupUi(private val act: MainActivity) {
             text = "idle"
         }
         box.addView(statusLine)
+
+        // -- Role -----------------------------------------------------------
+        // One firmware image, two jobs. The board's boot mode picks the job:
+        // a tracker boots standalone (relay, beacons and GPS run), a phone's
+        // radio boots host-controlled (they stay off). See tracker_provision.
+        box.addView(TextView(act).apply {
+            text = "Use this board as"
+            Ui.heading(this)
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        box.addView(TextView(act).apply {
+            text = "A tracker runs on its own and sends its position. A phone " +
+                "radio is driven by a phone and does nothing by itself. The " +
+                "board restarts to switch."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(0), 0, dp(6))
+        })
+        roleTrackerButton = Ui.tonal(act, "Make it a tracker").apply {
+            setOnClickListener { confirmAndSetRole(ROLE_TRACKER) }
+            isEnabled = false
+        }
+        box.addView(roleTrackerButton)
+        roleRadioButton = Ui.tonal(act, "Make it a phone radio").apply {
+            setOnClickListener { confirmAndSetRole(ROLE_RADIO) }
+            isEnabled = false
+        }
+        box.addView(roleRadioButton)
 
         // -- Names ----------------------------------------------------------
         // Two names, in two places: the NODE NAME is how phones list the
@@ -597,6 +626,8 @@ class TrackerSetupUi(private val act: MainActivity) {
         suggestButton.isEnabled = !busy
         renameButton.isEnabled = !busy && devs.isNotEmpty() &&
             (nodeNameInput.text.isNotBlank() || callsignInput.text.isNotBlank())
+        roleTrackerButton.isEnabled = !busy && devs.isNotEmpty()
+        roleRadioButton.isEnabled = !busy && devs.isNotEmpty()
     }
 
     // -- provisioning (mesh key + node name) ------------------------------
@@ -683,6 +714,59 @@ class TrackerSetupUi(private val act: MainActivity) {
             .show()
     }
 
+    private fun confirmAndSetRole(role: String) {
+        val dev = boards().firstOrNull() ?: return
+        val tracker = role == ROLE_TRACKER
+        MaterialAlertDialogBuilder(act)
+            .setTitle(if (tracker) "Make this board a tracker?" else "Make this board a phone radio?")
+            .setMessage(
+                (if (tracker)
+                    "${Ui.usbName(dev.productName, dev.deviceName)} will boot on " +
+                        "its own, start on this phone's radio settings, send its " +
+                        "position and relay for the team, and turn Bluetooth off.\n\n" +
+                        "If this board is the radio this phone is using, the " +
+                        "phone loses its radio until you switch it back."
+                else
+                    "${Ui.usbName(dev.productName, dev.deviceName)} will boot as a " +
+                        "plain radio for a phone: no relay, no beacons, no GPS.\n\n" +
+                        "Its Bluetooth setting is left as it is.") +
+                    "\n\nThe board restarts (about 30 s).")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(if (tracker) "Make tracker" else "Make radio") { _, _ -> runRole(role) }
+            .show()
+    }
+
+    private fun runRole(role: String) {
+        if (flashBusy) return
+        flashBusy = true
+        beginRun("switching role")
+        UsbSerialBridgeService.suspendFor("changing a board's role")
+        worker.execute {
+            var rc = 1
+            try {
+                Thread.sleep(400)
+                if (!Python.isStarted()) {
+                    append("error: Python is not running; start the bridge first")
+                } else {
+                    rc = Python.getInstance().getModule("tracker_provision")
+                        .callAttr("set_role", PortFactory(), role, LogSink()).toInt()
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                UsbSerialBridgeService.resumeAfterSuspend()
+                flashBusy = false
+                val ok = rc == 0
+                main.post {
+                    val verdict = if (ok) "done — the board is restarting"
+                        else "FAILED — see the log; the board was not changed"
+                    Log.i(TAG, "role $role rc=$rc: $verdict")
+                    endRun(verdict, null, keepBar = false)
+                }
+            }
+        }
+    }
+
     private enum class Mode { CURRENT, NEW_KEY, RENAME }
 
     private fun runProvision(mode: Mode) {
@@ -738,5 +822,7 @@ class TrackerSetupUi(private val act: MainActivity) {
     }
 }
 
+private const val ROLE_TRACKER = "tracker"
+private const val ROLE_RADIO = "radio"
 private const val READ_TIMEOUT_MS = 120
 private const val WRITE_TIMEOUT_MS = 3000

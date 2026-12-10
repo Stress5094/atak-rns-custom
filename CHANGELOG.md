@@ -12,6 +12,14 @@ list.
 
 ## Unreleased
 
+### Added
+
+- **One firmware image, two roles.** The Tracker tab has **Make it a tracker**
+  and **Make it a phone radio**. A tracker boots standalone (relay, beacons and
+  GPS run, Bluetooth is turned off); a phone radio boots host-controlled and
+  those stay off. The app sends this phone's radio settings, saves the boot
+  config, reads it back to confirm, and only then restarts the board.
+
 ### Removed
 
 - **Flashing trackers from the phone.** The Flash tab is now the **Tracker**

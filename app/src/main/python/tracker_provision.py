@@ -28,6 +28,8 @@ consequences are opposite:
     is alone.
 """
 
+import time
+
 import provision as _provision
 import fw_update
 
@@ -144,3 +146,149 @@ def _provision_with(factory, passphrase, node_name, emit, callsign=None):
     finally:
         if dev is not None:
             dev.close()
+
+
+# -- role: phone's radio, or standalone tracker ---------------------------
+#
+# One firmware image serves both. What decides the role is the EEPROM mode the
+# board boots into: a saved radio config (rnodeconf --tnc) boots standalone,
+# which is what runs the mesh relay, beacons and GNSS; no saved config boots
+# host-controlled, which is a plain radio for a phone and keeps all of that
+# off (firmware: meshrelay_setup gates on op_mode). So changing role is two
+# KISS commands and a reset, the same ones rnodeconf --tnc / --normal send.
+
+ROLE_TRACKER = "tracker"
+ROLE_RADIO = "radio"
+
+_FEND, _FESC, _TFEND, _TFESC = 0xC0, 0xDB, 0xDC, 0xDD
+_CMD_FREQUENCY, _CMD_BANDWIDTH, _CMD_TXPOWER = 0x01, 0x02, 0x03
+_CMD_SF, _CMD_CR, _CMD_RADIO_STATE = 0x04, 0x05, 0x06
+_CMD_BT_CTRL, _CMD_ROM_READ = 0x46, 0x51
+_CMD_CONF_SAVE, _CMD_CONF_DELETE = 0x53, 0x54
+_CMD_RESET, _RESET_BYTE = 0x55, 0xF8
+_ADDR_CONF_OK, _CONF_OK_BYTE = 0xA7, 0x73
+
+
+def _kiss(cmd, data=b""):
+    out = bytearray([_FEND, cmd])
+    for b in bytes(data):
+        if b == _FEND:
+            out += bytes([_FESC, _TFEND])
+        elif b == _FESC:
+            out += bytes([_FESC, _TFESC])
+        else:
+            out.append(b)
+    out.append(_FEND)
+    return bytes(out)
+
+
+def _u32(v):
+    return int(v).to_bytes(4, "big")
+
+
+def _unescape(raw):
+    out, esc = bytearray(), False
+    for b in raw:
+        if esc:
+            out.append(_FEND if b == _TFEND else _FESC if b == _TFESC else b)
+            esc = False
+        elif b == _FESC:
+            esc = True
+        else:
+            out.append(b)
+    return bytes(out)
+
+
+def _read_conf_ok(t, timeout_s, clock, sleep):
+    """Ask the board for its EEPROM and return the saved-config byte, or None.
+
+    Reading it back is the only proof the save happened: the firmware lights an
+    LED and says nothing on the wire when a save is refused (it refuses when
+    the radio is not online)."""
+    t.write(_kiss(_CMD_ROM_READ, b"\x00"))
+    buf = b""
+    end = clock() + timeout_s
+    while clock() < end:
+        chunk = t.read(512)
+        if chunk:
+            buf += chunk
+        else:
+            sleep(0.05)
+        for seg in buf.split(bytes([_FEND])):
+            if seg[:1] == bytes([_CMD_ROM_READ]):
+                rom = _unescape(seg[1:])
+                if len(rom) > _ADDR_CONF_OK:
+                    return rom[_ADDR_CONF_OK]
+    return None
+
+
+def _phone_radio():
+    """(frequency_hz, bandwidth_hz, tx_dbm, sf, cr) from this phone's saved
+    radio settings, so a tracker starts on the same channel as the team."""
+    import radio
+    cfg = {"preset": radio.DEFAULT_PRESET,
+           "frequency_hz": radio.DEFAULT_FREQUENCY_HZ,
+           "txpower_dbm": radio.DEFAULT_TXPOWER_DBM}
+    try:
+        import rns_bridge
+        cfg = rns_bridge._load_radio_config()
+    except Exception:
+        pass
+    sf, bw, cr = radio.PRESETS[cfg["preset"]]
+    return int(cfg["frequency_hz"]), bw, int(cfg["txpower_dbm"]), sf, cr
+
+
+def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
+    """Make the attached board a tracker (boots standalone) or a plain radio.
+
+    TRACKER: send this phone's radio settings, start the radio, save them as
+    the boot config, turn Bluetooth off (a tracker should not advertise), and
+    reset. RADIO: delete the boot config and reset; Bluetooth is left as it is,
+    because the Bluetooth switch-over flow owns that. Either way the saved
+    config is read back first, and nothing is reset if it did not take.
+    Returns 0 on success, non-zero otherwise.
+    """
+    emit = (lambda m: log.log(m)) if log is not None else (lambda m: None)
+    if role not in (ROLE_TRACKER, ROLE_RADIO):
+        emit("error: unknown role %r" % (role,))
+        return 2
+    t = None
+    try:
+        t = fw_update.AndroidUsbTransport(factory.open())
+        if role == ROLE_TRACKER:
+            freq, bw, txp, sf, cr = _phone_radio()
+            emit("sending this phone's radio settings: %.3f MHz, SF%d, "
+                 "%d kHz, %d dBm" % (freq / 1e6, sf, bw // 1000, txp))
+            t.write(_kiss(_CMD_FREQUENCY, _u32(freq)))
+            t.write(_kiss(_CMD_BANDWIDTH, _u32(bw)))
+            t.write(_kiss(_CMD_TXPOWER, bytes([txp])))
+            t.write(_kiss(_CMD_SF, bytes([sf])))
+            t.write(_kiss(_CMD_CR, bytes([cr])))
+            t.write(_kiss(_CMD_RADIO_STATE, b"\x01"))
+            sleep(1.5)      # the board saves only once its radio is online
+            t.write(_kiss(_CMD_CONF_SAVE, b"\x00"))
+        else:
+            t.write(_kiss(_CMD_CONF_DELETE, b"\x00"))
+        sleep(0.5)
+        got = _read_conf_ok(t, 4.0, clock, sleep)
+        saved = got == _CONF_OK_BYTE
+        if got is None:
+            emit("error: the board did not answer; nothing was changed that "
+                 "I can confirm")
+            return 1
+        if saved != (role == ROLE_TRACKER):
+            emit("error: the board did not %s the boot setting"
+                 % ("save" if role == ROLE_TRACKER else "clear"))
+            return 1
+        if role == ROLE_TRACKER:
+            t.write(_kiss(_CMD_BT_CTRL, b"\x00"))
+        t.write(_kiss(_CMD_RESET, bytes([_RESET_BYTE])))
+        emit("done: the board restarts as a %s"
+             % ("tracker" if role == ROLE_TRACKER else "plain radio"))
+        return 0
+    except Exception as e:
+        emit("error: %s: %s" % (type(e).__name__, e))
+        return 1
+    finally:
+        if t is not None:
+            t.close()
