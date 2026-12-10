@@ -373,7 +373,7 @@ class TrackerSetupUi(private val act: MainActivity) {
         box.addView(sleepButton)
         box.addView(TextView(act).apply {
             text = "Sleep switches the radio, the amplifier and the GPS off. " +
-                "Press the radio's own button to wake it. Only a USB-connected " +
+                "Plug its cable in again, or press its button, to wake it. Only a USB-connected " +
                 "radio can be put to sleep from here; it cannot be reached " +
                 "while a phone holds it over Bluetooth."
             Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
@@ -759,13 +759,16 @@ class TrackerSetupUi(private val act: MainActivity) {
                 "${Ui.usbName(dev.productName, dev.deviceName)} will switch off " +
                     "completely and disappear from USB. If it is this phone's " +
                     "radio, the phone loses it.\n\n" +
-                    "To wake it: press the radio's own button (PRG). \"Also wake " +
-                    "on replug\" additionally wakes it when its cable is unplugged " +
-                    "and plugged back in; the board then checks the cable once a " +
-                    "minute, which costs some battery.")
+                    "To wake it: plug its USB cable in again (unplug it first if it " +
+                    "is already plugged in; it notices within a minute), or press " +
+                    "the radio's own button (PRG).\n\n" +
+                    "Waking on the cable needs a battery in the radio and a phone " +
+                    "or computer on the other end; a plain charger does not wake " +
+                    "it. The radio checks the cable once a minute while asleep, " +
+                    "which uses a little battery. \"Button only\" skips that check.")
             .setNegativeButton("Cancel", null)
-            .setNeutralButton("Also wake on replug") { _, _ -> runSleep(2) }
-            .setPositiveButton("Sleep") { _, _ -> runSleep(1) }
+            .setNeutralButton("Button only") { _, _ -> runSleep(1) }
+            .setPositiveButton("Sleep") { _, _ -> runSleep(2) }
             .show()
     }
 

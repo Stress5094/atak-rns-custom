@@ -13,6 +13,7 @@ list.
 ## Unreleased
 
 ### Added
+- Put a radio to sleep from the app (Tracker tab). It wakes when its USB cable is unplugged and plugged back in (needs a battery in the radio and a phone or computer on the cable), or on its button. Firmware command 0x71.
 
 - **One firmware image, two roles.** The Tracker tab has **Make it a tracker**
   and **Make it a phone radio**. A tracker boots standalone (relay, beacons and
