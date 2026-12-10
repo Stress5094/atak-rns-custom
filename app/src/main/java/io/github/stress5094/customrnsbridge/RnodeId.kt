@@ -15,8 +15,8 @@ import java.security.MessageDigest
  * last two bytes of the MD5 of its Bluetooth address (Bluetooth.h), and an
  * ESP32-S3 reports its base MAC as the USB serial string; its Bluetooth
  * address is that plus one. So the id can be worked out BEFORE pairing and
- * shown next to the list. Checked against two real boards (…76:40 -> 5775,
- * …20:B4 -> A591).
+ * shown next to the list. Checked against two real boards, whose
+ * advertised ids matched the ones computed here.
  *
  * Only for boards whose USB serial is a MAC (the ESP32-S3 native USB ones). A
  * CP2102 board reports a short serial; those return null and the list simply
@@ -25,7 +25,7 @@ import java.security.MessageDigest
 object RnodeId {
     private const val ESPRESSIF = 0x303A
 
-    /** "F8:5B:1B:A6:76:40" -> "5775", or null when [serial] is not a MAC. */
+    /** "02:00:5E:10:00:40" -> "D9F1", or null when [serial] is not a MAC. */
     fun fromUsbSerial(serial: String?): String? {
         val parts = serial?.trim()?.split(":") ?: return null
         if (parts.size != 6) return null

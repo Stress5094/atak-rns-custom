@@ -5,26 +5,27 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RnodeIdTest {
-    // Both pairs were read off real boards: the id the board advertised over
-    // Bluetooth, and the serial string its USB port reported.
+    // The algorithm was checked against two real boards (id advertised over
+    // Bluetooth vs serial string); these serials are made up, with expected
+    // ids computed independently as MD5 of the MAC plus one.
     @Test fun phonesBoardMatchesWhatItAdvertises() =
-        assertEquals("5775", RnodeId.fromUsbSerial("F8:5B:1B:A6:76:40"))
+        assertEquals("D9F1", RnodeId.fromUsbSerial("02:00:5E:10:00:40"))
 
     @Test fun trackerBoardMatchesWhatItAdvertises() =
-        assertEquals("A591", RnodeId.fromUsbSerial("F8:5B:1B:A7:20:B4"))
+        assertEquals("00DB", RnodeId.fromUsbSerial("02:00:5E:10:00:B4"))
 
     @Test fun lowercaseAndPaddingAreFine() =
-        assertEquals("5775", RnodeId.fromUsbSerial(" f8:5b:1b:a6:76:40 "))
+        assertEquals("D9F1", RnodeId.fromUsbSerial(" 02:00:5e:10:00:40 "))
 
     // ...:FF + 1 wraps to ...:00 (the carry does not reach the byte before);
-    // expected value computed independently as MD5(f85b1ba67600), last two bytes.
+    // expected value computed independently as MD5(02005e100000), last two bytes.
     @Test fun lastByteWrapsAround() =
-        assertEquals("142D", RnodeId.fromUsbSerial("F8:5B:1B:A6:76:FF"))
+        assertEquals("90A9", RnodeId.fromUsbSerial("02:00:5E:10:00:FF"))
 
     @Test fun aSerialThatIsNotAMacHasNoId() {
         assertNull(RnodeId.fromUsbSerial("0001"))          // a CP2102 board
-        assertNull(RnodeId.fromUsbSerial("F8:5B:1B:A6:76"))
-        assertNull(RnodeId.fromUsbSerial("F8:5B:1B:A6:76:ZZ"))
+        assertNull(RnodeId.fromUsbSerial("02:00:5E:10:00"))
+        assertNull(RnodeId.fromUsbSerial("02:00:5E:10:00:ZZ"))
         assertNull(RnodeId.fromUsbSerial(""))
         assertNull(RnodeId.fromUsbSerial(null))
     }
