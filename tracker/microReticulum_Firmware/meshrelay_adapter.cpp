@@ -346,7 +346,11 @@ static const double MOVE_MIN_HELD_S = 20.0;
 // 550 in the next, because a just-acquired fix has an unsettled velocity
 // solution as well as an unsettled position. Speed read at the first fix
 // would be worse than the distance test it replaces.
-static const float MOVE_SPEED_MPS = 0.5f;
+// Raised from 0.5 to 1.0 on 2026-12-10: a parked tracker indoors, at 8-11
+// satellites and HDOP 1.1-1.5, read 0.52, 0.69 and 0.90 m/s on single fixes
+// and reached the two-vote quorum at 0.52. Walking is ~1.4 m/s, so 1.0 still
+// catches it with margin.
+static const float MOVE_SPEED_MPS = 1.0f;
 
 // The sleep-inhibit signal, kept separate from TxPolicy::moving() on purpose.
 //
@@ -794,6 +798,9 @@ static void gnss_pump(double now_s) {
     }
     const bool speed_moving = g_speed_moving;
 
+    // Speed is the authority once the receiver reports it; scatter in the
+    // position must not make a parked tracker "move".
+    g_tx.set_distance_counts(!g_module_has_speed);
     const meshrelay::TxReason why =
         g_tx.decide(f.lat_e7, f.lon_e7, now_s, fix_mature, speed_moving);
     if (why == meshrelay::TX_SUPPRESSED) {
@@ -858,6 +865,13 @@ static void gnss_pump(double now_s) {
     INFOF("[meshrelay] position sent (%s): %d sats, hdop %.1f, hae %.0fm, %u bytes",
           meshrelay::tx_reason_name(why), (int)f.sats, (double)f.hdop,
           (double)f.hae_m, (unsigned)wn);
+    // Why a position went out, in numbers: the speed the receiver reported,
+    // whether the speed vote said moving, and the fix itself, so the distance
+    // from the previous send can be worked out from two lines. Added to tell
+    // receiver scatter from real travel on a parked bench tracker.
+    INFOF("[meshrelay]   speed %.2f m/s, speed-vote %s, lat %ld lon %ld (e7)",
+          (double)f.speed_mps, speed_moving ? "moving" : "still",
+          (long)f.lat_e7, (long)f.lon_e7);
 }
 
 void meshrelay_register_provisioning() {

@@ -207,6 +207,23 @@ static void test_tx_policy() {
     ok(r.decide(LAT + 20000000, LON, 3005.0) == TX_SUPPRESSED,
        "an implausible jump is not an onset");
 
+    // A receiver that reports ground speed is the authority: scatter in the
+    // position must not make a parked tracker move (bench, 2026-12-10: 20-45 m
+    // of drift a minute at HDOP ~1.3 with the speed reading 0.00).
+    TxPolicy w;
+    w.set_distance_counts(false);
+    w.commit(LAT, LON, 4000.0, true, false);
+    ok(w.decide(LAT_50M, LON, 4060.0, true, false) == TX_SUPPRESSED,
+       "50 m of scatter with speed 0 is not movement");
+    w.commit(LAT_50M, LON, 4060.0, true, false);
+    ok(!w.moving(), "and does not latch the moving flag");
+    ok(w.decide(LAT_50M, LON, 4065.0, true, true) == TX_ONSET,
+       "real speed still starts movement at once");
+    TxPolicy x;                       // a receiver with no speed keeps the old test
+    x.commit(LAT, LON, 5000.0);
+    ok(x.decide(LAT_25M, LON, 5005.0) == TX_ONSET,
+       "without speed, distance still counts");
+
     // The stale time must outlast the slowest report we make.
     ok((double)TxPolicy::stale_s() > TX_HEARTBEAT_S,
        "stale time covers the heartbeat", std::to_string(TxPolicy::stale_s()));
