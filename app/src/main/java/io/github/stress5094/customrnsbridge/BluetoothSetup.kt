@@ -10,6 +10,8 @@ import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
@@ -82,7 +84,36 @@ class BluetoothSetup(
     private fun MaterialAlertDialogBuilder.showIfAlive(): AlertDialog? =
         if (alive()) show() else null
 
+    /**
+     * True (and a dialog shown) when Bluetooth permission is missing. A scan
+     * without BLUETOOTH_SCAN does not just fail: the Bluetooth service throws
+     * a SecurityException into the app and the whole process dies, mid-way
+     * through switching the radio (found on a bench phone 2026-12-10). The
+     * permission is often denied with "don't ask again", in which case Android
+     * will not show its own prompt, so the only way forward is the app's
+     * settings page.
+     */
+    private fun permissionMissing(): Boolean {
+        if (RadioLinkDialog.hasPermissions(activity)) return false
+        if (alive()) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle("Bluetooth permission needed")
+                .setMessage("This app needs the \"Nearby devices\" permission to find " +
+                    "and pair the radio. Tap Open settings, then Permissions, then " +
+                    "Nearby devices, and choose Allow. Then try again.")
+                .setNegativeButton("Not now", null)
+                .setPositiveButton("Open settings") { _, _ ->
+                    activity.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", activity.packageName, null)))
+                }
+                .show()
+        }
+        return true
+    }
+
     fun start() {
+        if (permissionMissing()) return
         manualPairing = false
         title = "Switch to Bluetooth"
         showProgress()
@@ -98,6 +129,7 @@ class BluetoothSetup(
      * touch the bridge: with no cable there is nothing to ask the radio.
      */
     fun pairNew() {
+        if (permissionMissing()) return
         manualPairing = true
         title = "Pair by Bluetooth"
         showProgress()
