@@ -231,8 +231,10 @@ class RadioLinkDialog(
                 }
             })
             body.addView(TextView(activity).apply {
+                val onCable = RnodeId.onUsbCable(activity)
                 text = "Pairs the radio by Bluetooth and switches over. Keep the " +
-                    "cable in until the bridge restarts."
+                    "cable in until the bridge restarts." +
+                    (if (onCable != null) "\nOn the cable now: Node ID $onCable." else "")
                 textSize = 12f
                 setTextColor(COLOR_IDLE)
                 setPadding(0, dp(2), 0, dp(10))

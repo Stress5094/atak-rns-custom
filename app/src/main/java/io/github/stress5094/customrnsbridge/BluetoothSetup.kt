@@ -117,7 +117,9 @@ class BluetoothSetup(
         manualPairing = false
         title = "Switch to Bluetooth"
         showProgress()
-        say("Turning on the radio's Bluetooth…")
+        val onCable = RnodeId.onUsbCable(activity)
+        say((if (onCable != null) "Radio on the USB cable: Node ID $onCable\n\n" else "") +
+            "Turning on the radio's Bluetooth…")
         executor.execute { radioSteps() }
     }
 
@@ -301,16 +303,26 @@ class BluetoothSetup(
     @SuppressLint("MissingPermission")
     private fun askWhich(candidates: List<Triple<BluetoothDevice, Int, String>>, pin: String) {
         dialog?.dismiss()
-        val labels = candidates.map { (_, rssi, name) ->
+        // The id the cable's board will advertise, when the board says it (an
+        // ESP32-S3 does). That radio goes first and is marked, so the answer
+        // is not left to signal strength: a stronger radio on a nearby table
+        // is a different board.
+        val onCable = if (manualPairing) null else RnodeId.onUsbCable(activity)
+        val ordered = candidates.sortedByDescending {
+            onCable != null && Ui.rnodeNodeId(it.third) == onCable
+        }
+        val labels = ordered.map { (_, rssi, name) ->
             val id = Ui.rnodeNodeId(name)
-            (if (id != null) "Node ID $id" else name) + "  ·  $rssi dBm"
+            (if (id != null) "Node ID $id" else name) + "  ·  $rssi dBm" +
+                (if (onCable != null && id == onCable) "  ·  ON THE USB CABLE" else "")
         }.toTypedArray()
         choiceDialog = MaterialAlertDialogBuilder(activity)
             .setTitle(if (manualPairing) "Which radio is showing the code?"
+                      else if (onCable != null) "Which radio is on the cable? (Node ID $onCable)"
                       else "Which radio is on the cable?")
             .setItems(labels) { _, index ->
                 choiceDialog = null
-                val (device, _, name) = candidates[index]
+                val (device, _, name) = ordered[index]
                 if (device.bondState == BluetoothDevice.BOND_BONDED) {
                     finish(device, name)
                 } else if (manualPairing) {
