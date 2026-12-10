@@ -174,7 +174,7 @@ class OnboardingActivity : AppCompatActivity() {
             addServer(text)
         } else {
             serverMessage = "That code is not a settings server. To take settings " +
-                "from another phone, use Status → Scan QR after this guide."
+                "from another phone, use Home → Scan QR after this guide."
             if (step == STEP_SERVER) render(preserveScroll = true)
         }
     }
@@ -721,7 +721,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun renderRadio() {
         paragraph("Choose one way to connect. You can change it later in " +
-            "Status → Radio link.").also { body.addView(it) }
+            "Home → Radio link.").also { body.addView(it) }
 
         radioChoice(
             "USB cable",
@@ -738,7 +738,7 @@ class OnboardingActivity : AppCompatActivity() {
             RadioMode.USB -> renderUsbRadio()
             RadioMode.BLUETOOTH -> renderBluetoothRadio()
             RadioMode.FM -> body.addView(paragraph(
-                "This phone is set to FM only. Use Status → Radio link to " +
+                "This phone is set to FM only. Use Home → Radio link to " +
                     "return to an RNode."
             ))
             RadioMode.NONE -> body.addView(paragraph(
@@ -750,7 +750,7 @@ class OnboardingActivity : AppCompatActivity() {
         body.addView(paragraph(
             "Teammates see this name with the node ID after it. It starts as " +
                 "the phone's own name, and you can change it here or later " +
-                "on the Status tab."
+                "on the Home tab."
         ))
         val field = EditText(this).apply {
             setText(NodeName.effective(this@OnboardingActivity))
@@ -1025,7 +1025,7 @@ class OnboardingActivity : AppCompatActivity() {
         }))
         body.addView(paragraph(
             "No server? That is fine. Another phone can share its settings by " +
-                "QR code later from Status → Scan QR."
+                "QR code later from Home → Scan QR."
         ))
     }
 
@@ -1251,19 +1251,19 @@ class OnboardingActivity : AppCompatActivity() {
     private fun renderSettingsHelp() {
         body.addView(paragraph(
             "You are set up. These are the two places to change radio settings " +
-                "later; both are on the Status tab."
+                "later; both are on the Home tab."
         ))
 
         body.addView(section("Change LoRa and network settings"))
-        body.addView(bullet("Status → Network settings: passphrase, LoRa preset, " +
+        body.addView(bullet("Home → Network settings: passphrase, LoRa preset, " +
             "frequency and transmit power. Every phone must match all of them."))
-        body.addView(bullet("Status → Radio link: which radio, USB or Bluetooth, and " +
+        body.addView(bullet("Home → Radio link: which radio, USB or Bluetooth, and " +
             "FM backup."))
 
         body.addView(section("Take settings from another phone"))
-        body.addView(bullet("On the phone that has the right settings: Status → " +
+        body.addView(bullet("On the phone that has the right settings: Home → " +
             "Share settings, and show its QR code."))
-        body.addView(bullet("On this phone: Status → Scan QR. It shows what will " +
+        body.addView(bullet("On this phone: Home → Scan QR. It shows what will " +
             "change and asks for your PIN."))
 
         body.addView(section("Coverage map"))

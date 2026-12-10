@@ -1954,9 +1954,14 @@ class MainActivity : AppCompatActivity() {
             val on = RadioLink.advancedEnabled(this@MainActivity) &&
                 TrackerFlashUi.enabled(this@MainActivity)
             nav.menu.findItem(5).isVisible = on
+            // Share follows the same switch, but is not gated by the
+            // tracker-flashing toggle.
+            val shareOn = RadioLink.shareTabEnabled(this@MainActivity)
+            nav.menu.findItem(4).isVisible = shareOn
             // Turning it off while standing on the tab would otherwise leave
             // the page showing with no way back to it.
             if (!on && currentTab == 5) showTab(1)
+            if (!shareOn && currentTab == 4) showTab(1)
         }
         val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = "Expert mode"
@@ -1988,7 +1993,7 @@ class MainActivity : AppCompatActivity() {
             }))
         val statusDetailsSwitch =
             com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                text = "Show detailed status on the Status tab"
+                text = "Show detailed status on the Home tab"
                 isChecked = RadioLink.statusDetails(this@MainActivity)
                 setOnCheckedChangeListener { _, on ->
                     RadioLink.setStatusDetails(this@MainActivity, on)
@@ -2002,7 +2007,7 @@ class MainActivity : AppCompatActivity() {
                 "One phone hosts; each phone approves a change with its own PIN " +
                 "(or trusts the host), and everyone switches at the same moment. " +
                 "Nothing is sent over the radio. Share settings and Scan QR on the " +
-                "Status tab work without it."
+                "Home tab work without it."
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, 0, 0, dp(8))
@@ -2532,7 +2537,7 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(TextView(this).apply {
             text = "Every phone must match all of these: compare the Network key line " +
-                "on the Status tab. The frequency must be legal where you are."
+                "on the Home tab. The frequency must be legal where you are."
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, dp(12), 0, 0)

@@ -542,7 +542,7 @@ class RadioLinkDialog(
         }
         box.addView(preRollGroup)
         box.addView(TextView(activity).apply {
-            text = "The Status tab's net code is still the only check that " +
+            text = "The Home tab's net code is still the only check that " +
                 "both ends agree."
             textSize = 12f
         })
