@@ -40,6 +40,15 @@ extern uint8_t device_uid[];
 static const size_t DEVICE_UID_LEN_MESHRELAY = 6;
 extern uint32_t lora_bitrate;
 
+// The boot-time role. MODE_TNC (0x12, Config.h) is what `rnodeconf --tnc`
+// writes to EEPROM: the board boots standalone, which is what a tracker or a
+// phoneless relay is. Anything else is MODE_HOST: a phone or a laptop drives
+// the radio, and the relay and GNSS must stay out of its way -- both would
+// otherwise transmit on a radio the host believes it owns. One image, two
+// roles; the role is the EEPROM mode, not a build.
+extern uint8_t op_mode;
+static const uint8_t kRoleTnc = 0x12;   // = MODE_TNC; checked below
+
 // ---------------------------------------------------------------------------
 // Provisioning: how a key and a name reach a node with no phone attached.
 //
@@ -1383,6 +1392,12 @@ void meshrelay_setup() {
     if (g_ready) return;
     if (!g_enabled) {
         INFO("[meshrelay] disabled by provisioning");
+        return;
+    }
+    if (op_mode != kRoleTnc) {
+        // Not an error and not a fault: this board is somebody's radio.
+        // Boot into standalone mode (rnodeconf --tnc) to make it a tracker.
+        INFO("[meshrelay] host-controlled radio: relay, beacons and GNSS stay off");
         return;
     }
 
