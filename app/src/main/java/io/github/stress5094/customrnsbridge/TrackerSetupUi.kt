@@ -756,18 +756,18 @@ class TrackerSetupUi(private val act: MainActivity) {
         MaterialAlertDialogBuilder(act)
             .setTitle("Put this radio to sleep?")
             .setMessage(
-                "${Ui.usbName(dev.productName, dev.deviceName)} will switch off " +
-                    "completely and disappear from USB. If it is this phone's " +
-                    "radio, the phone loses it.\n\n" +
-                    "To wake it: plug its USB cable in again (unplug it first if it " +
-                    "is already plugged in; it notices within a minute), or press " +
-                    "the radio's own button (PRG).\n\n" +
-                    "Waking on the cable needs a battery in the radio and a phone " +
-                    "or computer on the other end; a plain charger does not wake " +
-                    "it. The radio checks the cable once a minute while asleep, " +
-                    "which uses a little battery. \"Button only\" skips that check.")
+                "${Ui.usbName(dev.productName, dev.deviceName)} will switch its " +
+                    "radio, amplifier and GPS off and drop to its lowest power " +
+                    "state, and disappear from USB. If it is this phone's radio, " +
+                    "the phone loses it.\n\n" +
+                    "To wake it: unplug its USB cable and plug it in again (it " +
+                    "notices within a minute and starts up normally), or press " +
+                    "the radio's own button (PRG). If the cable is already in " +
+                    "when you tap Sleep, it stays asleep until the cable has " +
+                    "been out and back.\n\n" +
+                    "Waking on the cable needs a phone or computer on the other " +
+                    "end; a plain charger does not wake it.")
             .setNegativeButton("Cancel", null)
-            .setNeutralButton("Button only") { _, _ -> runSleep(1) }
             .setPositiveButton("Sleep") { _, _ -> runSleep(2) }
             .show()
     }
