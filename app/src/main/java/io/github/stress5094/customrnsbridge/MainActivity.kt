@@ -563,6 +563,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        flashUi.destroy()
         executor.shutdownNow()
         coverageExecutor.shutdownNow()
         basemapExecutor.shutdownNow()
@@ -1914,6 +1915,9 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this@MainActivity, OnboardingActivity::class.java)
                     .putExtra(OnboardingActivity.EXTRA_MANUAL, true))
             }
+        }))
+        box.addView(full(Ui.outlined(this, "Put the radio to sleep").apply {
+            setOnClickListener { flashUi.sleepFromMore() }
         }))
         box.addView(TextView(this).apply {
             text = "The log, and bench diagnostics for setting up and troubleshooting " +

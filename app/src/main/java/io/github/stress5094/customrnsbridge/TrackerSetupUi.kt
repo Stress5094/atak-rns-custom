@@ -135,7 +135,6 @@ class TrackerSetupUi(private val act: MainActivity) {
     private lateinit var renameButton: com.google.android.material.button.MaterialButton
     private lateinit var roleTrackerButton: com.google.android.material.button.MaterialButton
     private lateinit var roleRadioButton: com.google.android.material.button.MaterialButton
-    private lateinit var sleepButton: com.google.android.material.button.MaterialButton
     // A first suggestion is filled in once, so a tracker that is provisioned
     // without anyone touching the name still gets a distinct one; and the
     // callsign follows the name until the operator types a callsign of their
@@ -144,6 +143,13 @@ class TrackerSetupUi(private val act: MainActivity) {
     private var autoCallsign = ""
 
     private val busy: Boolean get() = flashBusy
+    private var usbWatcher: BroadcastReceiver? = null
+
+    /** Stop watching USB; called when the activity goes away. */
+    fun destroy() {
+        usbWatcher?.let { try { act.unregisterReceiver(it) } catch (_: Exception) {} }
+        usbWatcher = null
+    }
     private var hasMeshKey = false
 
     // -- discovery ---------------------------------------------------------
@@ -366,19 +372,6 @@ class TrackerSetupUi(private val act: MainActivity) {
             isEnabled = false
         }
         box.addView(roleRadioButton)
-        sleepButton = Ui.tonal(act, "Put the radio to sleep").apply {
-            setOnClickListener { confirmAndSleep() }
-            isEnabled = false
-        }
-        box.addView(sleepButton)
-        box.addView(TextView(act).apply {
-            text = "Sleep switches the radio, the amplifier and the GPS off. " +
-                "Plug its cable in again, or press its button, to wake it. Only a USB-connected " +
-                "radio can be put to sleep from here; it cannot be reached " +
-                "while a phone holds it over Bluetooth."
-            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
-            setPadding(0, dp(2), 0, dp(6))
-        })
 
         // -- Names ----------------------------------------------------------
         // Two names, in two places: the NODE NAME is how phones list the
@@ -514,6 +507,20 @@ class TrackerSetupUi(private val act: MainActivity) {
         // drawn now.
         Run.ui = java.lang.ref.WeakReference(this)
         if (flashBusy || Run.lines.isNotEmpty()) renderRun()
+        // The board line used to update only when the tab was opened, so a
+        // board that went to sleep (or was unplugged) kept showing as attached.
+        if (usbWatcher == null) {
+            usbWatcher = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: Intent?) {
+                    if (::deviceLine.isInitialized) main.post { refresh() }
+                }
+            }
+            val f = IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            ContextCompat.registerReceiver(act, usbWatcher, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
         return box
     }
 
@@ -642,7 +649,6 @@ class TrackerSetupUi(private val act: MainActivity) {
             (nodeNameInput.text.isNotBlank() || callsignInput.text.isNotBlank())
         roleTrackerButton.isEnabled = !busy && devs.isNotEmpty()
         roleRadioButton.isEnabled = !busy && devs.isNotEmpty()
-        sleepButton.isEnabled = !busy && devs.isNotEmpty()
     }
 
     // -- provisioning (mesh key + node name) ------------------------------
@@ -751,7 +757,21 @@ class TrackerSetupUi(private val act: MainActivity) {
             .show()
     }
 
-    private fun confirmAndSleep() {
+    /** The More tab's "Put the radio to sleep": same flow, with its own result box. */
+    fun sleepFromMore() {
+        if (boards().isEmpty()) {
+            MaterialAlertDialogBuilder(act)
+                .setTitle("No radio on the USB cable")
+                .setMessage("Plug the radio into this phone's USB port first. A radio " +
+                    "connected by Bluetooth cannot be put to sleep from here.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        confirmAndSleep(showResult = true)
+    }
+
+    private fun confirmAndSleep(showResult: Boolean = false) {
         val dev = boards().firstOrNull() ?: return
         MaterialAlertDialogBuilder(act)
             .setTitle("Put this radio to sleep?")
@@ -768,11 +788,11 @@ class TrackerSetupUi(private val act: MainActivity) {
                     "Waking on the cable needs a phone or computer on the other " +
                     "end; a plain charger does not wake it.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Sleep") { _, _ -> runSleep(2) }
+            .setPositiveButton("Sleep") { _, _ -> runSleep(2, showResult) }
             .show()
     }
 
-    private fun runSleep(mode: Int) {
+    private fun runSleep(mode: Int, showResult: Boolean = false) {
         if (flashBusy) return
         flashBusy = true
         beginRun("putting the radio to sleep")
@@ -798,6 +818,13 @@ class TrackerSetupUi(private val act: MainActivity) {
                         else "FAILED — see the log; the radio was not put to sleep"
                     Log.i(TAG, "sleep mode=$mode rc=$rc: $verdict")
                     endRun(verdict, null, keepBar = false)
+                    if (showResult) {
+                        MaterialAlertDialogBuilder(act)
+                            .setTitle(if (ok) "Radio asleep" else "Could not put the radio to sleep")
+                            .setMessage(Run.lines.lastOrNull() ?: verdict)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
                 }
             }
         }
