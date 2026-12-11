@@ -477,6 +477,27 @@ void dump_filesystem(const char* basepath, uint8_t level = 0, uint8_t max_level 
   RTC_DATA_ATTR uint8_t sleep_usb_seen_absent = 0;
   #define SLEEP_USB_POLL_US   (60ULL * 1000000ULL)
   #define SLEEP_USB_WINDOW_MS 2500
+  // A plain charger or power bank is not a USB host, so the check above never
+  // sees it. It does lift the battery pin, though: on the V4 a full cell read
+  // about 13 counts (55 mV) higher on a cable than on its own, against noise
+  // of +-2. Each wake compares the pin with the lowest reading seen since the
+  // board went to sleep; a rise of SLEEP_VBAT_RISE counts means power arrived.
+  // The first wake only sets the baseline (the cell is still recovering from
+  // the load it was under when it went to sleep).
+  RTC_DATA_ATTR uint16_t sleep_vbat_base = 0xFFFF;   // 0xFFFF = not taken yet
+  RTC_DATA_ATTR uint16_t sleep_vbat_hist[24];        // raw readings, for the bench
+  RTC_DATA_ATTR uint8_t  sleep_vbat_n = 0;
+  #define SLEEP_VBAT_RISE 8
+  #if BOARD_MODEL == BOARD_HELTEC32_V4
+  static uint16_t sleep_read_vbat() {
+    pinMode(37, OUTPUT); digitalWrite(37, HIGH);     // switch the divider on
+    delay(10);
+    uint32_t sum = 0;
+    for (uint8_t i = 0; i < 8; i++) { sum += analogRead(1); delay(2); }
+    digitalWrite(37, LOW);                           // and off: it would drain the cell
+    return (uint16_t)(sum / 8);
+  }
+  #endif
 #endif
 
 void sleep_now();
@@ -499,7 +520,15 @@ void setup() {
         if (HWCDC::isPlugged()) { plugged = true; break; }
       }
       if (!plugged) sleep_usb_seen_absent = 1;
-      if (!(plugged && sleep_usb_seen_absent)) {
+      bool charger = false;
+      {
+        uint16_t v = sleep_read_vbat();
+        if (sleep_vbat_n < 24) sleep_vbat_hist[sleep_vbat_n++] = v;
+        if (sleep_vbat_base == 0xFFFF) sleep_vbat_base = v;
+        else if (v >= sleep_vbat_base + SLEEP_VBAT_RISE) charger = true;
+        else if (v < sleep_vbat_base) sleep_vbat_base = v;
+      }
+      if (!((plugged && sleep_usb_seen_absent) || charger)) {
         #if BOARD_MODEL == BOARD_HELTEC32_V4
           pinMode(34, OUTPUT); digitalWrite(34, HIGH);
           gpio_hold_en((gpio_num_t)34); gpio_deep_sleep_hold_en();
@@ -518,6 +547,14 @@ void setup() {
   fifo_init(&serialFIFO, serialBuffer, CONFIG_UART_BUFFER_SIZE);
 
   Serial.begin(serial_baudrate);
+  #if HAS_SLEEP == true && PLATFORM == PLATFORM_ESP32 && BOARD_MODEL == BOARD_HELTEC32_V4
+    if (sleep_vbat_n > 0) {   // what the sleep checks saw, for the bench; once only
+      Serial.printf("\n[sleep] vbat base=%u hist:", sleep_vbat_base);
+      for (uint8_t k = 0; k < sleep_vbat_n; k++) Serial.printf(" %u", sleep_vbat_hist[k]);
+      Serial.print("\n");
+      sleep_vbat_n = 0;
+    }
+  #endif
 
   // Redirect stdout to KISS framed logs
   install_kiss_stdout();
@@ -2912,6 +2949,8 @@ void sleep_now() {
         gpio_deep_sleep_hold_en();
       #endif
       sleep_usb_seen_absent = 0;
+      sleep_vbat_base = 0xFFFF;
+      sleep_vbat_n = 0;
       if (sleep_wake_on_usb) esp_sleep_enable_timer_wakeup(SLEEP_USB_POLL_US);
       esp_sleep_enable_ext0_wakeup(PIN_WAKEUP, WAKEUP_LEVEL);
       esp_deep_sleep_start();

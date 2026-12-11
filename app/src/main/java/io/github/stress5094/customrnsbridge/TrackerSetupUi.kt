@@ -785,8 +785,9 @@ class TrackerSetupUi(private val act: MainActivity) {
                     "the radio's own button (PRG). If the cable is already in " +
                     "when you tap Sleep, it stays asleep until the cable has " +
                     "been out and back.\n\n" +
-                    "Waking on the cable needs a phone or computer on the other " +
-                    "end; a plain charger does not wake it.")
+                    "A plain wall charger or power bank also wakes it, within " +
+                    "a minute or two, once it has been asleep for a minute or " +
+                    "more with nothing plugged in.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Sleep") { _, _ -> runSleep(2, showResult) }
             .show()
