@@ -1928,6 +1928,9 @@ class _PinSniffingSerial:
 _CMD_BT_CTRL_PIN = 0x62
 # Clears every pairing stored on the radio (the firmware's CMD_BT_UNPAIR).
 _CMD_BT_UNPAIR = 0x70
+# Deep sleep (the firmware's CMD_SLEEP): payload 1 = wake on the button only,
+# 2 = also wake when USB or a charger arrives.
+_CMD_SLEEP = 0x71
 
 
 def _make_rnode_serial():
@@ -6295,6 +6298,44 @@ def enable_rnode_bluetooth(mode):
         return ("Bluetooth switched on at the radio. Scan for it, pair, then "
                 "switch this phone's link to Bluetooth")
     return "Bluetooth switched off at the radio"
+
+
+def sleep_rnode(mode):
+    """Put the radio into deep sleep, over whichever link this phone is using.
+
+    Kotlin entry point. `mode` is 1 (wake on the radio's button only) or 2 (also
+    wake when a cable or charger is plugged in). Returns a message for the UI.
+
+    Sent through the bridge's own link, so it works over Bluetooth as well as
+    the cable. Like the Bluetooth commands it reports only that the command was
+    SENT: over Bluetooth the radio's confirmation can be lost as it drops the
+    link, and the radio disappears either way, so waiting for it proves nothing.
+    """
+    if _radio_firmware == RADIO_MESHTASTIC:
+        return _NOT_AN_RNODE % "Putting the radio to sleep from here"
+    try:
+        mode = int(mode)
+    except (TypeError, ValueError):
+        mode = 0
+    if mode not in (1, 2):
+        return "Unknown sleep mode %r" % (mode,)
+    iface = _lora_iface
+    if iface is None or not getattr(iface, "online", False):
+        return ("No link to the radio right now -- wait for it to show as "
+                "connected, then try again")
+    command = bytes([0xC0, _CMD_SLEEP, mode, 0xC0])
+    try:
+        with _rnode_tx_lock:
+            written = iface.serial.write(command)
+    except Exception as e:
+        RNS.log("[cot-bridge] could not send the sleep command: %r" % (e,),
+                RNS.LOG_ERROR)
+        return "Could not reach the radio: %s" % e
+    if written != len(command):
+        return "The radio only took %d of %d bytes" % (written, len(command))
+    RNS.log("[cot-bridge] sent sleep command (mode %d) to the radio" % mode,
+            RNS.LOG_NOTICE)
+    return "Sleep command sent to the radio"
 
 
 # The firmware's own "flash the light" command: one payload byte, the number of

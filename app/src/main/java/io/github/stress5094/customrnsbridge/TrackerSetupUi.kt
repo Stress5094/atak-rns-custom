@@ -712,16 +712,65 @@ class TrackerSetupUi(private val act: MainActivity) {
 
     /** The More tab's "Put the radio to sleep": same flow, with its own result box. */
     fun sleepFromMore() {
-        if (boards().isEmpty()) {
-            MaterialAlertDialogBuilder(act)
-                .setTitle("No radio on the USB cable")
-                .setMessage("Plug the radio into this phone's USB port first. A radio " +
-                    "connected by Bluetooth cannot be put to sleep from here.")
-                .setPositiveButton("OK", null)
-                .show()
+        // The phone's radio is on Bluetooth: send the command through the
+        // bridge's own link. Checked before the cable because a radio held over
+        // Bluetooth ignores its USB port, even with the cable plugged in.
+        if (RadioLink.isBluetooth(act) && !RadioLink.isMeshtastic(act)) {
+            confirmAndSleepOverBluetooth()
             return
         }
-        confirmAndSleep(showResult = true)
+        if (boards().isNotEmpty()) {
+            confirmAndSleep(showResult = true)
+            return
+        }
+        MaterialAlertDialogBuilder(act)
+            .setTitle("No radio to put to sleep")
+            .setMessage("Plug the radio into this phone's USB port, or connect to it " +
+                "by Bluetooth in Radio link first.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun confirmAndSleepOverBluetooth() {
+        val name = RadioLink.bleName(act) ?: "The radio"
+        MaterialAlertDialogBuilder(act)
+            .setTitle("Put this radio to sleep?")
+            .setMessage(
+                "$name will switch its radio, amplifier and GPS off and drop to " +
+                    "its lowest power state. This phone loses it, and keeps " +
+                    "trying to reconnect until it wakes.\n\n" +
+                    "To wake it: press the radio's own button (PRG), plug in a " +
+                    "USB cable (a phone or computer), or plug in a wall charger " +
+                    "or power bank. The cable or charger takes up to a minute or " +
+                    "two to notice, and only works once the radio has been " +
+                    "asleep for a minute or more with nothing plugged in.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Sleep") { _, _ -> sleepOverBluetooth() }
+            .show()
+    }
+
+    private fun sleepOverBluetooth() {
+        worker.execute {
+            val reply = try {
+                PythonRnsService.call("sleep_rnode", "2").orEmpty()
+            } catch (e: Exception) {
+                "Could not reach the radio: ${e.message}"
+            }
+            val sent = reply.startsWith("Sleep command sent")
+            Log.i(TAG, "sleep over bluetooth: $reply")
+            main.post {
+                MaterialAlertDialogBuilder(act)
+                    .setTitle(if (sent) "Sleep command sent" else "Could not put the radio to sleep")
+                    .setMessage(
+                        if (sent) "The radio should go quiet in a moment. The app " +
+                            "cannot confirm it over Bluetooth, because the radio " +
+                            "drops the link as it sleeps. If it is still showing as " +
+                            "connected after half a minute, try again."
+                        else reply.ifEmpty { "The bridge is not running." })
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
     }
 
     private fun confirmAndSleep(showResult: Boolean = false) {

@@ -68,5 +68,35 @@ class PairingForgetsOldPairings(unittest.TestCase):
         self.assertEqual(self.iface.serial.writes, [b"\xc0\x46\x00\xc0"])
 
 
+class SleepOverTheBridgeLink(unittest.TestCase):
+    """The sleep command goes out the same link the phone is using, so it works
+    over Bluetooth as well as the cable."""
+
+    def setUp(self):
+        self.iface = _Iface()
+        for name, value in (("_lora_iface", self.iface),
+                            ("_radio_firmware", rns_bridge.RADIO_RNODE)):
+            old = getattr(rns_bridge, name, None)
+            setattr(rns_bridge, name, value)
+            self.addCleanup(setattr, rns_bridge, name, old)
+
+    def test_mode_two_sends_the_sleep_command(self):
+        self.assertIn("sent", rns_bridge.sleep_rnode("2"))
+        self.assertEqual(self.iface.serial.writes, [b"\xc0\x71\x02\xc0"])
+
+    def test_mode_one_sends_button_only(self):
+        rns_bridge.sleep_rnode(1)
+        self.assertEqual(self.iface.serial.writes, [b"\xc0\x71\x01\xc0"])
+
+    def test_an_unknown_mode_sends_nothing(self):
+        self.assertIn("Unknown", rns_bridge.sleep_rnode("7"))
+        self.assertEqual(self.iface.serial.writes, [])
+
+    def test_no_link_sends_nothing_and_says_why(self):
+        self.iface.online = False
+        self.assertIn("No link", rns_bridge.sleep_rnode("2"))
+        self.assertEqual(self.iface.serial.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
