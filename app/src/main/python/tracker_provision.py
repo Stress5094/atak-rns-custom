@@ -290,9 +290,11 @@ def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
 
     TRACKER: send this phone's radio settings, start the radio, save them as
     the boot config, turn Bluetooth off (a tracker should not advertise), and
-    reset. RADIO: delete the boot config and reset; Bluetooth is left as it is,
-    because the Bluetooth switch-over flow owns that. Either way the saved
-    config is read back first, and nothing is reset if it did not take.
+    reset. RADIO: delete the boot config, turn Bluetooth back on (the off
+    setting is saved on the board and survives a reflash or a role change, so
+    a former tracker would otherwise never advertise and could not be paired),
+    and reset. Either way the saved config is read back first, and nothing is
+    reset if it did not take.
     Returns 0 on success, non-zero otherwise.
     """
     emit = (lambda m: log.log(m)) if log is not None else (lambda m: None)
@@ -327,8 +329,8 @@ def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
             emit("error: the board did not %s the boot setting"
                  % ("save" if role == ROLE_TRACKER else "clear"))
             return 1
-        if role == ROLE_TRACKER:
-            t.write(_kiss(_CMD_BT_CTRL, b"\x00"))
+        # A tracker should not advertise; a plain radio must be able to pair.
+        t.write(_kiss(_CMD_BT_CTRL, b"\x00" if role == ROLE_TRACKER else b"\x01"))
         t.write(_kiss(_CMD_RESET, bytes([_RESET_BYTE])))
         emit("done: the board restarts as a %s"
              % ("tracker" if role == ROLE_TRACKER else "plain radio"))

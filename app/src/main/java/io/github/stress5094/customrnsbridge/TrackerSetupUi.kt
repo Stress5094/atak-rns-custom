@@ -750,7 +750,7 @@ class TrackerSetupUi(private val act: MainActivity) {
                 else
                     "${Ui.usbName(dev.productName, dev.deviceName)} will boot as a " +
                         "plain radio for a phone: no relay, no beacons, no GPS.\n\n" +
-                        "Its Bluetooth setting is left as it is.") +
+                        "Bluetooth is turned back on, so you can pair it.") +
                     "\n\nThe board restarts (about 30 s).")
             .setNegativeButton("Cancel", null)
             .setPositiveButton(if (tracker) "Make tracker" else "Make radio") { _, _ -> runRole(role) }

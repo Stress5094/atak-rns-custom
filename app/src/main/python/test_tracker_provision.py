@@ -282,12 +282,12 @@ class SetRoleTests(unittest.TestCase):
         self.assertTrue(b.reset)
         self.assertEqual(int.from_bytes(b.params[1], "big"), 915000000)
 
-    def test_radio_clears_the_boot_setting_and_leaves_bluetooth_alone(self):
+    def test_radio_clears_the_boot_setting_and_turns_bluetooth_back_on(self):
         b = FakeBoard(conf_ok=True)
         rc, log = self.run_role(b, "radio")
         self.assertEqual(rc, 0, log.lines)
         self.assertFalse(b.conf_ok)
-        self.assertIsNone(b.bt)
+        self.assertEqual(b.bt, b"\x01")
         self.assertTrue(b.reset)
 
     def test_a_save_the_board_refused_is_reported_and_nothing_is_reset(self):
