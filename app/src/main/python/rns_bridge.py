@@ -1926,6 +1926,8 @@ class _PinSniffingSerial:
 # The command the firmware answers a pairing request with. RNS knows nothing
 # about it; rnodeconf calls it CMD_BT_PIN.
 _CMD_BT_CTRL_PIN = 0x62
+# Clears every pairing stored on the radio (the firmware's CMD_BT_UNPAIR).
+_CMD_BT_UNPAIR = 0x70
 
 
 def _make_rnode_serial():
@@ -6250,6 +6252,16 @@ def enable_rnode_bluetooth(mode):
 
     command = bytes([0xC0, _CMD_BT_CTRL, state, 0xC0])
     try:
+        if state == 0x02:
+            # Forget every phone the radio has paired with before it pairs
+            # again. The phone may have dropped its side ("remove from
+            # remembered devices", a reflash), and a radio still holding the
+            # old key does not run the code exchange, so no code is reported
+            # and the pairing never completes. Only on a deliberate pairing
+            # request: ordinary reconnects keep their pairing.
+            with _rnode_tx_lock:
+                iface.serial.write(bytes([0xC0, _CMD_BT_UNPAIR, 0x01, 0xC0]))
+            time.sleep(0.3)
         with _rnode_tx_lock:
             written = iface.serial.write(command)
     except Exception as e:

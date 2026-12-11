@@ -17,6 +17,7 @@ list.
 - "Make it a phone radio" now turns Bluetooth back on. A tracker has it switched off, the setting survives the role change, and the radio could not be paired until it was re-enabled.
 - "Make it a tracker" now offers three ticks, all on by default: this phone's radio settings, this phone's network key, and the node name and callsign. It applies the key and names right after the role switch, once the board has restarted. Untick any to leave that part as the board has it. The name and callsign boxes, the random-name button and the brand-new-key option moved from the Tracker tab into that dialog; the tab now only holds the role buttons and the log. The standalone "Rename only" and "Provision" buttons are gone.
 - A saved Bluetooth radio that lost its pairing (after a reflash, or a switch between tracker and phone radio) no longer leaves the app looping on Android's own pairing prompt. When a radio is on the cable, the app now offers to re-pair it: it switches to the cable, restarts, and runs the Switch to Bluetooth flow, which reads the pairing code from the radio and enters it.
+- Putting a radio into pairing mode now first tells it to forget its stored pairings. A radio that kept an old key after the phone dropped its side did not run the code exchange, so no code was reported and the pairing timed out.
 
 - **One firmware image, two roles.** The Tracker tab has **Make it a tracker**
   and **Make it a phone radio**. A tracker boots standalone (relay, beacons and
