@@ -125,23 +125,14 @@ class TrackerSetupUi(private val act: MainActivity) {
     private lateinit var statusLine: TextView
     private lateinit var logView: TextView
     private lateinit var bar: LinearProgressIndicator
-    private lateinit var provisionButton: com.google.android.material.button.MaterialButton
-    private lateinit var generateButton: com.google.android.material.button.MaterialButton
-    private lateinit var provisionNewButton: com.google.android.material.button.MaterialButton
-    private lateinit var meshKeyLine: TextView
-    private lateinit var newKeyInput: EditText
-    private lateinit var nodeNameInput: EditText
-    private lateinit var callsignInput: EditText
-    private lateinit var suggestButton: com.google.android.material.button.MaterialButton
-    private lateinit var renameButton: com.google.android.material.button.MaterialButton
     private lateinit var roleTrackerButton: com.google.android.material.button.MaterialButton
     private lateinit var roleRadioButton: com.google.android.material.button.MaterialButton
-    // A first suggestion is filled in once, so a tracker that is provisioned
-    // without anyone touching the name still gets a distinct one; and the
-    // callsign follows the name until the operator types a callsign of their
-    // own.
-    private var suggestedOnce = false
-    private var autoCallsign = ""
+    // The name box in the tracker dialog starts from the last name used (or a
+    // fresh random "word-trkr"), so a tracker made without anyone touching the
+    // name still gets a distinct one. The callsign follows the name until the
+    // operator types a callsign of their own.
+    private var draftName = ""
+    private var meshKeyFp = ""
 
     private val busy: Boolean get() = flashBusy
     private var usbWatcher: BroadcastReceiver? = null
@@ -374,119 +365,6 @@ class TrackerSetupUi(private val act: MainActivity) {
         }
         box.addView(roleRadioButton)
 
-        // -- Names ----------------------------------------------------------
-        // Two names, in two places: the NODE NAME is how phones list the
-        // tracker (with its node id after it); the CALLSIGN is the label on its
-        // marker in ATAK. Both are filled in with a random "word-trkr" so no
-        // two trackers look alike on the map. Clear a field to leave that name
-        // as the tracker already has it.
-        box.addView(TextView(act).apply {
-            text = "Name"
-            Ui.heading(this)
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        box.addView(TextView(act).apply {
-            text = "The name is how phones list this tracker, followed by its " +
-                "node id. The callsign is its label in ATAK. Clear a box to " +
-                "keep what the tracker has now."
-            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
-            setPadding(0, 0, 0, dp(6))
-        })
-        nodeNameInput = EditText(act).apply {
-            hint = "Name, e.g. maple-trkr"
-            setSingleLine(true)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(31))
-            Ui.style(this, Ui.Type.BODY_MEDIUM)
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    val name = s?.toString().orEmpty().trim()
-                    val cs = callsignInput.text.toString().trim()
-                    if (cs.isEmpty() || cs == autoCallsign) {
-                        autoCallsign = name.take(23)
-                        callsignInput.setText(autoCallsign)
-                    }
-                    refresh()
-                }
-            })
-        }
-        box.addView(nodeNameInput)
-        callsignInput = EditText(act).apply {
-            hint = "Callsign in ATAK (follows the name)"
-            setSingleLine(true)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(23))
-            Ui.style(this, Ui.Type.BODY_MEDIUM)
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) { refresh() }
-            })
-        }
-        box.addView(callsignInput)
-        suggestButton = Ui.outlined(act, "New random name").apply {
-            setOnClickListener { suggestName(force = true) }
-        }
-        box.addView(suggestButton)
-        renameButton = Ui.tonal(act, "Rename only (keeps the key)").apply {
-            setOnClickListener { confirmAndRename() }
-            isEnabled = false
-        }
-        box.addView(renameButton)
-
-        box.addView(TextView(act).apply {
-            text = "Provision key"
-            Ui.heading(this)
-            setPadding(0, dp(12), 0, dp(4))
-        })
-
-        // -- Join this phone's mesh (the safe, common action) ---------------
-        box.addView(TextView(act).apply {
-            text = "Join this phone's mesh"
-            Ui.style(this, Ui.Type.TITLE_SMALL, Ui.onSurface(act))
-            setPadding(0, dp(6), 0, dp(2))
-        })
-        meshKeyLine = TextView(act).apply {
-            Ui.style(this, Ui.Type.BODY_MEDIUM, Ui.onSurfaceVariant(act))
-            setPadding(0, dp(0), 0, dp(6))
-            text = "Mesh key  \u2014"
-        }
-        box.addView(meshKeyLine)
-        provisionButton = Ui.filled(act, "Provision with this key").apply {
-            setOnClickListener { confirmAndProvision() }
-            isEnabled = false
-        }
-        box.addView(provisionButton)
-
-        // -- Start a new mesh (the rare, risky action) ----------------------
-        box.addView(TextView(act).apply {
-            text = "or start a brand-new mesh"
-            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
-            setPadding(0, dp(14), 0, dp(4))
-            gravity = android.view.Gravity.CENTER
-        })
-        box.addView(TextView(act).apply {
-            text = "Generates a NEW passphrase. Every phone must be re-keyed " +
-                "to match, or the tracker will be alone on its own mesh."
-            Ui.style(this, Ui.Type.BODY_SMALL, Ui.error(act))
-            setPadding(0, dp(0), 0, dp(6))
-        })
-        generateButton = Ui.outlined(act, "Generate new key").apply {
-            setOnClickListener { generatePassphrase() }
-        }
-        box.addView(generateButton)
-        newKeyInput = EditText(act).apply {
-            hint = "New key (copy it to the other phones)"
-            setSingleLine(true)
-            Ui.style(this, Ui.Type.BODY_MEDIUM)
-        }
-        box.addView(newKeyInput)
-        provisionNewButton = Ui.danger(act, "Provision with this new key").apply {
-            setOnClickListener { confirmAndProvisionNew() }
-            isEnabled = false
-        }
-        box.addView(provisionNewButton)
-
         box.addView(TextView(act).apply {
             text = "Log"
             Ui.heading(this)
@@ -561,61 +439,41 @@ class TrackerSetupUi(private val act: MainActivity) {
         if (visible) {
             refresh()
             refreshMeshKey()
-            suggestName(force = false)
         }
     }
 
-    /**
-     * Fill the name and callsign with a fresh "word-trkr". Without `force` it
-     * only fills an empty page, and only once, so it never overwrites what the
-     * operator typed or cleared on purpose.
-     */
-    private fun suggestName(force: Boolean) {
-        if (!force && (suggestedOnce || nodeNameInput.text.isNotBlank())) return
-        suggestedOnce = true
+    /** A fresh random "word-trkr" from Python, handed to `done` on the main thread. */
+    private fun fetchName(done: (String) -> Unit) {
         worker.execute {
             try {
                 if (!Python.isStarted()) return@execute
                 val name = Python.getInstance()
                     .getModule("tracker_provision")
                     .callAttr("suggest_name").toString()
-                main.post {
-                    // Setting the name moves the callsign with it, unless the
-                    // operator has typed a callsign of their own.
-                    nodeNameInput.setText(name)
-                    if (force) callsignInput.setText(name.take(23))
-                    autoCallsign = name.take(23)
-                }
+                main.post { done(name) }
             } catch (e: Exception) {
                 append("error: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }
 
-    private fun namesSummary(): String {
-        val name = nodeNameInput.text.toString().trim()
-        val callsign = callsignInput.text.toString().trim()
-        return buildString {
-            if (name.isNotEmpty()) append("node name '$name'")
-            if (name.isNotEmpty() && callsign.isNotEmpty()) append(" and ")
-            if (callsign.isNotEmpty()) append("callsign '$callsign'")
+    /** A new six-word passphrase from Python, handed to `done` on the main thread. */
+    private fun fetchPassphrase(done: (String) -> Unit) {
+        worker.execute {
+            try {
+                if (!Python.isStarted()) {
+                    append("error: Python is not running; start the bridge first")
+                } else {
+                    val phrase = Python.getInstance()
+                        .getModule("tracker_provision")
+                        .callAttr("generate_passphrase").toString()
+                    main.post { done(phrase) }
+                    append("generated a new six-word passphrase — copy it to the other phones")
+                }
+            } catch (e: Exception) {
+                append("error: ${e.javaClass.simpleName}: ${e.message}")
+            }
         }
-    }
-
-    private fun confirmAndRename() {
-        val dev = boards().firstOrNull() ?: return
-        val what = namesSummary()
-        if (what.isEmpty()) return
-        MaterialAlertDialogBuilder(act)
-            .setTitle("Rename this tracker?")
-            .setMessage(
-                "Sets $what on ${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
-                    "The mesh key is not touched. The board reboots to apply " +
-                    "the name (~30 s). Phones list it under the new name, and " +
-                    "ATAK shows the new callsign on its marker.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Rename") { _, _ -> runProvision(Mode.RENAME) }
-            .show()
     }
 
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
@@ -642,39 +500,11 @@ class TrackerSetupUi(private val act: MainActivity) {
             else -> "Board: ${Ui.usbName(devs[0].productName, devs[0].deviceName)}" +
                 "  (%04x:%04x)".format(devs[0].vendorId, devs[0].productId)
         }
-        provisionButton.isEnabled = !busy && devs.isNotEmpty() && hasMeshKey
-        provisionNewButton.isEnabled =
-            !busy && devs.isNotEmpty() && newKeyInput.text.isNotBlank()
-        suggestButton.isEnabled = !busy
-        renameButton.isEnabled = !busy && devs.isNotEmpty() &&
-            (nodeNameInput.text.isNotBlank() || callsignInput.text.isNotBlank())
         roleTrackerButton.isEnabled = !busy && devs.isNotEmpty()
         roleRadioButton.isEnabled = !busy && devs.isNotEmpty()
     }
 
     // -- provisioning (mesh key + node name) ------------------------------
-
-    private fun generatePassphrase() {
-        if (busy) return
-        worker.execute {
-            try {
-                if (!Python.isStarted()) {
-                    append("error: Python is not running; start the bridge first")
-                } else {
-                    val phrase = Python.getInstance()
-                        .getModule("tracker_provision")
-                        .callAttr("generate_passphrase").toString()
-                    main.post {
-                        newKeyInput.setText(phrase)
-                        provisionNewButton.isEnabled = !busy && boards().isNotEmpty()
-                    }
-                    append("generated a new six-word passphrase — copy it to the other phones")
-                }
-            } catch (e: Exception) {
-                append("error: ${e.javaClass.simpleName}: ${e.message}")
-            }
-        }
-    }
 
     private fun refreshMeshKey() {
         // Show what key the tracker will join. Only the one-way fingerprint is
@@ -687,53 +517,12 @@ class TrackerSetupUi(private val act: MainActivity) {
                     .callAttr("current_key_fingerprint").toString()
                 main.post {
                     hasMeshKey = fp.isNotEmpty()
-                    meshKeyLine.text = if (fp.isEmpty())
-                        "No mesh key yet \u2014 set one in Network settings first"
-                    else "Mesh key  $fp  \u2014 every phone shows this; the tracker will join it"
-                    provisionButton.isEnabled = !busy && boards().isNotEmpty() && hasMeshKey
+                    meshKeyFp = fp
                 }
             } catch (e: Exception) {
                 append("error: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
-    }
-
-    private fun confirmAndProvision() {
-        val dev = boards().firstOrNull() ?: return
-        val names = namesSummary()
-        MaterialAlertDialogBuilder(act)
-            .setTitle("Join this phone's mesh?")
-            .setMessage(
-                "Writes this phone's mesh key" +
-                    (if (names.isEmpty()) "" else " and $names") +
-                    " to ${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
-                    "The board reboots and re-derives its key (~30 s), then " +
-                    "joins the same mesh the phones are already on.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Provision") { _, _ -> runProvision(Mode.CURRENT) }
-            .show()
-    }
-
-    private fun confirmAndProvisionNew() {
-        val dev = boards().firstOrNull() ?: return
-        val key = newKeyInput.text.toString().trim()
-        if (key.isEmpty()) {
-            append("error: press Generate new key first")
-            return
-        }
-        val names = namesSummary()
-        MaterialAlertDialogBuilder(act)
-            .setTitle("Start a new mesh?")
-            .setMessage(
-                "Writes a NEW passphrase" +
-                    (if (names.isEmpty()) "" else " and $names") +
-                    " to ${Ui.usbName(dev.productName, dev.deviceName)}.\n\n" +
-                    "Every phone must be re-keyed to match, or the tracker " +
-                    "will be alone on its own mesh. The board reboots and " +
-                    "re-derives its key (~30 s).")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Provision new key") { _, _ -> runProvision(Mode.NEW_KEY) }
-            .show()
     }
 
     private fun confirmAndSetRole(role: String) {
@@ -748,7 +537,7 @@ class TrackerSetupUi(private val act: MainActivity) {
                         "Bluetooth is turned back on, so you can pair it." +
                         "\n\nThe board restarts (about 30 s).")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Make radio") { _, _ -> runRole(role, true, false, false) }
+                .setPositiveButton("Make radio") { _, _ -> runRole(role, true, KeyMode.NONE, "", null, null) }
                 .show()
             return
         }
@@ -756,7 +545,6 @@ class TrackerSetupUi(private val act: MainActivity) {
         // tracker, then gets this phone's key and a name so it can join the
         // mesh without a second trip through this tab. Each part can be left
         // out, e.g. to keep the key a board already has.
-        val names = namesSummary()
         val box = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
@@ -768,37 +556,158 @@ class TrackerSetupUi(private val act: MainActivity) {
                 "it back.\n\nApply:"
             Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
         })
+
         val cbRadio = CheckBox(act).apply {
             text = "This phone's radio settings"
             isChecked = true
         }
+        box.addView(cbRadio)
+
+        // -- key: this phone's, or a brand-new one --------------------------
         val cbKey = CheckBox(act).apply {
-            text = if (hasMeshKey) "This phone's network key"
-                else "This phone's network key (this phone has none yet)"
-            isChecked = hasMeshKey
+            text = "Network key"
+            isChecked = true
+        }
+        box.addView(cbKey)
+        val keyPane = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), 0, 0, 0)
+        }
+        val rbCurrent = android.widget.RadioButton(act).apply {
+            id = View.generateViewId()
+            text = if (hasMeshKey) "This phone's key ($meshKeyFp): join its mesh"
+                else "This phone's key (this phone has none yet)"
             isEnabled = hasMeshKey
         }
-        val cbNames = CheckBox(act).apply {
-            text = if (names.isEmpty()) "Node name and callsign (both boxes are empty)"
-                else "Node name and callsign: $names"
-            isChecked = names.isNotEmpty()
-            isEnabled = names.isNotEmpty()
+        val rbNew = android.widget.RadioButton(act).apply {
+            id = View.generateViewId()
+            text = "A brand-new key: start a new mesh"
         }
-        box.addView(cbRadio); box.addView(cbKey); box.addView(cbNames)
+        val keyGroup = android.widget.RadioGroup(act).apply {
+            addView(rbCurrent); addView(rbNew)
+            check(if (hasMeshKey) rbCurrent.id else rbNew.id)
+        }
+        keyPane.addView(keyGroup)
+        val newKeyPane = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (hasMeshKey) View.GONE else View.VISIBLE
+        }
+        newKeyPane.addView(TextView(act).apply {
+            text = "Every phone must be re-keyed to match, or the tracker " +
+                "will be alone on its own mesh."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.error(act))
+        })
+        val newKeyInput = EditText(act).apply {
+            hint = "New key (copy it to the other phones)"
+            setSingleLine(true)
+            Ui.style(this, Ui.Type.BODY_MEDIUM)
+        }
+        newKeyPane.addView(Ui.outlined(act, "Generate new key").apply {
+            setOnClickListener { fetchPassphrase { newKeyInput.setText(it) } }
+        })
+        newKeyPane.addView(newKeyInput)
+        keyPane.addView(newKeyPane)
+        keyGroup.setOnCheckedChangeListener { _, id ->
+            newKeyPane.visibility = if (id == rbNew.id) View.VISIBLE else View.GONE
+        }
+        box.addView(keyPane)
+        cbKey.setOnCheckedChangeListener { _, on ->
+            keyPane.visibility = if (on) View.VISIBLE else View.GONE
+        }
+
+        // -- names -----------------------------------------------------------
+        val cbNames = CheckBox(act).apply {
+            text = "Node name and callsign"
+            isChecked = true
+        }
+        box.addView(cbNames)
+        val namePane = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), 0, 0, 0)
+        }
+        namePane.addView(TextView(act).apply {
+            text = "The name is how phones list this tracker, followed by its " +
+                "node id. The callsign is its label in ATAK. Clear a box to " +
+                "keep what the tracker has now."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+        })
+        var autoCallsign = draftName.take(23)
+        val callsignInput = EditText(act).apply {
+            hint = "Callsign in ATAK (follows the name)"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(23))
+            Ui.style(this, Ui.Type.BODY_MEDIUM)
+            setText(autoCallsign)
+        }
+        val nodeNameInput = EditText(act).apply {
+            hint = "Name, e.g. maple-trkr"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(31))
+            Ui.style(this, Ui.Type.BODY_MEDIUM)
+            setText(draftName)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val n = s?.toString().orEmpty().trim()
+                    val cs = callsignInput.text.toString().trim()
+                    if (cs.isEmpty() || cs == autoCallsign) {
+                        autoCallsign = n.take(23)
+                        callsignInput.setText(autoCallsign)
+                    }
+                }
+            })
+        }
+        namePane.addView(nodeNameInput)
+        namePane.addView(callsignInput)
+        namePane.addView(Ui.outlined(act, "New random name").apply {
+            setOnClickListener { fetchName { nodeNameInput.setText(it) } }
+        })
+        box.addView(namePane)
+        cbNames.setOnCheckedChangeListener { _, on ->
+            namePane.visibility = if (on) View.VISIBLE else View.GONE
+        }
+        // A first suggestion is filled in once, so a tracker made without
+        // anyone touching the name still gets a distinct one.
+        if (draftName.isEmpty()) fetchName {
+            if (nodeNameInput.text.isBlank()) nodeNameInput.setText(it)
+        }
+
         box.addView(TextView(act).apply {
             text = "The board restarts (about 30 s). With the key or a name " +
                 "ticked it restarts a second time to apply them."
             Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
             setPadding(0, dp(8), 0, 0)
         })
-        MaterialAlertDialogBuilder(act)
+        val dlg = MaterialAlertDialogBuilder(act)
             .setTitle("Make this board a tracker?")
-            .setView(box)
+            .setView(ScrollView(act).apply { addView(box) })
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Make tracker") { _, _ ->
-                runRole(role, cbRadio.isChecked, cbKey.isChecked, cbNames.isChecked)
+            .setPositiveButton("Make tracker", null)
+            .create()
+        dlg.setOnShowListener {
+            // Set here so a half-filled dialog can refuse without closing.
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val keyMode = when {
+                    !cbKey.isChecked -> KeyMode.NONE
+                    keyGroup.checkedRadioButtonId == rbNew.id -> KeyMode.NEW
+                    else -> KeyMode.CURRENT
+                }
+                val newKey = newKeyInput.text.toString().trim()
+                if (keyMode == KeyMode.NEW && newKey.isEmpty()) {
+                    newKeyInput.error = "Press Generate new key, or type one"
+                    return@setOnClickListener
+                }
+                val nm = nodeNameInput.text.toString().trim()
+                val cs = callsignInput.text.toString().trim()
+                if (nm.isNotEmpty()) draftName = nm
+                dlg.dismiss()
+                runRole(role, cbRadio.isChecked, keyMode, newKey,
+                    if (cbNames.isChecked) nm.ifEmpty { null } else null,
+                    if (cbNames.isChecked) cs.ifEmpty { null } else null)
             }
-            .show()
+        }
+        dlg.show()
     }
 
     /** The More tab's "Put the radio to sleep": same flow, with its own result box. */
@@ -875,18 +784,19 @@ class TrackerSetupUi(private val act: MainActivity) {
         }
     }
 
-    private fun runRole(role: String, sendRadio: Boolean, withKey: Boolean, withNames: Boolean) {
+    private enum class KeyMode { NONE, CURRENT, NEW }
+
+    private fun runRole(role: String, sendRadio: Boolean, keyMode: KeyMode,
+                        newKey: String, nodeName: String?, callsign: String?) {
         if (flashBusy) return
-        // Read the boxes now: the worker thread must not touch views.
-        val nodeName = nodeNameInput.text.toString().trim().ifEmpty { null }
-        val callsign = callsignInput.text.toString().trim().ifEmpty { null }
         flashBusy = true
         beginRun("switching role")
         UsbSerialBridgeService.suspendFor("changing a board's role")
         worker.execute {
             var rc = 1
             var rc2 = 0
-            val second = role == ROLE_TRACKER && (withKey || withNames)
+            val second = role == ROLE_TRACKER &&
+                (keyMode != KeyMode.NONE || nodeName != null || callsign != null)
             try {
                 Thread.sleep(400)
                 if (!Python.isStarted()) {
@@ -898,17 +808,21 @@ class TrackerSetupUi(private val act: MainActivity) {
                     else py.callAttr("set_role", PortFactory(), role, LogSink()).toInt()
                     if (rc == 0 && second) {
                         waitForBoardRestart()
-                        append(if (withKey) "applying this phone's key" +
-                            (if (withNames) " and the names" else "")
-                            else "applying the names")
-                        val nameArg = if (withNames) nodeName else null
-                        val callsignArg = if (withNames) callsign else null
-                        rc2 = if (withKey)
-                            py.callAttr("provision_current", PortFactory(), nameArg,
-                                LogSink(), callsignArg).toInt()
-                        else
-                            py.callAttr("rename", PortFactory(), nameArg,
-                                callsignArg, LogSink()).toInt()
+                        append(when (keyMode) {
+                            KeyMode.CURRENT -> "applying this phone's key" +
+                                (if (nodeName != null || callsign != null) " and the names" else "")
+                            KeyMode.NEW -> "applying a new key" +
+                                (if (nodeName != null || callsign != null) " and the names" else "")
+                            KeyMode.NONE -> "applying the names"
+                        })
+                        rc2 = when (keyMode) {
+                            KeyMode.CURRENT -> py.callAttr("provision_current",
+                                PortFactory(), nodeName, LogSink(), callsign).toInt()
+                            KeyMode.NEW -> py.callAttr("provision", PortFactory(),
+                                newKey, nodeName, LogSink(), callsign).toInt()
+                            KeyMode.NONE -> py.callAttr("rename", PortFactory(),
+                                nodeName, callsign, LogSink()).toInt()
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -921,8 +835,8 @@ class TrackerSetupUi(private val act: MainActivity) {
                     val verdict = when {
                         rc != 0 -> "FAILED — see the log; the board was not changed"
                         rc2 != 0 -> "the board is a tracker, but the key or name " +
-                            "step FAILED — see the log, then use Provision below"
-                        second -> "done — a tracker with this phone's settings, restarting"
+                            "step FAILED — see the log; make it a tracker again to retry"
+                        second -> "done — a tracker with the chosen settings, restarting"
                         else -> "done — the board is restarting"
                     }
                     Log.i(TAG, "role $role rc=$rc rc2=$rc2: $verdict")
@@ -944,60 +858,6 @@ class TrackerSetupUi(private val act: MainActivity) {
         while (boards().isNotEmpty() && System.currentTimeMillis() - t0 < 12_000) Thread.sleep(200)
         while (boards().isEmpty() && System.currentTimeMillis() - t0 < 90_000) Thread.sleep(300)
         Thread.sleep(8_000)
-    }
-
-    private enum class Mode { CURRENT, NEW_KEY, RENAME }
-
-    private fun runProvision(mode: Mode) {
-        if (flashBusy) return
-        val nodeName = nodeNameInput.text.toString().trim()
-        val callsign = callsignInput.text.toString().trim()
-        val newKey = newKeyInput.text.toString().trim()
-        flashBusy = true
-        beginRun(if (mode == Mode.RENAME) "renaming" else "provisioning")
-
-        // Same claim-release dance as flashing: the radio bridge may hold this
-        // board open as a radio, and the provisioner needs the USB port.
-        UsbSerialBridgeService.suspendFor("provisioning a tracker board")
-        worker.execute {
-            var rc = 1
-            try {
-                Thread.sleep(400)
-                if (!Python.isStarted()) {
-                    append("error: Python is not running; start the bridge first")
-                } else {
-                    val py: PyObject = Python.getInstance()
-                        .getModule("tracker_provision")
-                    // None, not "", for a name left blank: blank means "leave
-                    // the tracker's own".
-                    val nameArg = nodeName.ifEmpty { null }
-                    val callsignArg = callsign.ifEmpty { null }
-                    rc = when (mode) {
-                        Mode.CURRENT -> py.callAttr("provision_current",
-                            PortFactory(), nameArg, LogSink(), callsignArg).toInt()
-                        Mode.NEW_KEY -> py.callAttr("provision", PortFactory(),
-                            newKey, nameArg, LogSink(), callsignArg).toInt()
-                        Mode.RENAME -> py.callAttr("rename", PortFactory(),
-                            nameArg, callsignArg, LogSink()).toInt()
-                    }
-                }
-            } catch (e: Exception) {
-                append("error: ${e.javaClass.simpleName}: ${e.message}")
-            } finally {
-                UsbSerialBridgeService.resumeAfterSuspend()
-                flashBusy = false
-                val ok = rc == 0
-                main.post {
-                    val verdict = if (ok && mode == Mode.RENAME)
-                        "renamed — the tracker is rebooting under its new name"
-                    else if (ok)
-                        "provisioned — the log shows the key fingerprint matched"
-                    else "FAILED — see the log"
-                    Log.i(TAG, "result rc=$rc: $verdict")
-                    endRun(verdict, null, keepBar = false)
-                }
-            }
-        }
     }
 }
 
