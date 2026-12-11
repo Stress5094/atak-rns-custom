@@ -41,6 +41,9 @@ object RadioLink {
     private const val KEY_TRANSPORT = "transport"
     private const val KEY_BLE_ADDRESS = "ble_address"
     private const val KEY_BLE_NAME = "ble_name"
+    // Set when the app switched to the cable on purpose to re-pair a radio that
+    // lost its Bluetooth pairing; the next start runs the pairing flow.
+    private const val KEY_REPAIR_PENDING = "repair_pending"
     private const val KEY_RADIO_FIRMWARE = "radio_firmware"
     // The name this phone calls itself, when the person has chosen one. Kept in
     // this file so the auto-erase wipe below clears it with everything else.
@@ -605,6 +608,13 @@ object RadioLink {
 
     fun bleName(context: Context): String? =
         prefs(context).getString(KEY_BLE_NAME, null)
+
+    fun repairPending(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_REPAIR_PENDING, false)
+
+    fun setRepairPending(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_REPAIR_PENDING, on).apply()
+    }
 
     fun setTransport(context: Context, transport: String) {
         prefs(context).edit().putString(KEY_TRANSPORT, transport).apply()

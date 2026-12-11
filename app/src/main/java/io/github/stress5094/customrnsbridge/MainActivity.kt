@@ -548,6 +548,7 @@ class MainActivity : AppCompatActivity() {
         // after one arrived: show it.
         if (SettingsShareUi.unseenOffer) showSharedSettingsOffers()
         else if (SettingsShareUi.unseenHost) showFoundSettingsHosts()
+        checkRadioPairing()
     }
 
     override fun onPause() {
@@ -2398,6 +2399,63 @@ class MainActivity : AppCompatActivity() {
         handler.postDelayed({
             android.os.Process.killProcess(android.os.Process.myPid())
         }, QUIT_GRACE_MS)
+    }
+
+    private var repairAsked = false
+
+    /**
+     * A saved Bluetooth radio that is not paired with this phone any more, with
+     * a radio on the cable. That is what is left after a board is reflashed or
+     * switched between tracker and phone radio: the phone's saved link still
+     * points at it, Android raises its own pairing prompt that nothing answers,
+     * and the app loops. Offer to re-pair it with the cable flow, which gets
+     * the code from the radio itself. If the app switched to the cable for that
+     * on a previous start, run the pairing now.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun checkRadioPairing() {
+        if (!RadioLinkDialog.hasPermissions(this)) return
+        if (RadioLink.repairPending(this)) {
+            RadioLink.setRepairPending(this, false)
+            if (RnodeId.onUsbCable(this) != null) startRepair()
+            return
+        }
+        if (repairAsked || !RadioLink.isBluetooth(this) || RadioLink.isMeshtastic(this)) return
+        val addr = RadioLink.bleAddress(this) ?: return
+        val dev = try {
+            (getSystemService(BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager)
+                .adapter?.getRemoteDevice(addr)
+        } catch (e: Exception) { null } ?: return
+        if (dev.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) return
+        val onCable = RnodeId.onUsbCable(this) ?: return
+        repairAsked = true
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Re-pair the radio?")
+            .setMessage(
+                "The radio this phone uses over Bluetooth " +
+                    "(${RadioLink.bleName(this) ?: addr}) is not paired with this " +
+                    "phone any more. That happens after a board is reflashed or " +
+                    "switched between tracker and phone radio.\n\n" +
+                    "A radio is on the USB cable now (Node ID $onCable). The app " +
+                    "will switch to the cable, restart, then pair it and enter " +
+                    "the pairing code itself.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Re-pair") { _, _ ->
+                RadioLink.setTransport(this, RadioLink.TRANSPORT_USB)
+                RadioLink.setRepairPending(this, true)
+                restartApp()
+            }
+            .show()
+    }
+
+    /** The same flow as Radio link > Switch to Bluetooth, started by the app. */
+    private fun startRepair() {
+        BluetoothSetup(this) { address, name ->
+            RadioLink.setTransport(this, RadioLink.TRANSPORT_BLE)
+            RadioLink.setBleDevice(this, address, name)
+            RadioLink.setRadioFirmware(this, RadioLink.RADIO_RNODE)
+            confirmRestart()
+        }.start()
     }
 
     private fun restartApp() {
