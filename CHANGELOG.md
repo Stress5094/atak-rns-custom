@@ -13,7 +13,144 @@ list.
 ## Unreleased
 
 ### Added
+- Put a radio to sleep from the app (Tracker tab). It wakes when its USB cable is unplugged and plugged back in (needs a battery in the radio and a phone or computer on the cable), or on its button. A plain wall charger or power bank wakes it too (the firmware notices the battery voltage rise; proven on one V4 with a full battery). Firmware command 0x71. It also works when the phone's radio is on Bluetooth: the command goes through the bridge's own link.
+- "Make it a phone radio" now turns Bluetooth back on. A tracker has it switched off, the setting survives the role change, and the radio could not be paired until it was re-enabled.
+- "Make it a tracker" now offers three ticks, all on by default: this phone's radio settings, this phone's network key, and the node name and callsign. It applies the key and names right after the role switch, once the board has restarted. Untick any to leave that part as the board has it. The name and callsign boxes, the random-name button and the brand-new-key option moved from the Tracker tab into that dialog; the tab now only holds the role buttons and the log. The standalone "Rename only" and "Provision" buttons are gone.
+- A saved Bluetooth radio that lost its pairing (after a reflash, or a switch between tracker and phone radio) no longer leaves the app looping on Android's own pairing prompt. When a radio is on the cable, the app now offers to re-pair it: it switches to the cable, restarts, and runs the Switch to Bluetooth flow, which reads the pairing code from the radio and enters it.
+- Putting a radio into pairing mode now first tells it to forget its stored pairings. A radio that kept an old key after the phone dropped its side did not run the code exchange, so no code was reported and the pairing timed out.
+- Radio link has a tickbox, off by default, "Turn the radio's Bluetooth off while it is on the cable". With it on, the app switches the radio's Bluetooth off when it links over the cable, and back on when you select Bluetooth with the radio still plugged in. Selecting Bluetooth is refused if the radio cannot be reached over the cable to switch it back on.
 
+- **One firmware image, two roles.** The Tracker tab has **Make it a tracker**
+  and **Make it a phone radio**. A tracker boots standalone (relay, beacons and
+  GPS run, Bluetooth is turned off); a phone radio boots host-controlled and
+  those stay off. The app sends this phone's radio settings, saves the boot
+  config, reads it back to confirm, and only then restarts the board.
+
+### Removed
+
+- **Flashing trackers from the phone.** The Flash tab is now the **Tracker**
+  tab and keeps only the tracker's name and mesh key. Writing firmware is done
+  from the desktop tool, and the 2 MB firmware image is no longer packed into
+  the APK.
+
+### Breaking
+
+- **Radio frame format 2. Phones and trackers on this release cannot talk to
+  older ones: update every phone and reflash every tracker together.** An
+  older peer is reported ("another node uses radio frame format 1"), not
+  mistaken for a wrong passphrase.
+  - The transmit counter is two bytes instead of one, so a passphrase allows
+    65,536 app starts instead of 256. Costs one byte per frame (about 1% of
+    airtime on LoRa and APRS, none on codec2).
+  - The hop count is now authenticated. A relay re-encrypts the frame with one
+    hop spent, so nobody without the passphrase can make a relayed frame look
+    like it came straight from its sender and plant a false neighbour.
+  - Trackers now save their transmit counter to flash. Before, every reboot
+    started again at 0 and reused the previous boot's encryption nonces. The
+    counter is stored with a random node id: on the first boot of this
+    firmware, and after a wipe, a tracker takes a new id (it shows up as a new
+    node once) instead of reusing a nonce. A tracker that runs out of counter
+    values takes a new id rather than stopping.
+  - Trackers now keep a replay window per sender, as phones already did, so
+    a recording played back after the 5-minute duplicate cache is refused.
+    Phones and trackers both save each sender's newest counter, so a restart
+    no longer reopens replay of that sender's earlier boots. Still open, and
+    documented: right after a restart, one recording from a sender's current
+    boot can get through; and a frame recorded in one place and played back
+    somewhere else is accepted once there.
+
+### Security
+
+- **Tracker firmware:** a tracker still on the built-in placeholder
+  passphrase no longer transmits anything (its key is public, so anyone could
+  read what it sent). It keeps receiving, shows "NO KEY - NOT SENDING" on its
+  screen, and reports "Placeholder Passphrase" in its metrics until it is
+  provisioned.
+- **Native rnoded:** the KISS-over-WebSocket console refuses browser pages
+  from other sites, which could otherwise reprovision the daemon through the
+  operator's browser. Loopback origins are allowed; anything else, including
+  `null` (a `console.html` opened from disk), must be listed in the new
+  `kiss_ws_allowed_origins` setting. Port settings outside 1-65535 are
+  refused instead of wrapping.
+- **Tracker flasher:** `flash_web.py` refuses requests whose Host is not
+  loopback (DNS rebinding) and compares its token in constant time.
+- **Android backup:** the PIN hash, trusted hosts, mesh passphrase, node id
+  and transmit counter are no longer included in cloud backup or
+  phone-to-phone transfer. A new phone needs its PIN and passphrase set
+  again; restoring them had given a second phone the first one's identity.
+- **Release workflow:** the signing job no longer runs `curl | sh` for uv.
+  uv comes from `astral-sh/setup-uv` at a fixed version, every action in the
+  three workflows is pinned to a commit, checkout no longer leaves a token in
+  `.git/config`, and only the job that publishes the release can write to
+  the repository.
+
+### Added
+
+- **Names you can change.** A phone's name starts as its make and model, and
+  can be changed in the setup guide and later with **Rename this phone** on the
+  Status tab. Everywhere a name is shown it is followed by the node id
+  ("Google Pixel 7 · a1b2c3"), so two phones of one model, or two trackers
+  named alike, are still two entries; the id is added when shown and is never
+  part of the name. Trackers get a random "word-trkr" name and callsign when
+  provisioned, the callsign follows the name, and the Tracker tab has a
+  **New random name** button and a **Rename only** button that leaves the key
+  alone. The web console has the same suggestion. Beacons carry at most 16
+  bytes of name, so the box takes 16 characters and the preview shows what
+  teammates will see. A name longer than the tracker firmware holds is refused
+  instead of silently cut.
+
+- **A one-line verdict on the Status tab, with a fix card.** The top of the
+  screen now says whether the phone is working ("You're connected", "Not
+  connected", "Can't read your team") instead of leaving that to the three
+  pills below. When something is wrong, a card gives the steps and a button
+  for the likely fix: allow USB access, open Radio link, scan the team QR,
+  type a passphrase, or open Network settings. The pills, tiles and nodes
+  stay where they were. See the Status section of the user guide for what each
+  verdict means.
+
+- **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can
+  now go out as APRS (Bell 202 AFSK, AX.25 UI frames to `RTAK`, no digipeater
+  path) carrying the same encrypted mesh frames codec2 carries. A full 125 B
+  frame is 1.3 s on air against codec2's 2.95 s; a position report is about
+  4x faster. Every phone decodes both modems at once, so the new **FM modem**
+  setting (Auto / codec2 only / APRS only) is per phone, not per net. In Auto,
+  first copies go out on APRS and resends on codec2; a phone that hears APRS
+  preambles from its peers whose frames do not decode (two, and at least half
+  of the APRS it heard in 10 minutes) switches to codec2, and tries APRS again
+  after 10 minutes without a failure or after three clean APRS frames. The
+  receiver is RadioFoundry's twist-tolerant decoder (MIT), made streaming.
+  The FM capture now runs at 48 kHz (UNPROCESSED source, MIC as fallback) and
+  is split in software for the two modems. Adds numpy 1.26.2 to the app.
+  **Not yet measured on the air:** codec2 through the 48 kHz capture, APRS
+  sent at 8 kHz, and where the fallback trips on real radios.
+- **Radio profiles.** The FM settings can save the modem plan (tone placement,
+  custom tones/rate, and VOX keying) under a radio name, and the “Radio
+  profile” picker loads it again when swapping radios. The USB audio interface
+  has no serial number, so this is a named choice rather than an automatic
+  detection; the Status tab’s net code remains the check that both ends match.
+- **Measure this radio.** The existing tone sweep is now reachable from the
+  radio profile section, and its recommended plan can be saved straight into a
+  named profile instead of only being copied into the custom editor.
+- **Per-radio silent pre-roll, measured.** A radio profile holds a silent
+  carrier period after key-up. The tone sweep now starts with a 1 s probe;
+  how much of it arrives and when its level settles recommends the value, and
+  “Save as radio profile” stores it. Measured 0.5 s on the Baofeng Mini
+  (probe lost 0.4 s), where no pre-roll was 0/3 codec2 frames; 0.5 s decoded
+  the beacons on the second phone. Default off; use the same value on both
+  ends.
+- **The pre-roll travels with shared settings.** The FM group of a settings QR
+  code or WiFi share now carries the silent pre-roll, so every phone on the net
+  uses the same value. A phone on an older build refuses a bundle that
+  carries it and asks for an update. Accepting a shared FM change also updates
+  the active radio profile, so the next app start no longer puts the
+  profile's old tones and pre-roll back.
+- **Recommendations say what each is for.** “Measure this radio” labels its
+  suggestions **Best balance** (#1, the recommendation: the shortest burst
+  whose tones arrive within 3 dB), **Most reliable** (the evenest four-tone
+  plan, no slower than the slowest preset) and **Fastest** (the shortest
+  burst that fits, labelled if its rate is untested). One setting can carry
+  more than one label, and each has a line on what it costs against #1. The
+  two-tone 1000 Bd setting, which lost on the air, is no longer offered.
 - **Search settings.** The magnifier in the top bar opens a search box in the
   shape of Word's Navigation pane: type a word and every matching setting is
   listed with where it lives. Tapping a result opens that setting's dialog, or
@@ -62,6 +199,47 @@ list.
 
 ### Fixed
 
+- **Console flashed the wrong board.** The tracker and RNode sections chose a
+  port or image by its position in a list the server re-read, so plugging in
+  a second board could send a flash or an EEPROM wipe to the wrong device.
+  They now send the name, and the server refuses anything not currently
+  listed.
+- **Two jobs on one serial port.** The console now gives each serial port one
+  owner across the RNode update/install, tracker flash/provision, node read
+  and the TAK gateway, so an RNode update cannot start on the gateway's port.
+  Two quick Start clicks no longer launch two gateways, and stopping the
+  console stops the gateway.
+- **TAK gateway after a server disconnect.** It spun at full CPU, never
+  reconnected and dropped every uplink frame while showing as running. It now
+  reconnects with backoff, keeps the mesh peer table updating meanwhile, and
+  the Mesh tab says the server is disconnected. Its receive buffer is capped.
+- **TAK gateway duty budget** now follows the radio's spreading factor,
+  bandwidth and coding rate; at SF12 the "5%" budget had been about half the
+  channel.
+- **Mesh tab showed a dead gateway's picture as live.** The status file is
+  timestamped, removed when the gateway stops, and greyed out when stale.
+- **Trackers stopped beaconing after 49.7 days of uptime** (the millisecond
+  clock wrapped). The clock is now 64-bit.
+- **Setup guide.** Choosing a radio is a draft until Finish: tapping USB
+  then Bluetooth no longer leaves the phone on USB, tapping Bluetooth no
+  longer turns a Meshtastic setup into RNode, and Back or Skip keep what was
+  there before. A fresh install that picks USB is no longer told "No radio
+  chosen yet". Rotating the phone keeps the guide's progress, and a pairing
+  dialog after rotation no longer crashes the app. Leaving the guide after
+  cable pairing stops the bridge it started and shows the guide again next
+  time. The radio-screen node ID switch shows the saved setting instead of
+  turning it back on. The PIN step offers Retry instead of a new-PIN form when
+  it could not check for an existing PIN, so no lockout attempts are spent.
+  A permission is shown as Blocked only after a real permanent refusal, and
+  approximate location shows as "Approximate location only".
+- **FM radio profiles:** deleting the profile loaded in the dialog and then
+  saving no longer overwrites the active profile with the deleted one.
+- **Tracker flash screen:** the 2 MB built-in image is unpacked off the UI
+  thread, and rotating mid-flash keeps the progress, log and busy state.
+- **Garbled GPS sentences** (bad coordinates, dates or times) are refused
+  instead of being converted, which could put a marker on the equator or hit
+  undefined behaviour.
+
 - Plugging the radio in during setup no longer launches the main screen over
   the guide. `UsbAttachActivity` now stands aside while the guide is open, and
   the guide's own USB row notices the attach.
@@ -71,6 +249,11 @@ list.
 
 ### Changed
 
+- **FM transmit now uses the media audio route.** Data bursts, the Morse
+  station ID and the measurement sweep are played as media with
+  transient-exclusive focus; the media volume is raised for the burst and put
+  back afterwards. The voice-call route delivered no audio to the USB sound
+  card on the OnePlus bench phone, while media did.
 - The console's **Add this server on a phone** field now starts with this
   machine's address on its default network, so a stale or mistyped IP is no
   longer the first thing to fix. The field is still editable for another

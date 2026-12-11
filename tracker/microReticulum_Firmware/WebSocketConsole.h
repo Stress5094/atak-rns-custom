@@ -31,7 +31,10 @@ namespace ws_console {
 // listening socket to 127.0.0.1, true to 0.0.0.0. ESP32 always binds
 // 0.0.0.0 regardless (the console is served over WiFi AP).
 // Safe to call multiple times — second and subsequent calls no-op.
-void init(uint16_t port, bool bind_public = false);
+// allowed_origins: extra browser origins, comma-separated (WsOrigin.h); must
+// outlive the console. Enforced on native only.
+void init(uint16_t port, bool bind_public = false,
+          const char* allowed_origins = nullptr);
 
 // Drive the underlying WebSocketServer. Call once per main-loop tick.
 // Non-blocking.

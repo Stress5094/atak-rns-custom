@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -49,6 +50,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
 import org.json.JSONArray
+import com.hoho.android.usbserial.driver.UsbSerialProber
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -179,21 +181,7 @@ class MainActivity : AppCompatActivity() {
     private val qrScan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
         r.contents?.let { shareUi.onScanned(it) }
     }
-    // Firmware image picker for the Flash tab. Registered here for the same
-    // reason qrScan is: a launcher registered after onCreate throws.
-    private val firmwarePick = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri -> flashUi.onImagePicked(uri) }
-
-    /** Opened from the Flash tab's "Choose image". */
-    fun pickFirmwareImage() {
-        // Not "application/octet-stream" alone: plenty of file providers
-        // report a .bin as something else, and a picker that hides the file
-        // the operator is looking at is worse than one that shows too much.
-        firmwarePick.launch(arrayOf("*/*"))
-    }
-
-    private val flashUi: TrackerFlashUi by lazy { TrackerFlashUi(this) }
+    private val flashUi: TrackerSetupUi by lazy { TrackerSetupUi(this) }
 
     private val shareUi: SettingsShareUi by lazy {
         SettingsShareUi(this, handler) {
@@ -255,7 +243,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageScroll: ScrollView
     // Search target key -> (tab it lives on, the view to scroll to).
     private val searchTargets = mutableMapOf<String, Pair<Int, View>>()
-    // Built always, shown only when Advanced settings turns tracker flashing
+    // Built always, shown only while Expert mode is on
     // on: building it lazily would mean the first tap on a newly enabled tab
     // opened nothing.
     private lateinit var flashPage: View
@@ -486,7 +474,7 @@ class MainActivity : AppCompatActivity() {
                 // The Share tab is optional. If it is hidden, show the switch
                 // that adds it rather than a page the bottom bar cannot select.
                 if (RadioLink.shareTabEnabled(this)) showTab(4)
-                else goToSearchTarget("adv_share_tab")
+                else goToSearchTarget("adv_advanced_features")
             }
             SettingsSearch.ACTION_TAB ->
                 hit.target.toIntOrNull()?.let { showTab(it) }
@@ -496,12 +484,12 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Jump to a view on a page. Some advanced settings are inside a box that
-     * is hidden until "Show advanced features" is on; there is no view to
+     * is hidden until "Expert mode" is on; there is no view to
      * scroll to then, so send the operator to that switch instead.
      */
     private fun goToSearchTarget(key: String) {
         val advancedOnly = setOf(
-            "adv_status_details", "adv_share_tab", "adv_tracker_flash",
+            "adv_status_details", 
             "adv_auto_erase", "adv_link"
         )
         if (key in advancedOnly && !RadioLink.advancedEnabled(this)) {
@@ -560,6 +548,7 @@ class MainActivity : AppCompatActivity() {
         // after one arrived: show it.
         if (SettingsShareUi.unseenOffer) showSharedSettingsOffers()
         else if (SettingsShareUi.unseenHost) showFoundSettingsHosts()
+        checkRadioPairing()
     }
 
     override fun onPause() {
@@ -575,6 +564,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        flashUi.destroy()
         executor.shutdownNow()
         coverageExecutor.shutdownNow()
         basemapExecutor.shutdownNow()
@@ -637,8 +627,8 @@ class MainActivity : AppCompatActivity() {
 
         // Mesh and Coverage share the Network tab, each as a sub-tab.
         networkTabs = com.google.android.material.tabs.TabLayout(this).apply {
-            addTab(newTab().setText("Mesh"))
-            addTab(newTab().setText("Coverage"))
+            addTab(newTab().setText("People"))
+            addTab(newTab().setText("Map"))
             visibility = View.GONE
             addOnTabSelectedListener(object :
                 com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
@@ -695,20 +685,19 @@ class MainActivity : AppCompatActivity() {
             // Mesh (2) or Coverage (3) it showed last.
             // Advanced last, far right (operator, 2026-11-10): it is the tab
             // least often needed. Share, when shown, sits before it.
-            listOf(Triple(0, "Status", R.drawable.ic_nav_status),
-                   Triple(2, "Network", R.drawable.ic_nav_mesh),
+            listOf(Triple(0, "Home", R.drawable.ic_nav_status),
+                   Triple(2, "Team", R.drawable.ic_nav_mesh),
                    Triple(4, "Share", R.drawable.ic_nav_share),
-                   Triple(1, "Advanced", R.drawable.ic_nav_debug),
-                   Triple(5, "Flash", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
+                   Triple(1, "More", R.drawable.ic_nav_debug),
+                   Triple(5, "Tracker", R.drawable.ic_nav_flash)).forEachIndexed { order, (id, label, icon) ->
                 menu.add(android.view.Menu.NONE, id, order, label).setIcon(icon)
             }
             menu.findItem(4).isVisible = RadioLink.shareTabEnabled(this@MainActivity)
-            // Tracker flashing is off by default and lives behind Advanced
-            // settings. It overwrites the firmware of whatever is plugged in,
-            // so somebody looking for the map must not reach it by accident.
+            // Tracker setup (name and key) lives behind Expert mode: it
+            // writes to whatever board is plugged in.
             menu.findItem(5).isVisible =
                 RadioLink.advancedEnabled(this@MainActivity) &&
-                    TrackerFlashUi.enabled(this@MainActivity)
+                    TrackerSetupUi.enabled(this@MainActivity)
             setOnItemSelectedListener { item ->
                 val target = if (item.itemId == 2) networkSub else item.itemId
                 if (target != currentTab) showTab(target)
@@ -1851,15 +1840,15 @@ class MainActivity : AppCompatActivity() {
         // passphrase, preset, frequency, power (operator, 2026-11-10). The
         // radio link is opened from the link buttons above, or from the
         // fallback button render() shows while the bridge is down.
-        box.addView(Ui.tonal(this, "Network settings").apply {
-            setOnClickListener { showNetworkSettings() }
-        })
-        // Settings by QR code, the in-person case, both ways: show this
-        // phone's, or scan another's. Everything else is on the Share tab.
-        box.addView(row(Ui.outlined(this, "Share settings").apply {
-            setOnClickListener { shareUi.showQrShare() }
-        }, Ui.outlined(this, "Scan QR").apply {
+        // Joining by QR is the default path: scan to join, show to invite.
+        // Typing the six-word key stays available as the fallback.
+        box.addView(Ui.tonal(this, "Join a team: scan QR").apply {
             setOnClickListener { shareUi.scanQr() }
+        })
+        box.addView(row(Ui.outlined(this, "Invite: show QR").apply {
+            setOnClickListener { shareUi.showQrShare() }
+        }, Ui.outlined(this, "Type the key").apply {
+            setOnClickListener { showNetworkSettings() }
         }))
 
         // Last, away from the thumb, behind a confirmation: it ends the whole
@@ -1913,6 +1902,24 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(8))
         }
 
+        // Radio and team settings in one obvious place, always shown (not
+        // behind Expert mode). The same dialog Home opens when something is
+        // wrong, so there is one set of controls, reached two ways.
+        box.addView(sectionLabel("Radio and team"))
+        box.addView(sectionCaption("Which radio this phone uses, the team key, and the " +
+            "setup guide"))
+        box.addView(full(Ui.outlined(this, "Radio link: " + RadioLink.label(this)).apply {
+            setOnClickListener { showRadioLinkDialog() }
+        }))
+        box.addView(full(Ui.outlined(this, "Open setup guide").apply {
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, OnboardingActivity::class.java)
+                    .putExtra(OnboardingActivity.EXTRA_MANUAL, true))
+            }
+        }))
+        box.addView(full(Ui.outlined(this, "Put the radio to sleep").apply {
+            setOnClickListener { flashUi.sleepFromMore() }
+        }))
         box.addView(TextView(this).apply {
             text = "The log, and bench diagnostics for setting up and troubleshooting " +
                     "hardware -- not needed for normal field use."
@@ -1925,24 +1932,29 @@ class MainActivity : AppCompatActivity() {
         // settings a normal user never needs -- the link force buttons below,
         // and in Radio link the WiFi mesh, custom FM, the no-PTT cable and
         // receive-only test mode. It only hides them; values already set stay.
-        box.addView(sectionLabel("Advanced features"))
-        box.addView(sectionCaption("Shows link forcing, status detail, the Share tab and " +
-            "tracker flashing here, and the WiFi mesh and FM tone settings in Radio link"))
-        // The Flash tab is an extra destination, so it is shown only while
-        // both this switch and "Tracker flashing" below are on. Rebuilt at
+        box.addView(sectionLabel("Expert mode"))
+        box.addView(sectionCaption("One switch for everything a normal user never needs: the Share and " +
+            "Tracker tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
+        // The Tracker tab is an extra destination, so it is shown only while
+        // this switch is on. Rebuilt at
         // runtime because the tab bar already exists by the time either is
         // tapped.
         fun renderFlashTab() {
             if (!::nav.isInitialized) return
             val on = RadioLink.advancedEnabled(this@MainActivity) &&
-                TrackerFlashUi.enabled(this@MainActivity)
+                TrackerSetupUi.enabled(this@MainActivity)
             nav.menu.findItem(5).isVisible = on
+            // Share follows the same switch, but is not gated by the
+            // tracker-flashing toggle.
+            val shareOn = RadioLink.shareTabEnabled(this@MainActivity)
+            nav.menu.findItem(4).isVisible = shareOn
             // Turning it off while standing on the tab would otherwise leave
             // the page showing with no way back to it.
             if (!on && currentTab == 5) showTab(1)
+            if (!shareOn && currentTab == 4) showTab(1)
         }
         val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Show advanced features"
+            text = "Expert mode"
             isChecked = RadioLink.advancedEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 RadioLink.setAdvancedEnabled(this@MainActivity, on)
@@ -1971,66 +1983,25 @@ class MainActivity : AppCompatActivity() {
             }))
         val statusDetailsSwitch =
             com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                text = "Show detailed status on the Status tab"
+                text = "Show detailed status on the Home tab"
                 isChecked = RadioLink.statusDetails(this@MainActivity)
                 setOnCheckedChangeListener { _, on ->
                     RadioLink.setStatusDetails(this@MainActivity, on)
                 }
             }
         advancedBox.addView(rememberSearchTarget("adv_status_details", 1, statusDetailsSwitch))
-        val shareTabSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Show the Share tab"
-            isChecked = RadioLink.shareTabEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                RadioLink.setShareTabEnabled(this@MainActivity, on)
-                nav.menu.findItem(4).isVisible = on
-                if (!on && currentTab == 4) showTab(0)
-            }
-        }
-        advancedBox.addView(rememberSearchTarget("adv_share_tab", 1, shareTabSwitch))
         advancedBox.addView(TextView(this).apply {
-            text = "The Share tab sends radio settings to the team over WiFi, or " +
+            text = "The Share tab (Expert mode) sends radio settings to the team over WiFi, or " +
                 "from a settings server: LoRa preset, frequency and power, FM " +
                 "settings, the coverage model, and optionally the passphrase. " +
                 "One phone hosts; each phone approves a change with its own PIN " +
                 "(or trusts the host), and everyone switches at the same moment. " +
                 "Nothing is sent over the radio. Share settings and Scan QR on the " +
-                "Status tab work without it."
+                "Home tab work without it."
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, 0, 0, dp(8))
         })
-        // Tracker flashing: off inside Advanced, and off by default even
-        // there. It overwrites the firmware of whatever is plugged in, so it
-        // is deliberately two taps away from anyone looking for the map.
-        val trackerFlashSwitch =
-            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                text = "Tracker flashing"
-                isChecked = TrackerFlashUi.enabled(this@MainActivity)
-                setOnCheckedChangeListener { _, on ->
-                    TrackerFlashUi.setEnabled(this@MainActivity, on)
-                    renderFlashTab()
-                }
-            }
-        advancedBox.addView(rememberSearchTarget("adv_tracker_flash", 1, trackerFlashSwitch))
-        advancedBox.addView(TextView(this).apply {
-            text = "Adds a Flash tab for writing firmware to a tracker board " +
-                "over USB. It overwrites whatever is on the board, and an " +
-                "interrupted write leaves the board unbootable until it is " +
-                "flashed again. Off unless you need it."
-            textSize = 12f
-            setTextColor(COLOR_IDLE)
-            setPadding(0, 0, 0, dp(8))
-        })
-        val flashDir = TrackerFlashUi.imageDir(this)
-        if (flashDir != null) {
-            advancedBox.addView(TextView(this).apply {
-                text = "Firmware images can be dropped in:\n${flashDir.absolutePath}"
-                textSize = 11f
-                setTextColor(COLOR_IDLE)
-                setPadding(0, 0, 0, dp(8))
-            })
-        }
         // Auto-erase (security): wipe every setting and key on a timer, for a
         // phone that may be lost or captured.
         advancedBox.addView(rememberSearchTarget("adv_auto_erase", 1,
@@ -2430,6 +2401,63 @@ class MainActivity : AppCompatActivity() {
         }, QUIT_GRACE_MS)
     }
 
+    private var repairAsked = false
+
+    /**
+     * A saved Bluetooth radio that is not paired with this phone any more, with
+     * a radio on the cable. That is what is left after a board is reflashed or
+     * switched between tracker and phone radio: the phone's saved link still
+     * points at it, Android raises its own pairing prompt that nothing answers,
+     * and the app loops. Offer to re-pair it with the cable flow, which gets
+     * the code from the radio itself. If the app switched to the cable for that
+     * on a previous start, run the pairing now.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun checkRadioPairing() {
+        if (!RadioLinkDialog.hasPermissions(this)) return
+        if (RadioLink.repairPending(this)) {
+            RadioLink.setRepairPending(this, false)
+            if (RnodeId.onUsbCable(this) != null) startRepair()
+            return
+        }
+        if (repairAsked || !RadioLink.isBluetooth(this) || RadioLink.isMeshtastic(this)) return
+        val addr = RadioLink.bleAddress(this) ?: return
+        val dev = try {
+            (getSystemService(BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager)
+                .adapter?.getRemoteDevice(addr)
+        } catch (e: Exception) { null } ?: return
+        if (dev.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) return
+        val onCable = RnodeId.onUsbCable(this) ?: return
+        repairAsked = true
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Re-pair the radio?")
+            .setMessage(
+                "The radio this phone uses over Bluetooth " +
+                    "(${RadioLink.bleName(this) ?: addr}) is not paired with this " +
+                    "phone any more. That happens after a board is reflashed or " +
+                    "switched between tracker and phone radio.\n\n" +
+                    "A radio is on the USB cable now (Node ID $onCable). The app " +
+                    "will switch to the cable, restart, then pair it and enter " +
+                    "the pairing code itself.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Re-pair") { _, _ ->
+                RadioLink.setTransport(this, RadioLink.TRANSPORT_USB)
+                RadioLink.setRepairPending(this, true)
+                restartApp()
+            }
+            .show()
+    }
+
+    /** The same flow as Radio link > Switch to Bluetooth, started by the app. */
+    private fun startRepair() {
+        BluetoothSetup(this) { address, name ->
+            RadioLink.setTransport(this, RadioLink.TRANSPORT_BLE)
+            RadioLink.setBleDevice(this, address, name)
+            RadioLink.setRadioFirmware(this, RadioLink.RADIO_RNODE)
+            confirmRestart()
+        }.start()
+    }
+
     private fun restartApp() {
         // Logged before LogRecorder itself stops, so the outgoing file's last
         // line says why it ends rather than just going silent -- the new
@@ -2547,7 +2575,7 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(TextView(this).apply {
             text = "Every phone must match all of these: compare the Network key line " +
-                "on the Status tab. The frequency must be legal where you are."
+                "on the Home tab. The frequency must be legal where you are."
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, dp(12), 0, 0)
@@ -3144,13 +3172,20 @@ class MainActivity : AppCompatActivity() {
             // Device name leads. The callsign is appended only when ATAK has
             // supplied one -- it must never be the thing you rely on to know
             // which node this is.
-            text = "This node: " + (if (name.isEmpty()) nodeId else name) +
+            // The name teammates see: the name, then the id (node_names.py).
+            val shown = status.optString("label").ifEmpty {
+                if (name.isEmpty()) nodeId else name
+            }
+            text = "This node: " + shown +
                     (if (callsign.isEmpty()) "" else "  [$callsign]")
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, 0, 0, dp(2))
         })
         localBox.addView(line("id $nodeId", COLOR_IDLE))
+        localBox.addView(Ui.textButton(this, "Rename this phone").apply {
+            setOnClickListener { showRenameDialog(nodeId) }
+        })
 
         // Which radio this phone is actually using. Only worth a line over
         // Bluetooth: down a cable the answer is visible from across the room,
@@ -3278,6 +3313,13 @@ class MainActivity : AppCompatActivity() {
             if (peerCount == 0) STATE_WARN else STATE_UP))
         localBox.addView(strip)
 
+        // The one-line verdict, and a fix card when something is wrong, above
+        // everything else on this screen. It reads the same status the pills
+        // and lines below do; it does not replace them yet.
+        localBox.addView(
+            buildVerdictCard(status, rnodeUp, atakUp, peerCount, activeNow,
+                fmHealth?.optString("state")), 0)
+
         // THE TRANSMIT COUNTER, in words. The node is online and receiving when
         // its nonce budget runs out, so nothing else on this screen looks wrong
         // while it reaches nobody -- the same trap as FM TEST MODE below, and
@@ -3293,10 +3335,11 @@ class MainActivity : AppCompatActivity() {
                 "TRANSMITTING STOPPED: $txStopped. Set a NEW passphrase in " +
                     "Network settings (every phone needs it).",
                 COLOR_DOWN))
-        } else if (txUsed >= 240) {
+        } else if (txUsed >= status.optInt("tx_counter_warn_at", Int.MAX_VALUE)) {
+            val txLimit = status.optInt("tx_counter_limit", 0)
             localBox.addView(line(
-                "Change the passphrase soon: transmit counter $txUsed of 256 " +
-                    "used. The app stops transmitting at 256.",
+                "Change the passphrase soon: transmit counter $txUsed of $txLimit " +
+                    "used. The app stops transmitting at $txLimit.",
                 COLOR_WARN))
         }
         if (status.optBoolean("node_id_changed")) {
@@ -3615,7 +3658,15 @@ class MainActivity : AppCompatActivity() {
         if (wrongVersion > 0) {
             val peer = meshStats?.optInt("peer_version", 0) ?: 0
             val mine = meshStats?.optInt("version", 0) ?: 0
-            keyLine.text = "Another node is on protocol v$peer, this one is v$mine — update it"
+            val peerFormat = meshStats?.optInt("peer_frame_format", 0) ?: 0
+            val myFormat = meshStats?.optInt("frame_format", 0) ?: 0
+            keyLine.text = if (peerFormat > 0) {
+                // Same protocol version, older radio envelope: the version
+                // numbers alone would read "v15, this one is v15".
+                "Another node uses radio frame format $peerFormat, this one uses $myFormat — update it"
+            } else {
+                "Another node is on protocol v$peer, this one is v$mine — update it"
+            }
             keyLine.setTextColor(COLOR_DOWN)
             return
         }
@@ -3911,6 +3962,188 @@ class MainActivity : AppCompatActivity() {
      * anything else. Colour is never the only signal -- the label changes too,
      * so it survives sunlight and colour blindness.
      */
+    /**
+     * Rename this phone. The box starts as the name in use, and the line under
+     * it previews what teammates will see (the name, then the node id).
+     * Clearing it, or "Use the phone's name", goes back to the make and model.
+     */
+    private fun showRenameDialog(nodeId: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val field = EditText(this).apply {
+            setText(NodeName.effective(this@MainActivity))
+            setSelection(text.length)
+            hint = NodeName.deviceDefault()
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(NodeName.MAX_CHARS))
+            contentDescription = "Phone name"
+        }
+        val preview = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Ui.onSurfaceVariant(this@MainActivity))
+            setPadding(0, dp(8), 0, 0)
+        }
+        fun refreshPreview() {
+            val typed = field.text.toString().ifBlank { NodeName.deviceDefault() }
+            preview.text = "Teammates see: " + NodeName.preview(typed, nodeId)
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = refreshPreview()
+        })
+        refreshPreview()
+        box.addView(field)
+        box.addView(preview)
+        fun commit(typed: String) {
+            NodeName.save(this, typed)
+            Thread {
+                NodeName.applyToBridge(this)
+                runOnUiThread {
+                    Toast.makeText(this, "Named: " + NodeName.effective(this),
+                        Toast.LENGTH_SHORT).show()
+                }
+            }.start()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Rename this phone")
+            .setMessage("Teammates see this name with the node ID after it.")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use the phone's name") { _, _ -> commit("") }
+            .setPositiveButton("Save") { _, _ -> commit(field.text.toString()) }
+            .show()
+    }
+
+    // -- the verdict card (HomeVerdict) --------------------------------------
+
+    private val usbManager by lazy { getSystemService(Context.USB_SERVICE) as UsbManager }
+
+    /** What Android says about the attached USB radio, for the fix card. */
+    private fun usbRadioState(): HomeVerdict.Usb {
+        val driver = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).firstOrNull()
+            ?: return HomeVerdict.Usb.NONE_ATTACHED
+        return when {
+            UsbSerialBridgeService.awaitingPermissionFor != null -> HomeVerdict.Usb.WAITING_FOR_PROMPT
+            !usbManager.hasPermission(driver.device) -> HomeVerdict.Usb.NEEDS_PERMISSION
+            else -> HomeVerdict.Usb.READY
+        }
+    }
+
+    private fun buildVerdictCard(
+        status: JSONObject, rnodeUp: Boolean, atakUp: Boolean, peerCount: Int,
+        activeLink: String, fmState: String?,
+    ): View {
+        val mesh = status.optJSONObject("mesh")
+        val link = when {
+            RadioLink.isFm(this) -> HomeVerdict.Link.FM
+            RadioLink.isBluetooth(this) -> HomeVerdict.Link.BLUETOOTH
+            else -> HomeVerdict.Link.USB
+        }
+        val verdict = HomeVerdict.compute(HomeVerdict.Inputs(
+            link = link,
+            usb = if (link == HomeVerdict.Link.USB) usbRadioState() else HomeVerdict.Usb.READY,
+            radioUp = rnodeUp,
+            atakUp = atakUp,
+            peerCount = peerCount,
+            activeLink = activeLink,
+            fmState = fmState,
+            hasKey = status.optBoolean("encrypted", false),
+            keyMismatch = (mesh?.optInt("since_accept", 0) ?: 0) >= MISMATCH_FRAMES,
+            keyFingerprint = status.optString("key"),
+            peerNeedsUpdate = (mesh?.optInt("wrong_version", 0) ?: 0) > 0,
+            txStopped = status.optString("tx_stopped").removePrefix("TRANSMIT STOPPED: "),
+        ))
+        return verdictCardView(verdict)
+    }
+
+    private fun verdictCardView(v: HomeVerdict.Verdict): View {
+        val (tint, ink) = when (v.level) {
+            HomeVerdict.Level.GOOD -> TINT_UP to COLOR_UP
+            HomeVerdict.Level.WARN -> TINT_WARN to COLOR_WARN
+            HomeVerdict.Level.BAD -> TINT_DOWN to COLOR_DOWN
+            HomeVerdict.Level.IDLE -> TINT_TILE to COLOR_IDLE
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, WRAP).apply { bottomMargin = dp(10) }
+        }
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(tint, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(TextView(this@MainActivity).apply {
+                text = v.title
+                textSize = 20f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ink)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = v.subtitle
+                textSize = 14f
+                setTextColor(Ui.onSurface(this@MainActivity))
+                setPadding(0, dp(2), 0, 0)
+            })
+        })
+        v.fix?.let { box.addView(fixCardView(it)) }
+        return box
+    }
+
+    private fun fixCardView(fix: HomeVerdict.Fix): View {
+        val matchWidth = LinearLayout.LayoutParams.MATCH_PARENT
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(TINT_TILE, 16)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(matchWidth, WRAP).apply { topMargin = dp(8) }
+            addView(TextView(this@MainActivity).apply {
+                text = fix.title
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Ui.onSurface(this@MainActivity))
+            })
+            fix.steps.forEachIndexed { index, step ->
+                addView(TextView(this@MainActivity).apply {
+                    text = if (fix.steps.size == 1) step else "${index + 1}. $step"
+                    textSize = 14f
+                    setTextColor(Ui.onSurface(this@MainActivity))
+                    setPadding(0, dp(6), 0, 0)
+                })
+            }
+            fun button(b: HomeVerdict.Button, primary: Boolean) {
+                val view = if (primary) Ui.filled(this@MainActivity, b.label)
+                           else Ui.outlined(this@MainActivity, b.label)
+                view.layoutParams = LinearLayout.LayoutParams(matchWidth, WRAP)
+                    .apply { topMargin = dp(10) }
+                view.setOnClickListener { runFixAction(b.action) }
+                addView(view)
+            }
+            fix.primary?.let { button(it, primary = true) }
+            // A lone secondary reads as the main choice.
+            fix.secondary?.let { button(it, primary = fix.primary == null) }
+            fix.hint?.let {
+                addView(TextView(this@MainActivity).apply {
+                    text = it
+                    textSize = 12f
+                    setTextColor(COLOR_IDLE)
+                    setPadding(0, dp(8), 0, 0)
+                })
+            }
+        }
+    }
+
+    private fun runFixAction(action: HomeVerdict.Action) {
+        when (action) {
+            HomeVerdict.Action.ALLOW_USB -> UsbSerialBridgeService.askForAccess()
+            HomeVerdict.Action.OPEN_RADIO_LINK -> showRadioLinkDialog()
+            HomeVerdict.Action.SCAN_TEAM_QR -> shareUi.scanQr()
+            HomeVerdict.Action.OPEN_NETWORK_SETTINGS -> showNetworkSettings()
+        }
+    }
+
     private fun pill(text: String, state: Int): View = TextView(this).apply {
         this.text = text
         textSize = 12f

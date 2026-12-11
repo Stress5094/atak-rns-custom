@@ -872,14 +872,21 @@ void draw_disp_area() {
     if (!disp_ext_fb or bt_ssp_pin != 0) {
       if (radio_online && display_diagnostics) {
 #ifdef HAS_RNS
+        // RTAK: the mesh relay's warning (placeholder passphrase, transmit
+        // stopped) takes the status bar, since it means this node is not
+        // doing its job however healthy the rest of the screen looks.
+        const char *relay_warning = nullptr;
+#if defined(LORA_TRANSPORT)
+        relay_warning = meshrelay_display_warning();
+#endif
         // CBA
         //if (reticulum && reticulum.transport_enabled()) {
-        if (op_mode == MODE_TNC) {
+        if (relay_warning || op_mode == MODE_TNC) {
           // CBA Indicate that this is a Transport node
           disp_area.fillRect(0,0,disp_area.width(),7, SSD1306_WHITE);
           disp_area.setFont(SMALL_FONT); disp_area.setTextWrap(false); disp_area.setTextColor(SSD1306_BLACK); disp_area.setTextSize(1);
           disp_area.setCursor(4, 5);
-          disp_area.print("TRANSPORT");
+          disp_area.print(relay_warning ? relay_warning : "TRANSPORT");
         }
 #endif
 

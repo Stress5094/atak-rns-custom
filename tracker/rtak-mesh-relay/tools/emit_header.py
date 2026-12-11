@@ -90,7 +90,7 @@ w("static const uint8_t VEC_KEY[32] = %s;" % arr(fr["key"])[0])
 w("static const char VEC_PASSPHRASE[] = %s;" % cstr(fr["passphrase"]))
 maxf = max(len(bytes.fromhex(c["frame"])) for c in fr["cases"])
 maxi = max(len(bytes.fromhex(c["inner"])) for c in fr["cases"])
-w("struct FrameCase { const char *label; uint8_t origin[3]; uint8_t epoch; uint16_t seq;")
+w("struct FrameCase { const char *label; uint8_t origin[3]; uint16_t epoch; uint16_t seq;")
 w("                   uint8_t hops; uint8_t kind;")
 w("                   size_t inner_len; uint8_t inner[%d];" % maxi)
 w("                   size_t frame_len; uint8_t frame[%d];" % maxf)
@@ -114,12 +114,24 @@ w("")
 rj = fr["rejects"]
 for k, v in sorted(rj.items()):
     w("static const bool REJ_%s = %s;" % (k.upper(), "true" if v else "false"))
-ho = fr["hops_outside_aad"]
+ho = fr["hops_tamper"]
 a, n = arr(ho["frame"])
 w("static const uint8_t HOPS_FRAME[%d] = %s;" % (n, a))
 w("static const size_t HOPS_FRAME_LEN = %d;" % n)
 w("static const bool HOPS_ACCEPTS = %s;" % ("true" if ho["accepts"] else "false"))
 w("static const int HOPS_READ = %s;" % (ho["hops_read"] if ho["hops_read"] is not None else -1))
+w("")
+# Forwarded copies, parallel to FRAMES: what mesh.Mesh.forward() made of each.
+w("struct ForwardCase { bool forwards; size_t out_len; uint8_t out[%d]; };" % maxf)
+w("static const ForwardCase FORWARDS[] = {")
+for fw in fr["forwards"]:
+    if fw["out"] is None:
+        w("  {false, 0, {0}},")
+    else:
+        o2, olen = arr(fw["out"])
+        opad = ",".join(["0"] * (maxf - olen))
+        w("  {true, %d, %s}," % (olen, o2[:-1] + ("," + opad if opad else "") + "}"))
+w("};")
 w("")
 # ---- relay decision vectors -------------------------------------------
 rl = json.load(open(os.path.join(VEC, "relay.json")))

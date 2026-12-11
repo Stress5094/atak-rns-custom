@@ -10,6 +10,8 @@ import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
@@ -19,6 +21,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
 
 /**
@@ -63,11 +68,58 @@ class BluetoothSetup(
     // and the operator reads the code off its screen.
     private var manualPairing = false
 
+    init {
+        // The screen this runs on can be destroyed mid-pairing (rotation,
+        // Back). Cancel then: stop the scan, unregister the receivers and
+        // never show a dialog on a dead window, which crashed the app
+        // (review finding 10).
+        (activity as? LifecycleOwner)?.lifecycle?.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY) cancel()
+            })
+    }
+
+    private fun alive(): Boolean = !activity.isFinishing && !activity.isDestroyed
+
+    private fun MaterialAlertDialogBuilder.showIfAlive(): AlertDialog? =
+        if (alive()) show() else null
+
+    /**
+     * True (and a dialog shown) when Bluetooth permission is missing. A scan
+     * without BLUETOOTH_SCAN does not just fail: the Bluetooth service throws
+     * a SecurityException into the app and the whole process dies, mid-way
+     * through switching the radio (found on a bench phone 2026-12-10). The
+     * permission is often denied with "don't ask again", in which case Android
+     * will not show its own prompt, so the only way forward is the app's
+     * settings page.
+     */
+    private fun permissionMissing(): Boolean {
+        if (RadioLinkDialog.hasPermissions(activity)) return false
+        if (alive()) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle("Bluetooth permission needed")
+                .setMessage("This app needs the \"Nearby devices\" permission to find " +
+                    "and pair the radio. Tap Open settings, then Permissions, then " +
+                    "Nearby devices, and choose Allow. Then try again.")
+                .setNegativeButton("Not now", null)
+                .setPositiveButton("Open settings") { _, _ ->
+                    activity.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", activity.packageName, null)))
+                }
+                .show()
+        }
+        return true
+    }
+
     fun start() {
+        if (permissionMissing()) return
         manualPairing = false
         title = "Switch to Bluetooth"
         showProgress()
-        say("Turning on the radio's Bluetooth…")
+        val onCable = RnodeId.onUsbCable(activity)
+        say((if (onCable != null) "Radio on the USB cable: Node ID $onCable\n\n" else "") +
+            "Turning on the radio's Bluetooth…")
         executor.execute { radioSteps() }
     }
 
@@ -79,6 +131,7 @@ class BluetoothSetup(
      * touch the bridge: with no cable there is nothing to ask the radio.
      */
     fun pairNew() {
+        if (permissionMissing()) return
         manualPairing = true
         title = "Pair by Bluetooth"
         showProgress()
@@ -120,7 +173,7 @@ class BluetoothSetup(
             .setView(status)
             .setNegativeButton("Cancel") { _, _ -> cancel() }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     private fun say(text: String) = handler.post { if (::status.isInitialized) status.text = text }
@@ -250,16 +303,26 @@ class BluetoothSetup(
     @SuppressLint("MissingPermission")
     private fun askWhich(candidates: List<Triple<BluetoothDevice, Int, String>>, pin: String) {
         dialog?.dismiss()
-        val labels = candidates.map { (_, rssi, name) ->
+        // The id the cable's board will advertise, when the board says it (an
+        // ESP32-S3 does). That radio goes first and is marked, so the answer
+        // is not left to signal strength: a stronger radio on a nearby table
+        // is a different board.
+        val onCable = if (manualPairing) null else RnodeId.onUsbCable(activity)
+        val ordered = candidates.sortedByDescending {
+            onCable != null && Ui.rnodeNodeId(it.third) == onCable
+        }
+        val labels = ordered.map { (_, rssi, name) ->
             val id = Ui.rnodeNodeId(name)
-            (if (id != null) "Node ID $id" else name) + "  ·  $rssi dBm"
+            (if (id != null) "Node ID $id" else name) + "  ·  $rssi dBm" +
+                (if (onCable != null && id == onCable) "  ·  ON THE USB CABLE" else "")
         }.toTypedArray()
         choiceDialog = MaterialAlertDialogBuilder(activity)
             .setTitle(if (manualPairing) "Which radio is showing the code?"
+                      else if (onCable != null) "Which radio is on the cable? (Node ID $onCable)"
                       else "Which radio is on the cable?")
             .setItems(labels) { _, index ->
                 choiceDialog = null
-                val (device, _, name) = candidates[index]
+                val (device, _, name) = ordered[index]
                 if (device.bondState == BluetoothDevice.BOND_BONDED) {
                     finish(device, name)
                 } else if (manualPairing) {
@@ -275,7 +338,7 @@ class BluetoothSetup(
                 cancel()
             }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     /**
@@ -306,7 +369,7 @@ class BluetoothSetup(
             }
             .setNegativeButton("Cancel") { _, _ -> cancel() }
             .setCancelable(false)
-            .show()
+            .showIfAlive()
     }
 
     @SuppressLint("MissingPermission")
@@ -407,12 +470,15 @@ class BluetoothSetup(
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("OK", null)
-            .show()
+            .showIfAlive()
     }
 
     private fun cancel() {
+        if (cancelled) return
         cancelled = true
         cleanup()
+        try { dialog?.dismiss() } catch (e: Exception) { }
+        dialog = null
     }
 
     private fun cleanup() {

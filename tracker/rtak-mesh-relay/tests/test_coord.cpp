@@ -200,8 +200,13 @@ static void test_three_nodes() {
     ok(b.poll(1003.0, out, sizeof(out), &out_len), "relay is due");
     ok(out_len == posA_len, "relayed frame is the same size");
     ok(out[HOPS_OFFSET] == HOPS_POSITION - 1, "one hop spent");
-    out[HOPS_OFFSET] = HOPS_POSITION;
-    ok(memcmp(out, posA, posA_len) == 0, "nothing else was touched");
+    // Format 2 re-seals, so the ciphertext differs; what must survive is the
+    // sender's identity and the content.
+    ok(memcmp(out, posA, HEADER_LEN - 1) == 0, "sender's identity kept");
+    Inbound reseal;
+    ok(unwrap(key, out, out_len, &reseal) &&
+       reseal.frame_len == sizeof(pos) &&
+       memcmp(reseal.frame, pos, sizeof(pos)) == 0, "content unchanged");
 
     // C receives the relayed frame. It must authenticate, and C must see it as
     // NOT heard directly -- a relayed frame must never put A in C's neighbour

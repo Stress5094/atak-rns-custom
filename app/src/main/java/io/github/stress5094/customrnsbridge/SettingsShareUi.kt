@@ -121,7 +121,10 @@ class SettingsShareUi(
                     .put("vox", RadioLink.fmVoxCable(c))
                     // "Send FM unencrypted": shared with the FM group, since a
                     // phone with it off ignores what a phone with it on sends.
-                    .put("clear", RadioLink.fmClear(c)))
+                    .put("clear", RadioLink.fmClear(c))
+                    // The silent pre-roll: shared with the FM group, since a
+                    // radio that needs it loses its first frame without it.
+                    .put("pre_roll_ms", RadioLink.fmSilentLeadInMs(c)))
                 .toString()
 
         /** Save the FM settings a result hands back, if any. Python has
@@ -132,7 +135,10 @@ class SettingsShareUi(
             RadioLink.setFmToneProfile(c, fm.optString("profile", RadioLink.fmToneProfile(c)))
             if (fm.has("custom_spec")) RadioLink.setFmCustomSpec(c, fm.optString("custom_spec"))
             if (fm.has("clear")) RadioLink.setFmClear(c, fm.optBoolean("clear"))
+            // Read per burst by FmAudioBridgeService: saving it applies it.
+            if (fm.has("pre_roll_ms")) RadioLink.setFmSilentLeadInMs(c, fm.optInt("pre_roll_ms"))
             RadioLink.markFmActive(c)
+            RadioLink.syncActiveFmRadioProfile(c)
             Log.i(TAG, "FM settings from a share saved: ${fm.optString("profile")}")
         }
 
@@ -237,12 +243,15 @@ class SettingsShareUi(
         val profile = RadioLink.fmToneProfile(activity)
         val tones = if (profile == RadioLink.PROFILE_CUSTOM) "FM settings: Custom (net code)"
                     else "FM settings: ${profile.replaceFirstChar { it.uppercase() }} preset"
-        text = tones + if (RadioLink.fmClear(activity)) ", sent unencrypted" else ", encrypted"
+        val preRoll = RadioLink.fmSilentLeadInMs(activity)
+        text = tones + (if (RadioLink.fmClear(activity)) ", sent unencrypted" else ", encrypted") +
+            (if (preRoll > 0) ", %.1f s pre-roll".format(preRoll / 1000.0) else ", no pre-roll")
     }
 
     private fun fmNote() = text("FM sends only what every radio must share (tones, rate, " +
-        "code, and whether FM is sent unencrypted); each phone keeps its own keying and " +
-        "lead-in. Phones switch FM without restarting.", 12f, Ui.onSurfaceVariant(activity))
+        "code, whether FM is sent unencrypted, and the silent pre-roll after key-up); each " +
+        "phone keeps its own keying. Phones switch FM without restarting.", 12f,
+        Ui.onSurfaceVariant(activity))
 
     private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
 

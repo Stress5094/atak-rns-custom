@@ -68,6 +68,9 @@ class TakUplink(object):
             self.python = "python" if os.name == "nt" else "python3"
             self.script = script or _GATEWAY_SCRIPT
         self.mesh_status_path = mesh_status_path
+        # start/stop from concurrent HTTP threads: two quick Starts must not
+        # both pass the `running` check and launch two children.
+        self._lock = threading.Lock()
         self._proc = None
         self._log = []
         self._config = {}
@@ -76,9 +79,24 @@ class TakUplink(object):
     def running(self):
         return self._proc is not None and self._proc.poll() is None
 
+    def _clear_mesh_status(self):
+        """A previous gateway's picture must never be read as this one's."""
+        if not self.mesh_status_path:
+            return
+        for path in (self.mesh_status_path, self.mesh_status_path + ".tmp"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
     def start(self, config):
+        with self._lock:
+            return self._start(config)
+
+    def _start(self, config):
         if self.running:
             return False, "already running"
+        self._clear_mesh_status()
         env = dict(os.environ)
         env[_PASSPHRASE_ENV] = str(config.get("passphrase") or "")
         # Unbuffered so the child's print() reaches the console log as it
@@ -95,7 +113,12 @@ class TakUplink(object):
         return True, ""
 
     def stop(self):
+        with self._lock:
+            return self._stop()
+
+    def _stop(self):
         if self._proc is None:
+            self._clear_mesh_status()
             return False, "not running"
         if self._proc.poll() is None:
             self._proc.terminate()
@@ -105,6 +128,7 @@ class TakUplink(object):
                 self._proc.kill()
                 self._proc.wait()
         self._proc = None
+        self._clear_mesh_status()
         return True, ""
 
     def status(self):

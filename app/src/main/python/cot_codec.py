@@ -176,7 +176,14 @@ T_ACK = 0x5
 # and forward without reassembling and without holding the plaintext. The
 # format and the state machine live in mesh.py; this module only reserves the
 # type, since it owns the frame vocabulary.
-T_MESH = 0x6
+#
+# 0xE since mesh frame format 2 (2026-12: two-byte epoch, authenticated hop
+# count). Format 1 used 0x6; that value is now only RECOGNISED, so a node can
+# say "a peer is on the old envelope" instead of calling it noise. Moving the
+# type rather than the version keeps the version nibble's last escape hatch
+# (see PROTOCOL_VERSION) unspent: the envelope changed, the frames inside did
+# not.
+T_MESH = 0xE
 
 # A compact frame, then squeezed against COMPACT_ZDICT. Emitted only when it
 # actually comes out smaller, which is why this is a separate type rather than
@@ -250,12 +257,21 @@ BUNDLE_MAX_FRAME = 255
 T_COMPACT_X = 0xB
 T_ZCOMPACT_X = 0xC
 
-# The mesh envelope WITHOUT encryption: the same 8-byte header as T_MESH, then
+# The mesh envelope WITHOUT encryption: the same 9-byte header as T_MESH, then
 # the inner frame in plain, and no tag. For a radio service where the content
 # must be readable by anyone listening (US amateur FM, Part 97.113(a)(4)), so
 # it is only ever produced for the FM link and only with the operator's "send
 # FM unencrypted" setting on -- see mesh.Mesh.to_clear().
-T_CLEAR = 0xD
+#
+# 0xF since mesh frame format 2, for the same reason as T_MESH: its header
+# grew a byte. Format 1 used 0xD.
+T_CLEAR = 0xF
+
+# The envelope types of mesh frame format 1. Never sent; recognised only to
+# report a peer that has not been updated. Free for reuse once no format-1
+# node can be on the air.
+LEGACY_T_MESH = 0x6
+LEGACY_T_CLEAR = 0xD
 
 # Every spelling of "a compact CoT frame". Whether the dictionary was applied or
 # generic elements ride along says nothing about what the frame carries, so
@@ -276,6 +292,8 @@ CTRL_BUNDLE = (PROTOCOL_VERSION << 4) | T_BUNDLE
 CTRL_COMPACT_X = (PROTOCOL_VERSION << 4) | T_COMPACT_X
 CTRL_ZCOMPACT_X = (PROTOCOL_VERSION << 4) | T_ZCOMPACT_X
 CTRL_CLEAR = (PROTOCOL_VERSION << 4) | T_CLEAR
+LEGACY_ENVELOPE_CTRLS = frozenset([(PROTOCOL_VERSION << 4) | LEGACY_T_MESH,
+                                   (PROTOCOL_VERSION << 4) | LEGACY_T_CLEAR])
 
 
 class CotCodecError(Exception):

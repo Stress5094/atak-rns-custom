@@ -56,6 +56,18 @@ MESHTASTIC_PIN="meshtastic==2.7.11"
     fi
 }
 
+# fm_aprs (the APRS modem) needs numpy. Same pin as app/build.gradle.kts, so
+# the desktop tests exercise the numpy API the phone actually has.
+NUMPY_PIN="numpy==1.26.2"
+"$venv/bin/python" -c 'import numpy, sys; sys.exit(numpy.__version__ != "1.26.2")' 2>/dev/null || {
+    echo "installing $NUMPY_PIN into $venv" >&2
+    if command -v uv >/dev/null 2>&1; then
+        uv pip install --python "$venv/bin/python" "$NUMPY_PIN" >&2
+    else
+        "$venv/bin/pip" install --quiet "$NUMPY_PIN" >&2
+    fi
+}
+
 cd "$here"
 "$venv/bin/python" -m unittest discover -p 'test_*.py' "$@" 2>&1 | tee /tmp/rtak-tests.$$ >&2
 status=${PIPESTATUS[0]}

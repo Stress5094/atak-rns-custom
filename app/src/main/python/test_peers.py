@@ -421,7 +421,21 @@ class TestAgeingAndReporting(unittest.TestCase):
         t, _ = table()
         self.assertEqual(t.label(A), A)
         t.note_beacon(A, name="Pixel 7")
-        self.assertEqual(t.label(A), "Pixel 7")
+        # Name, then id, so two phones of one model are still two entries.
+        self.assertEqual(t.label(A), "Pixel 7 \u00b7 " + A)
+
+    def test_two_nodes_with_one_name_get_different_labels(self):
+        t, _ = table()
+        t.note_beacon(A, name="Pixel 7")
+        t.note_beacon(B, name="Pixel 7")
+        self.assertNotEqual(t.label(A), t.label(B))
+
+    def test_the_snapshot_carries_the_label_and_the_raw_name(self):
+        t, _ = table()
+        t.note_beacon(A, name="Pixel 7")
+        row = [p for p in t.snapshot() if p["node_id"] == A][0]
+        self.assertEqual(row["name"], "Pixel 7")
+        self.assertEqual(row["label"], "Pixel 7 \u00b7 " + A)
 
     def test_labels_of_nobody_says_so(self):
         self.assertEqual(table()[0].labels([]), "nobody")

@@ -52,6 +52,7 @@ import gateway as gateway_mod
 import lora_health
 import mesh
 import mesh_view
+import node_names
 import mt_link
 import peers as peers_mod
 import radio
@@ -642,12 +643,12 @@ _fm_last_position_delta_lock = threading.Lock()
 _fm_last_position_delta = None
 
 # What this node has received whole and will report on its next beacon, so the
-# sender can stop resending blind (fm_resend.note_heard). Bounded by what fits:
-# at H_256_768_22's 29 B capacity the beacon has room for exactly _FM_HEARD_MAX
-# tags and no more, so this is a ring of the most recent rather than a growing
-# list. Re-derived against that code in Phase 2a rather than inherited -- three
-# tags fit with ZERO bytes to spare, and only by giving up the 8 B neighbour
-# digest (see _beacon_tick). test_fm_resend asserts the arithmetic.
+# sender can stop resending blind (fm_resend.note_heard). A ring of the most
+# recent rather than a growing list. Sized in Phase 2a against H_256_768_22's
+# 29 B capacity, where three tags fitted with zero bytes to spare under the
+# 12 B envelope; under frame format 2's 13 B envelope they no longer do there,
+# so the beacon now trims itself to the link's budget (_encode_beacon_within).
+# The default 128 B code carries all three with room to spare.
 #
 # MOST-RECENT-FIRST, because a sender's schedule runs for minutes while the
 # beacon repeats every ~90 s: a report that misses one beacon still has later
@@ -1137,7 +1138,10 @@ def set_node_name(name):
     importable and testable without any Android at all.
     """
     global _node_name
-    _node_name = (name or "").strip()[:48]
+    # node_names.clean: the same rule the beacon is cut to, so the name this
+    # phone shows for itself is the name teammates see. Called again, live,
+    # when the person renames the phone.
+    _node_name = node_names.clean(name)
     return _node_name
 
 
@@ -1212,7 +1216,7 @@ _NODE_ID_WAS_FRESH = _node_id_fresh
 # One node id per line, ignoring blanks and `#` comments:
 #
 #     adb shell run-as io.github.stress5094.customrnsbridge.debug \
-#         sh -c 'echo a1b2c3 > files/../.atakrns_deaf_to'
+#         sh -c 'echo a1b2c3 > files/.atakrns_deaf_to'
 #
 # See "Testing multi-hop on one desk" in the README.
 # ---------------------------------------------------------------------------
@@ -1444,8 +1448,8 @@ def _build_mesh(passphrase):
     sequence counter, and the generation is what keeps (epoch, seq) -- and
     therefore the nonce -- from repeating something this node has already sent.
     The counter is tied to the key's fingerprint (see mesh.load_epoch): a new
-    key starts at 0, the same key keeps counting, and after 256 values under one
-    key the Mesh refuses to transmit until the passphrase is changed. The same
+    key starts at 0, the same key keeps counting, and after 65536 values under
+    one key the Mesh refuses to transmit until the passphrase is changed. The same
     refusal applies when the counter cannot be written; there is no random
     fallback.
     """
@@ -1475,9 +1479,13 @@ def _build_mesh(passphrase):
         RNS.log("[cot-bridge] " + mesh.STATUS_SPACE, RNS.LOG_ERROR)
     elif claim.exhausted == mesh.EXHAUSTED_PERSIST:
         RNS.log("[cot-bridge] " + mesh.STATUS_PERSIST, RNS.LOG_ERROR)
+    # Each peer's newest epoch under this key, kept on disk so a restart of
+    # this phone does not reopen replay of their older recordings.
+    replay = mesh.ReplayWindow(floors=mesh.PeerEpochStore(fp))
     m = mesh.Mesh(_NODE_ID, key, epoch=claim.counter,
                   on_epoch_change=lambda c: mesh.save_epoch(c, fp),
-                  exhausted=claim.exhausted, counter_reset=counter_reset)
+                  exhausted=claim.exhausted, counter_reset=counter_reset,
+                  replay=replay)
     m.accept_clear = _fm_clear
     return m
 
@@ -1918,6 +1926,11 @@ class _PinSniffingSerial:
 # The command the firmware answers a pairing request with. RNS knows nothing
 # about it; rnodeconf calls it CMD_BT_PIN.
 _CMD_BT_CTRL_PIN = 0x62
+# Clears every pairing stored on the radio (the firmware's CMD_BT_UNPAIR).
+_CMD_BT_UNPAIR = 0x70
+# Deep sleep (the firmware's CMD_SLEEP): payload 1 = wake on the button only,
+# 2 = also wake when USB or a charger arrives.
+_CMD_SLEEP = 0x71
 
 
 def _make_rnode_serial():
@@ -3219,6 +3232,7 @@ def _transmit_sealed(sealed, link=None):
                 RNS.log("[cot-bridge] FM clear mode: frame did not decrypt under "
                         "this key; not sending it", RNS.LOG_WARNING)
                 return False
+            _carry_resend_mark(sealed, clear)
             sealed = clear
         return bool(send and send(sealed))
     if target == LINK_LORA and _radio_firmware == RADIO_MESHTASTIC:
@@ -3228,6 +3242,27 @@ def _transmit_sealed(sealed, link=None):
         send = getattr(_lora_iface, "process_outgoing", None)
         return bool(send and send(sealed))
     return RNS.Packet(_destination, sealed).send()
+
+
+def _enqueue_fm_resend(packets):
+    """Queue an fm_resend attempt (2 onwards) for FM, marked so it goes out on
+    codec2 rather than APRS -- see fm_modem_select's rule 1. The mark is on
+    the unsealed frame; the transmit loop moves it to the sealed bytes."""
+    for frame in packets:
+        try:
+            fm_link.mark_resend(frame)
+        except Exception:
+            pass
+    _enqueue(packets, link=LINK_FM)
+
+
+def _carry_resend_mark(before, after):
+    """`before` became `after` (sealed, or stripped to clear): move the mark."""
+    try:
+        if fm_link.take_resend_mark(before):
+            fm_link.mark_resend(after)
+    except Exception:
+        pass
 
 
 def _compute_max_packet():
@@ -4456,7 +4491,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_NOTICE,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             # Same tick, same backpressure check, separate schedule -- see
             # _fm_position_resend's own comment for why this one is a different
@@ -4472,7 +4507,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_DEBUG,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             # Same tick, same backpressure check, a THIRD schedule -- see
             # _fm_keyframe_resend's own comment for why a keyframe gets more
@@ -4488,7 +4523,7 @@ def _reliable_loop():
                     f"reports no delivery either way",
                     RNS.LOG_NOTICE,
                 )
-                _enqueue(packets, link=LINK_FM)
+                _enqueue_fm_resend(packets)
 
             with _reliable_lock:
                 retries, gave_up = _reliable_tx.tick()
@@ -4575,6 +4610,34 @@ def _take_fm_beacon_extras():
     return heard, position_delta
 
 
+def _encode_beacon_within(link, seq, size, digest, heard, position_delta):
+    """encode_beacon, trimmed to fit the FM payload budget.
+
+    The extras are what give way, in the order they matter least: the
+    piggybacked position delta first (it is a second chance, not the only
+    one), then heard-tags oldest first. Since mesh frame format 2 the envelope
+    is 13 B, and on the small H_256_768_22 code three tags no longer fit beside
+    the beacon; an over-size frame was refused at the modem instead.
+    """
+    heard = list(heard) if heard else heard
+    while True:
+        frame = cot_codec.encode_beacon(
+            _NODE_ID, seq, size,
+            callsign=_beacon_safe_str(_local_callsign, _BEACON_CALLSIGN_MAX_B),
+            name=_beacon_safe_str(_node_name, _BEACON_NAME_MAX_B),
+            digest=digest, heard=heard, position=position_delta,
+            fix=_range_test_beacon_fix())
+        budget = _max_payload_fm if link == LINK_FM else None
+        if budget is None or len(frame) <= budget:
+            return frame
+        if position_delta is not None:
+            position_delta = None
+        elif heard:
+            heard.pop(0)
+        else:
+            return frame
+
+
 def _send_one_beacon(link, seq, digest, note, fm_extras=False):
     """Build one beacon frame targeted explicitly at `link` and transmit it,
     bypassing the TX queue exactly like _beacon_tick's caller always has --
@@ -4605,12 +4668,7 @@ def _send_one_beacon(link, seq, digest, note, fm_extras=False):
         heard, position_delta = _take_fm_beacon_extras()
     else:
         heard, position_delta = None, None
-    frame = cot_codec.encode_beacon(
-        _NODE_ID, seq, size,
-        callsign=_beacon_safe_str(_local_callsign, _BEACON_CALLSIGN_MAX_B),
-        name=_beacon_safe_str(_node_name, _BEACON_NAME_MAX_B),
-        digest=digest, heard=heard, position=position_delta,
-        fix=_range_test_beacon_fix())
+    frame = _encode_beacon_within(link, seq, size, digest, heard, position_delta)
     # Don't claim to have sent anything while the radio is down. RNS
     # accepts the packet regardless -- the interface stays registered
     # with Transport even when offline -- so `send()` returns truthy
@@ -6197,6 +6255,16 @@ def enable_rnode_bluetooth(mode):
 
     command = bytes([0xC0, _CMD_BT_CTRL, state, 0xC0])
     try:
+        if state == 0x02:
+            # Forget every phone the radio has paired with before it pairs
+            # again. The phone may have dropped its side ("remove from
+            # remembered devices", a reflash), and a radio still holding the
+            # old key does not run the code exchange, so no code is reported
+            # and the pairing never completes. Only on a deliberate pairing
+            # request: ordinary reconnects keep their pairing.
+            with _rnode_tx_lock:
+                iface.serial.write(bytes([0xC0, _CMD_BT_UNPAIR, 0x01, 0xC0]))
+            time.sleep(0.3)
         with _rnode_tx_lock:
             written = iface.serial.write(command)
     except Exception as e:
@@ -6230,6 +6298,44 @@ def enable_rnode_bluetooth(mode):
         return ("Bluetooth switched on at the radio. Scan for it, pair, then "
                 "switch this phone's link to Bluetooth")
     return "Bluetooth switched off at the radio"
+
+
+def sleep_rnode(mode):
+    """Put the radio into deep sleep, over whichever link this phone is using.
+
+    Kotlin entry point. `mode` is 1 (wake on the radio's button only) or 2 (also
+    wake when a cable or charger is plugged in). Returns a message for the UI.
+
+    Sent through the bridge's own link, so it works over Bluetooth as well as
+    the cable. Like the Bluetooth commands it reports only that the command was
+    SENT: over Bluetooth the radio's confirmation can be lost as it drops the
+    link, and the radio disappears either way, so waiting for it proves nothing.
+    """
+    if _radio_firmware == RADIO_MESHTASTIC:
+        return _NOT_AN_RNODE % "Putting the radio to sleep from here"
+    try:
+        mode = int(mode)
+    except (TypeError, ValueError):
+        mode = 0
+    if mode not in (1, 2):
+        return "Unknown sleep mode %r" % (mode,)
+    iface = _lora_iface
+    if iface is None or not getattr(iface, "online", False):
+        return ("No link to the radio right now -- wait for it to show as "
+                "connected, then try again")
+    command = bytes([0xC0, _CMD_SLEEP, mode, 0xC0])
+    try:
+        with _rnode_tx_lock:
+            written = iface.serial.write(command)
+    except Exception as e:
+        RNS.log("[cot-bridge] could not send the sleep command: %r" % (e,),
+                RNS.LOG_ERROR)
+        return "Could not reach the radio: %s" % e
+    if written != len(command):
+        return "The radio only took %d of %d bytes" % (written, len(command))
+    RNS.log("[cot-bridge] sent sleep command (mode %d) to the radio" % mode,
+            RNS.LOG_NOTICE)
+    return "Sleep command sent to the radio"
 
 
 # The firmware's own "flash the light" command: one payload byte, the number of
@@ -6848,6 +6954,29 @@ def set_fm_clear(enabled):
     if active is not None:
         active.accept_clear = _fm_clear
     return _fm_clear
+
+
+def set_fm_modem(mode):
+    """RadioLink.fmModem(): which modem this node TRANSMITS on -- "auto"
+    (APRS, falling back to codec2), "codec2" or "aprs". Kotlin entry point,
+    called at startup; takes effect on the next burst. Receiving always
+    decodes both, so this is per node, not per net (see fm_modem_select).
+    MUST NOT RAISE."""
+    try:
+        mode = fm_link.set_modem_mode(mode)
+        RNS.log("[cot-bridge] FM modem: %s" % fm_link.modem_line(),
+                RNS.LOG_NOTICE)
+        return mode
+    except Exception as e:
+        RNS.log("[cot-bridge] FM modem setting not applied: %s" % e,
+                RNS.LOG_ERROR)
+        return ""
+
+
+def fm_test_modem(mode):
+    """Bench: switch the transmit modem live (not persistent), e.g.
+    `am broadcast -a <pkg>.FM_TEST --es cmd modem --es mode aprs`."""
+    return set_fm_modem(mode)
 
 
 # ---------------------------------------------------------------------------
@@ -7788,8 +7917,10 @@ def _rns_tx_loop():
                 # relayed rather than suppressed as a duplicate, while its
                 # msg_id (inside the envelope) stays the same message.
                 if not out.sealed:
+                    unsealed = frame
                     try:
                         frame = _mesh.wrap(frame, _hops_for(frame))
+                        _carry_resend_mark(unsealed, frame)
                     except mesh.MeshError as e:
                         _note_tx_stopped(e)
                         continue
@@ -8091,6 +8222,8 @@ def get_status():
             "running": _reticulum is not None,
             "node_id": _NODE_ID,
             "name": _node_name,
+            # Name, then id: what teammates see for this phone.
+            "label": node_names.with_id(_node_name, _NODE_ID),
             "callsign": _local_callsign or "",
             "rnode_online": bool(getattr(iface, "online", False)),
             "radio_firmware": _radio_firmware,
@@ -8140,9 +8273,12 @@ def get_status():
             # How long until an auto-erase fires, for the status screen.
             # Absent/null when both timers are off.
             "wipe": _wipe_status(),
-            # How much of this key's 256-value transmit counter is spent; the
+            # How much of this key's transmit counter (mesh.EPOCH_SPACE) is spent; the
             # status screen warns from mesh.COUNTER_WARN_AT.
             "tx_counter_used": _mesh.stats()["nonce_counter"] if _mesh is not None else 0,
+            # The limits travel with the count so the app never restates them.
+            "tx_counter_limit": mesh.EPOCH_SPACE,
+            "tx_counter_warn_at": mesh.COUNTER_WARN_AT,
             # Four characters the operator can compare across devices. Matching
             # is the only quick proof two nodes share a key, because a wrong
             # passphrase and a dead radio look identical from the outside.

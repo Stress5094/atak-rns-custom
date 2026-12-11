@@ -139,6 +139,10 @@ class TestNodes(unittest.TestCase):
         view = build([peer("b", [], name="")])
         self.assertEqual(view["nodes"][0]["label"], "b")
 
+    def test_a_named_node_is_labelled_name_then_id(self):
+        view = build([peer("b", [], name="Bravo")])
+        self.assertEqual(view["nodes"][0]["label"], "Bravo \u00b7 b")
+
     def test_a_node_with_no_radio_rows_is_graded_by_connection(self):
         self.assertEqual(build([peer("b", [])])["nodes"][0]["grade"], GOOD)
         self.assertEqual(build([peer("b", [], connected=False)])["nodes"][0]["grade"], GONE)

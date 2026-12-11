@@ -69,6 +69,8 @@ object PythonRnsService {
                         // Custom settings by net code or JSON; refused, not
                         // substituted, if they cannot be built.
                         "custom" -> call("fm_test_custom", intent.getStringExtra("spec").orEmpty())
+                        // Transmit modem, live and not persistent: auto, codec2 or aprs.
+                        "modem" -> call("fm_test_modem", intent.getStringExtra("mode").orEmpty())
                         // The tone sweep (fm_tune): send it, or listen for one.
                         "sweep_send" -> call("fm_tune_send")
                         "sweep_listen" -> call("fm_tune_listen", intent.getStringExtra("seconds") ?: "30")
@@ -163,7 +165,7 @@ object PythonRnsService {
                 // first beacon carries it. Deliberately not ATAK's callsign:
                 // when ATAK is the thing that's broken, you still need to know
                 // which physical radio you're talking to to confirm the link.
-                bridge.callAttr("set_node_name", deviceName())
+                bridge.callAttr("set_node_name", NodeName.effective(context))
                 // The app build this phone is running, so a field-test log
                 // is self-describing without having to ask "which APK was
                 // this?" afterward -- see the session-start line in start().
@@ -182,6 +184,7 @@ object PythonRnsService {
                 bridge.callAttr("set_radio_firmware", RadioLink.radioFirmware(context))
                 bridge.callAttr("set_fm_backup_enabled", RadioLink.fmBackupEnabled(context))
                 bridge.callAttr("set_fm_clear", RadioLink.fmClear(context))
+                bridge.callAttr("set_fm_modem", RadioLink.fmModem(context))
                 // THE ORDERING MATTERS, which is why these belong here rather
                 // than after start(): a tone placement decides what BOTH the
                 // transmit burst and the receive modem are built with, and a
@@ -198,6 +201,11 @@ object PythonRnsService {
                 // see FmAudioBridgeService.AudioPlan. Moving this call earlier
                 // would not fix it either: the service's own startup is
                 // asynchronous.
+                // The active radio profile wins over the individual prefs at
+                // every start: the dialog keeps the two in sync, but an edit
+                // made outside it (or a half-written save) must not silently
+                // put a node on a tone plan the operator did not choose.
+                RadioLink.applyActiveFmRadioProfile(context)
                 bridge.callAttr(
                     "set_fm_profile", RadioLink.fmToneProfile(context),
                     RadioLink.fmVoxForBridge(context),
@@ -339,15 +347,4 @@ object PythonRnsService {
      * with no configuration. MODEL already contains MANUFACTURER on some
      * devices, so avoid printing it twice.
      */
-    private fun deviceName(): String {
-        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
-        val model = Build.MODEL.orEmpty().trim()
-        val name = when {
-            model.isEmpty() -> manufacturer
-            manufacturer.isEmpty() -> model
-            model.startsWith(manufacturer, ignoreCase = true) -> model
-            else -> "$manufacturer $model"
-        }
-        return name.replaceFirstChar { it.uppercase() }.ifEmpty { "Android" }
-    }
 }

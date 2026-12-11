@@ -79,14 +79,20 @@ PREFIX = "RTAKS1."
 # a host sending a key this phone does not know is a version mismatch, and
 # applying half of it would leave a phone on settings nobody chose.
 SETTING_KEYS = ("lora_preset", "lora_freq_mhz", "lora_tx_dbm", "fm_profile",
-                "fm_custom", "fm_clear", "coverage", "passphrase")
+                "fm_custom", "fm_clear", "fm_pre_roll_ms", "coverage",
+                "passphrase")
 COVERAGE_KEYS = ("fm_mhz", "fm_w", "tx_height_m")
 # Settings that, changed on some phones and not others, split the network.
 NETWORK_KEYS = ("lora_preset", "lora_freq_mhz", "fm_profile", "fm_custom",
-                "fm_clear", "passphrase")
+                "fm_clear", "fm_pre_roll_ms", "passphrase")
 # fm_custom is the NET CODE of a custom FM setting (fm_custom.net_code), sent
 # beside fm_profile = "custom". Only what every node must share travels;
-# keying, lead-in, filter and copies are each phone's own and stay put.
+# keying, filter and copies are each phone's own and stay put.
+# fm_pre_roll_ms (int, 0..FM_PRE_ROLL_MAX_MS) is the silent carrier after
+# key-up before the waveform. It belongs to the SENDING radio, but every phone
+# sends, so a net with mixed values loses the first frame from whichever
+# radios need it (Baofeng Mini: 0/3 beacons with none, 3/3 with it,
+# 2026-12-06). Measure-this-radio reports it, and it travels with the FM group.
 # fm_clear (bool) is "send FM unencrypted": a network key in the same sense,
 # because a phone with it off ignores the clear frames a phone with it on sends.
 
@@ -94,6 +100,9 @@ ROUTE_QR = "qr"
 ROUTE_NETWORK = "network"
 
 DEFAULT_SWITCH_DELAY_S = 120
+
+# RadioLink.fmSilentLeadInMs clamps to the same range.
+FM_PRE_ROLL_MAX_MS = 2000
 
 PIN_MIN_DIGITS = 4
 PIN_MAX_DIGITS = 12
@@ -322,6 +331,11 @@ def verify(text):
             raise Refused("The bundle's FM settings are not understood")
     if "fm_clear" in settings and not isinstance(settings["fm_clear"], bool):
         raise Refused("The bundle's FM settings are not understood")
+    if "fm_pre_roll_ms" in settings:
+        v = settings["fm_pre_roll_ms"]
+        if (isinstance(v, bool) or not isinstance(v, int)
+                or not 0 <= v <= FM_PRE_ROLL_MAX_MS):
+            raise Refused("The bundle's FM settings are not understood")
     if "fm_custom" in settings and settings.get("fm_profile") != "custom":
         # A net code with nothing selecting it would be applied to nothing.
         raise Refused("The bundle's FM settings are not understood")
@@ -348,6 +362,7 @@ LABELS = {"lora_preset": "LoRa preset", "lora_freq_mhz": "LoRa frequency (MHz)",
           "lora_tx_dbm": "LoRa power (dBm)", "fm_profile": "FM tone profile",
           "fm_custom": "FM custom net code",
           "fm_clear": "FM sent unencrypted",
+          "fm_pre_roll_ms": "FM silent pre-roll (ms)",
           "coverage.fm_mhz": "Coverage: FM frequency (MHz)",
           "coverage.fm_w": "Coverage: FM power (W)",
           "coverage.tx_height_m": "Coverage: antenna height (m)",

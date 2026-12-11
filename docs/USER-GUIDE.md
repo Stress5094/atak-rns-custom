@@ -76,7 +76,7 @@ rebuild.
 <img src="images/radio-link.png" width="300" alt="The Radio link dialog: Radio (RNode, Meshtastic board, FM only), Connection (USB cable, Bluetooth), FM backup, and which radio">
 
 Everything here lives in **Radio link**: tap any of the link buttons on the
-Status tab. While the bridge isn't running, a **Radio link** button appears
+Home tab. While the bridge isn't running, a **Radio link** button appears
 there instead.
 
 The dialog asks two questions:
@@ -169,7 +169,7 @@ values.
 - **Cable has no PTT pin (K1 PRO / VOX radio):** keys the radio with its
   voice-operated switch instead of the PTT line.
 - **Test mode: receive only, do not transmit:** for listening without keying
-  the radio. While it is on, the Status tab shows a warning.
+  the radio. While it is on, the Home tab shows a warning.
 **On the radio itself** (needs a working link):
 
 - **Identify:** flashes the light on the radio this phone is connected to.
@@ -214,10 +214,31 @@ control, briefly marking it.
 
 The tab you use day to day.
 
-<img src="images/status.png" width="300" alt="The Status tab: health pills, link buttons, tiles, the Network key line and the buttons">
+<img src="images/status.png" width="300" alt="The Home tab: health pills, link buttons, tiles, the Network key line and the buttons">
 
-- **Identity:** this node's id. The radio's name appears when connected over
-  Bluetooth.
+- **The verdict:** at the very top, one coloured line says whether this phone
+  is working, for example *You're connected* (green), *Ready* (grey, nobody in
+  range yet), *Can't read your team* (amber) or *Not connected* (red). When
+  something is wrong a card under it gives the steps and a button for the
+  most likely fix. It looks at the most blocking problem first, in this order:
+  stopped sending, no radio, another node needing an update, no team key, a
+  key that does not match, ATAK not connected. Everything below it is the
+  detail behind that line.
+  - *Not connected*: plug in the radio, or use Bluetooth instead.
+  - *Radio needs USB access*: **Allow USB access** asks Android again, in case
+    the first prompt was dismissed.
+  - *Can't read your team*: compare the key fingerprint with a teammate, then
+    **Scan team QR** or **Type a passphrase**.
+  - *Not sending*: the transmit counter for this key is used up (set a new
+    passphrase on every phone) or could not be saved (free some storage).
+- **Identity:** this phone's name, then its node id, for example
+  *Google Pixel 7 · a1b2c3*; that is what teammates see for it. The name starts
+  as the phone's own make and model. **Rename this phone** changes it (up to 16
+  characters, which is all a beacon carries) and shows a preview of what
+  teammates will see; **Use the phone's name** puts it back. The setup guide
+  asks for it too, on the radio step. The node id is added wherever a name is
+  shown, never typed into it, so two phones of one model are still two entries.
+  The radio's name appears when connected over Bluetooth.
 - **Network key line:** for example `Network key 63f9 · Short Slow · 915.000
   MHz`. The four-character key is a fingerprint of the passphrase. Everything
   on this line must be the same on every phone. A wrong passphrase and a dead
@@ -245,7 +266,7 @@ The tab you use day to day.
   - The WiFi button only appears when Wi-Fi is on or advanced features are on.
   - Tap any of them to open **Radio link** (the line above says *Links · tap
     to change*).
-  - If a link has been forced from the Advanced tab, a warning line says so.
+  - If a link has been forced from the More tab, a warning line says so.
 - **Tiles:**
   - **Airtime:** this node's share of the channel. It turns amber above 10%
     and red above 25%.
@@ -266,16 +287,16 @@ The tab you use day to day.
 
 Bench and field-test tools.
 
-<img src="images/advanced.png" width="300" alt="The Advanced tab with advanced features shown: the three switches, and the start of the Auto-erase section. Link forcing, the log and the diagnostics are further down.">
+<img src="images/advanced.png" width="300" alt="The More tab with advanced features shown: the three switches, and the start of the Auto-erase section. Link forcing, the log and the diagnostics are further down.">
 
 - **Advanced features:** **Show advanced features** reveals:
   - **Show the Share tab:** off by default. *Share settings* and *Scan QR* on the
-    Status tab work either way. With the tab hidden, settings offers that
+    Home tab work either way. With the tab hidden, settings offers that
     arrive over Wi-Fi open as a dialog instead. Once shown, the Share tab
     stays even if you turn advanced features back off; switch it off here to
     hide it again.
-  - **Show detailed status on the Status tab:** off by default. When off, the
-    Status tab hides its informational lines: the build stamp, the full radio
+  - **Show detailed status on the Home tab:** off by default. When off, the
+    Home tab hides its informational lines: the build stamp, the full radio
     line, the FM net code and settings, the FM receive summary, the re-send
     counts and the **Diagnostics** section (channel noise and the position
     policy counters).
@@ -340,6 +361,13 @@ settings — so other phones list it as a new node, and giving it the team
 passphrase back is *not* enough to put it on the air. Its radio has to be
 chosen again in [Radio link](#3-connecting-the-radio).
 
+**Moving to a new phone works the same way.** Android's cloud backup and
+phone-to-phone transfer do not carry the passphrase, PIN, trusted hosts, node
+id or transmit counter: restoring them onto a second phone would hand the
+secrets over and make two phones share one identity. On the new phone, set
+the PIN and the mesh passphrase again and choose the radio. Display and
+coverage settings do come across.
+
 **The clock.** Each timer counts seconds it has actually been running, charged
 as the larger of two readings: the phone's uptime clock (which keeps counting
 while the phone is asleep) and the wall clock (which covers the time the phone
@@ -358,24 +386,24 @@ lost, not a phone in the hands of someone who knows what to stop.
 A wipe disarms the feature, because the file holding the countdown is erased
 along with everything else.
 
-#### Tracker flashing
+#### Tracker setup
 
-Writes firmware to a bare tracker board over USB. Off by default and hidden
-behind *Advanced → Show advanced features → Tracker flashing*, because it
-overwrites the firmware of whatever board is plugged in.
+Sets a tracker's name and mesh key over a USB cable. Shown only while *More →
+Expert mode* is on, because it writes to whatever board is plugged in.
 
-- **Which image:** the app carries one for the Heltec Tracker board, so a board
-  can be set up with no network. A `.bin` dropped into
-  `Android/data/<app>/files/firmware/` wins over the built-in image, and
-  **Choose image** reads one from the system file picker.
-- **What it writes:** the application image at `0x10000`, then the new image's
-  own hash. The hash step is not optional: a board flashed without it boots,
-  answers on every interface, and never transmits because its radio was never
-  started.
-- **Do not unplug the board** while it runs. A write takes about two minutes,
-  and an interrupted write leaves the board unbootable until it is flashed
-  again. The Flash tab keeps the screen awake and shows progress in steps of 64
-  blocks.
+The phone no longer flashes firmware. Use the desktop tool for that
+(`tracker/README.md`): a two-minute write that can leave a board unbootable is
+not something to attempt from a handset.
+
+- **Names:** a tracker has two. The **name** is how phones list it, with its
+  node id after it ("maple-trkr · 5e11a7"). The **callsign** is the label on
+  its marker in ATAK. Both are filled in with a random word and `trkr`, and
+  the callsign follows the name until you type one of its own, so two trackers
+  do not both appear as `RTAK-TRACKER`. **New random name** draws another.
+  **Rename only** changes the names and leaves the key alone; the tracker
+  reboots to apply them (about 30 s). Clear a box to keep the tracker's
+  current value. The web console has the same two boxes, a **New random
+  name** button, and renames when you provision without a passphrase.
 - **Recovery:** this is the only method that can rescue a board that will not
   start, because it drives the chip's ROM bootloader and does not need the
   running firmware. The bootloader and partition table are not rewritten by
@@ -592,7 +620,10 @@ dropped 84% of position reports.
 
 - Every frame is encrypted and authenticated with AES-CCM, under a key derived
   from the passphrase (PBKDF2, 200,000 rounds).
-- It adds 12 bytes per frame: an 8-byte header and a 4-byte tag.
+- It adds 13 bytes per frame: a 9-byte header and a 4-byte tag. The whole
+  header is authenticated, including the hop count, so nobody without the
+  passphrase can make a relayed frame look like it came straight from its
+  sender. A node that relays a frame re-encrypts it with one hop spent.
 - A frame that fails authentication is dropped, so nobody without the
   passphrase can read positions or put fake markers on your map.
 - Repeats of the same frame are recognised and dropped. The app remembers
@@ -600,11 +631,17 @@ dropped 84% of position reports.
 - Beyond that, each sender has its own replay window — the last 128 counter
   values, across 4 retired counter generations — so a frame recorded off the
   air and played back hours later is still refused.
+- Each sender's newest counter generation is also saved, so after the app
+  restarts it still refuses recordings from that sender's earlier
+  generations. Right after a restart, a recording from a sender's current
+  generation can get through once, until that sender's next real frame.
+- Frames in the older format (before December 2026) are not accepted. The
+  status line says another node uses an older radio frame format; update it.
 - Plain frames (see *Send FM unencrypted* in
   [section 3](#3-connecting-the-radio)) are remembered in a separate list from
   encrypted ones, so a stranger sending plain frames cannot push the record of
   real traffic out of memory.
-- Each passphrase allows a limited number of app starts — 256 — before the
+- Each passphrase allows a limited number of app starts — 65,536 — before the
   phone stops transmitting, because going further would start reusing the
   numbers that keep each frame's encryption unique. The count is kept per
   passphrase, so changing to a new one starts a fresh count and changing back
@@ -924,7 +961,8 @@ changes at once and nobody is left on the old settings
 | Meshtastic board stops after a settings change | The board restarted. Tick "always open with this app" in the USB prompt. |
 | *No ATAK* | ATAK server entry missing or wrong. It must be `127.0.0.1:7103`, TCP. |
 | *TRANSMIT STOPPED: counter space used up* | Each passphrase can only be used for a limited number of app starts before this phone refuses to send, because sending more would weaken the encryption. The phone still receives. Set a NEW passphrase (use *New passphrase*) on every phone. The same stop appears if the phone cannot save its counter, usually full storage. |
-| *Change the passphrase soon: transmit counter 240 of 256 used* | Early warning for the stop above. Set a NEW passphrase on every phone before the counter reaches 256. |
+| *Change the passphrase soon: transmit counter 64512 of 65536 used* | Early warning for the stop above. Set a NEW passphrase on every phone before the counter reaches 65,536. |
+| *Another node uses radio frame format 1, this one uses 2* | That node runs an app or tracker firmware from before December 2026. The two formats cannot talk to each other; update it. |
 | *COUNTER FILE WAS LOST* | The phone forgot how far it had counted, so it came back with a new node id. Other phones will list it as a new node. Change the passphrase soon. |
 | FM *Garbled* | Receive volume wrong. Follow the level readout. Too high is as bad as too low. |
 | FM *Silent* | Radio off, squelch closed, or cable unplugged. |

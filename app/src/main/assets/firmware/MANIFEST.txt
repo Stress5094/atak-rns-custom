@@ -5,10 +5,10 @@
 # the flasher reads that from the image itself and does NOT take it from here,
 # so there is nothing to drift.
 file=rnode_firmware_heltec32v4pa.bin
-bytes=1983568
-sha256=afb63be39b432daef7a0ff44d5e6279222f4988bdfa160188327dbb6ab02d18b
-appended_sha256=cc203f6905fb37b5beade6fa3c7f521b44c874a540f6e7b77392a0ef60afacf6
+bytes=1989664
+sha256=4ac365ff5ce6c003874908594da9a1d3eeb3ea20fe72bd7bbff0ddb8b030ddf8
+appended_sha256=4bcf8377d9a9f9e094cb0589ea8be32b8fddae315d52d5c79d42bf926535731d
 chip=ESP32-S3
 chip_id=0x0009
 board=heltec_wifi_lora_32_V4
-bundled=2026-11-30T16:17:21-0700
+bundled=2026-12-09T11:10:35-0700

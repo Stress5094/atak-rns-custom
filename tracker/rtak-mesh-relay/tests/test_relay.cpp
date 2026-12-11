@@ -223,7 +223,7 @@ static void test_pipeline() {
     ok(near(d.delay_s, 0.0), "weakest signal goes first");
 
     uint8_t fwd[256]; size_t fl = 0;
-    ok(forward(frame, flen, fwd, sizeof(fwd), &fl), "forwarded");
+    ok(forward(key, frame, flen, fwd, sizeof(fwd), &fl), "forwarded");
     ok(fwd[HOPS_OFFSET] == HOPS_POSITION - 1, "one hop spent");
     ok(queue.schedule(id, fwd, fl, 1000.0 + d.delay_s), "scheduled");
 

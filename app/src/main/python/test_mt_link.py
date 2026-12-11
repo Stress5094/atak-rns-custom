@@ -262,7 +262,7 @@ class TestFragmentationAcrossTheLink(unittest.TestCase):
         return b"\x00" + bytes(rng.getrandbits(8) for _ in range(n - 1))
 
     def test_the_budget_is_the_limit_less_the_envelope(self):
-        self.assertEqual(self.budget, 231 - 12)
+        self.assertEqual(self.budget, 231 - 13)
 
     def test_a_frame_that_fits_goes_as_one_packet(self):
         got, sizes = self._cross(self._frame(self.budget))

@@ -75,29 +75,29 @@ object SettingsSearch {
     val entries: List<Hit> = listOf(
         // -- Status -> Network settings -----------------------------------
         Hit(
-            "network.settings", "Network settings", "Status → Network settings",
+            "network.settings", "Network settings", "Home → Type the key",
             "Passphrase, LoRa preset, frequency and transmit power.",
             "network settings radio lora", ACTION_NETWORK,
         ),
         Hit(
-            "network.passphrase", "Network passphrase", "Status → Network settings",
+            "network.passphrase", "Network passphrase", "Home → Type the key",
             "The shared key every phone on the mesh must match.",
             "passphrase pass phrase network key password secret encryption " +
                 "change new generate", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_preset", "LoRa preset", "Status → Network settings",
+            "network.lora_preset", "LoRa preset", "Home → Type the key",
             "Spreading factor, bandwidth and coding rate; every phone must match.",
             "lora preset spreading factor bandwidth coding rate sf bw cr " +
                 "data rate channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_frequency", "LoRa frequency", "Status → Network settings",
+            "network.lora_frequency", "LoRa frequency", "Home → Type the key",
             "The frequency in MHz, such as 915.000. It must be legal where you are.",
             "lora frequency freq mhz band 915 868 433 radio channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_power", "LoRa transmit power", "Status → Network settings",
+            "network.lora_power", "LoRa transmit power", "Home → Type the key",
             "Transmit power in dBm, up to the radio's maximum.",
             "lora transmit power tx dbm watts output", ACTION_NETWORK,
         ),
@@ -128,6 +128,11 @@ object SettingsSearch {
             "radio.callsign", "FM station ID (callsign)", "Status → Radio link",
             "Morse station identification for licensed FM operation.",
             "callsign station id morse licence license transmit identify", ACTION_RADIO_LINK,
+        ),
+        Hit(
+            "radio.fm_modem", "FM modem (APRS / codec2)", "Status → Radio link",
+            "Send FM as fast APRS, falling back to codec2 when the signal is weak.",
+            "fm modem aprs codec2 bell 202 afsk fallback speed fast weak signal", ACTION_RADIO_LINK,
         ),
         Hit(
             "radio.fm_clear", "Send FM unencrypted", "Status → Radio link",
@@ -288,15 +293,15 @@ object SettingsSearch {
             ACTION_GOTO, "adv_status_details",
         ),
         Hit(
-            "advanced.share_tab", "Show the Share tab", "Advanced → Setup",
-            "Add the Share tab to the bottom bar.",
-            "share tab show hide navigation bar", ACTION_GOTO, "adv_share_tab",
+            "advanced.share_tab", "Share tab (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Share tab to the bottom bar.",
+            "share tab show hide navigation bar expert advanced", ACTION_GOTO, "adv_advanced_features",
         ),
         Hit(
-            "advanced.tracker_flash", "Tracker flashing", "Advanced → Setup",
-            "Show the Flash tab for writing tracker firmware.",
-            "tracker flash firmware flash tab board write", ACTION_GOTO,
-            "adv_tracker_flash",
+            "advanced.tracker_setup", "Tracker name and key (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Tracker tab for naming a tracker and setting its mesh key.",
+            "tracker name rename callsign key provision tab board expert advanced", ACTION_GOTO,
+            "adv_advanced_features",
         ),
         Hit(
             "advanced.auto_erase", "Auto-erase", "Advanced → Auto-erase",

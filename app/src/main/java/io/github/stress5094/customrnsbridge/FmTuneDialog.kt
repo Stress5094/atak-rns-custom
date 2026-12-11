@@ -18,18 +18,19 @@ import java.util.concurrent.Executors
 /**
  * "Measure my radios": the tone sweep (fm_tune.py), Phase D's first slice.
  *
- * One phone sends a ~10 s ladder of tones; the other listens, measures how
+ * One phone sends a ~11 s ladder of tones; the other listens, measures how
  * each frequency arrived, and recommends settings that fit. Run it with the
  * two phones on their radios, one pressing Listen and then the other Send.
  *
  * Everything is measured and decided in Python (fm_tune, fm_link's
  * tune_* calls); this draws it. A recommendation is a buildable fm_custom
- * spec, so "Use these settings" hands it straight to the editor, which still
- * shows its warnings and still needs Save.
+ * spec. The caller decides what "use" means: the custom editor copies it in,
+ * the radio-profile section saves it as a named profile.
  */
 class FmTuneDialog(
     private val activity: Activity,
-    private val onUse: (String) -> Unit
+    private val onUse: ((specJson: String, netCode: String) -> Unit)? = null,
+    private val onSaveProfile: ((specJson: String, netCode: String, preRollMs: Int) -> Unit)? = null,
 ) {
     companion object {
         private const val LISTEN_S = 40
@@ -47,6 +48,7 @@ class FmTuneDialog(
     private lateinit var results: LinearLayout
     private var dialog: AlertDialog? = null
     private var polling = false
+    private var measuredPreRollMs = 0
 
     fun show() {
         val body = LinearLayout(activity).apply {
@@ -56,7 +58,10 @@ class FmTuneDialog(
         body.addView(text(
             "Needs two phones, each on its own radio, on the same channel. " +
             "On the phone that should RECEIVE, press Listen; then on the " +
-            "other press Send. The sweep takes about 10 seconds.\n\n" +
+            "other press Send. The sweep takes about 11 seconds.\n\n" +
+            "This measures ONE direction: the other phone's transmitter into " +
+            "this phone's receiver. Run it once each way to fit both. Both " +
+            "phones must end up on the same net code.\n\n" +
             "Set the receiving radio's volume to a normal level first. The " +
             "result describes the radios' audio path at that setting; it is " +
             "not a range test.", 13f))
@@ -164,6 +169,14 @@ class FmTuneDialog(
             results.addView(text("Tilt: %+.1f dB per kHz (how the level changes as the pitch rises)"
                 .format(r.optDouble("tilt_db_per_khz")), 13f))
         }
+        measuredPreRollMs = r.optInt("pre_roll_ms", 0)
+        results.addView(text(
+            if (measuredPreRollMs > 0)
+                ("Sender pre-roll: %.1f s of silent carrier after key-up. " +
+                    "Use the same value on both ends.")
+                    .format(measuredPreRollMs / 1000.0)
+            else "Sender pre-roll: none measured.",
+            12f, if (measuredPreRollMs > 0) colorWarn else colorIdle))
         results.addView(text("How each tone arrived (0 dB = the strongest):", 13f).apply {
             setPadding(0, dp(8), 0, dp(2))
         })
@@ -181,6 +194,8 @@ class FmTuneDialog(
             return
         }
         results.addView(heading("Settings that fit these radios"))
+        results.addView(text("#1 is the recommendation. The others trade airtime for " +
+            "margin, or margin for airtime.", 12f, colorIdle))
         val cands = rec.optJSONArray("candidates") ?: JSONArray()
         for (i in 0 until cands.length()) results.addView(candidate(cands.getJSONObject(i), null))
         rec.optJSONObject("control")?.let {
@@ -190,8 +205,9 @@ class FmTuneDialog(
         if (!rec.isNull("deemphasis_hint")) {
             results.addView(text(rec.optString("deemphasis_hint"), 12f, colorWarn))
         }
-        results.addView(text("These are fits to one measurement. The way to know is " +
-            "to try one against your current setting on the air.", 12f, colorIdle))
+        results.addView(text("These are fits to one measurement. Try one against " +
+            "your current setting on the air, and put both phones on the same " +
+            "net code.", 12f, colorIdle))
     }
 
     private fun chart(points: JSONArray, band: JSONArray?): String = buildString {
@@ -214,6 +230,18 @@ class FmTuneDialog(
         LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, dp(6))
+            val rank = c.optInt("rank", 0)
+            if (preset == null && rank > 0) {
+                addView(TextView(activity).apply {
+                    // What it is for: "Best balance", "Most reliable",
+                    // "Fastest" (fm_tune._pick_roles); one can hold several.
+                    val label = c.optString("label")
+                    text = if (label.isNotEmpty()) "#$rank · $label" else "#$rank"
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
+                    if (rank == 1) setTextColor(colorGood)
+                })
+            }
             addView(TextView(activity).apply {
                 text = if (preset != null) "${preset.replaceFirstChar { it.uppercase() }} preset"
                        else c.optString("net_code")
@@ -225,17 +253,30 @@ class FmTuneDialog(
                 .format((0 until tones.length()).joinToString("/") { tones.getInt(it).toString() },
                         c.optDouble("spread_db"), c.optDouble("burst_s"),
                         c.optInt("content_bytes")), 12f))
+            c.optString("why").takeIf { it.isNotEmpty() && preset == null }?.let {
+                addView(text(it, 12f))
+            }
             val notes = c.optJSONArray("notes") ?: JSONArray()
             for (i in 0 until notes.length()) addView(text(notes.getString(i), 12f, colorWarn))
             if (preset == null) {
-                addView(Ui.tonal(activity, "Use these settings").apply {
-                    setOnClickListener {
-                        onUse(c.getJSONObject("spec").toString())
-                        Toast.makeText(activity, "Copied into the editor. Review, then " +
-                            "Use these and Save.", Toast.LENGTH_LONG).show()
-                        dialog?.dismiss()
-                    }
-                })
+                val specJson = c.getJSONObject("spec").toString()
+                val netCode = c.optString("net_code")
+                onUse?.let { use ->
+                    addView(Ui.tonal(activity, "Use these settings").apply {
+                        setOnClickListener {
+                            use(specJson, netCode)
+                            dialog?.dismiss()
+                        }
+                    })
+                }
+                onSaveProfile?.let { save ->
+                    addView(Ui.tonal(activity, "Save as radio profile").apply {
+                        setOnClickListener {
+                            save(specJson, netCode, measuredPreRollMs)
+                            dialog?.dismiss()
+                        }
+                    })
+                }
             }
         }
 

@@ -255,36 +255,6 @@
   },
   {
    "direct": false,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "hops": 0,
-   "label": "T_MESH"
-  },
-  {
-   "direct": false,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "hops": 1,
-   "label": "T_MESH"
-  },
-  {
-   "direct": false,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "hops": 2,
-   "label": "T_MESH"
-  },
-  {
-   "direct": true,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "hops": 3,
-   "label": "T_MESH"
-  },
-  {
-   "direct": true,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "hops": 4,
-   "label": "T_MESH"
-  },
-  {
-   "direct": false,
    "frame": "f7000102030405060708090a0b0c0d0e0f",
    "hops": 0,
    "label": "T_ZCOMPACT"
@@ -462,6 +432,36 @@
    "frame": "fc000102030405060708090a0b0c0d0e0f",
    "hops": 4,
    "label": "T_ZCOMPACT_X"
+  },
+  {
+   "direct": false,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "hops": 0,
+   "label": "T_MESH"
+  },
+  {
+   "direct": false,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "hops": 1,
+   "label": "T_MESH"
+  },
+  {
+   "direct": false,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "hops": 2,
+   "label": "T_MESH"
+  },
+  {
+   "direct": true,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "hops": 3,
+   "label": "T_MESH"
+  },
+  {
+   "direct": true,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "hops": 4,
+   "label": "T_MESH"
   },
   {
    "direct": false,
@@ -592,12 +592,6 @@
    "nibble": 5
   },
   {
-   "cap": 3,
-   "frame": "f6000102030405060708090a0b0c0d0e0f",
-   "label": "T_MESH",
-   "nibble": 6
-  },
-  {
    "cap": 2,
    "frame": "f7000102030405060708090a0b0c0d0e0f",
    "label": "T_ZCOMPACT",
@@ -632,6 +626,12 @@
    "frame": "fc000102030405060708090a0b0c0d0e0f",
    "label": "T_ZCOMPACT_X",
    "nibble": 12
+  },
+  {
+   "cap": 3,
+   "frame": "fe000102030405060708090a0b0c0d0e0f",
+   "label": "T_MESH",
+   "nibble": 14
   },
   {
    "cap": 2,

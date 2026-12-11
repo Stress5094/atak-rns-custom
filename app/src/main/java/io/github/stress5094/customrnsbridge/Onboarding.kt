@@ -26,6 +26,9 @@ object Onboarding {
     private const val PREFS = "onboarding"
     private const val KEY_DONE = "done_v1"
     private const val KEY_ASKED = "asked_"
+    private const val KEY_STARTED = "started_v1"
+    private const val KEY_DENIALS = "denials_"
+    private const val KEY_BLOCKED = "blocked_"
 
     /**
      * One permission request on the guide's page.
@@ -117,6 +120,10 @@ object Onboarding {
     fun shouldShow(context: Context): Boolean {
         val prefs = prefs(context)
         if (prefs.getBoolean(KEY_DONE, false)) return false
+        // A guide that was started and left (Back, or the app killed) is not
+        // an upgraded install, even if its cable-pairing path stored a
+        // transport on the way: show it again (review finding 20).
+        if (prefs.getBoolean(KEY_STARTED, false)) return true
         if (RadioLink.hasStoredChoice(context)) {
             prefs.edit().putBoolean(KEY_DONE, true).apply()
             return false
@@ -125,8 +132,45 @@ object Onboarding {
     }
 
     fun markDone(context: Context) {
-        prefs(context).edit().putBoolean(KEY_DONE, true).apply()
+        prefs(context).edit().putBoolean(KEY_DONE, true).remove(KEY_STARTED).apply()
     }
+
+    /** The guide is on screen and has not been finished or skipped. */
+    fun markStarted(context: Context) {
+        prefs(context).edit().putBoolean(KEY_STARTED, true).apply()
+    }
+
+    /**
+     * Record the outcome of one request for [group], for the Blocked label.
+     *
+     * Android gives no direct "permanently denied" answer. The one reliable
+     * sign is a refusal with no rationale AFTER an earlier refusal: the first
+     * refusal turns the rationale on, and only "don't ask again" (or a second
+     * refusal on Android 11+) turns it back off. A first request that comes
+     * back refused with no rationale is a dismissed dialog, not a block --
+     * calling that "Blocked" was review finding 22.
+     */
+    fun noteRequestResult(context: Context, group: String, anyGranted: Boolean,
+                          rationale: Boolean) {
+        val p = prefs(context)
+        val e = p.edit()
+        if (anyGranted) {
+            e.remove(KEY_DENIALS + group).remove(KEY_BLOCKED + group)
+        } else {
+            val denials = p.getInt(KEY_DENIALS + group, 0)
+            if (blockedAfter(denials, anyGranted, rationale)) e.putBoolean(KEY_BLOCKED + group, true)
+            e.putInt(KEY_DENIALS + group, denials + 1)
+        }
+        e.apply()
+    }
+
+    /** The rule above as a pure function: refused, no rationale, and at least
+     *  one refusal before this one. */
+    fun blockedAfter(denialsBefore: Int, anyGranted: Boolean, rationale: Boolean): Boolean =
+        !anyGranted && !rationale && denialsBefore >= 1
+
+    fun isBlocked(context: Context, group: String): Boolean =
+        prefs(context).getBoolean(KEY_BLOCKED + group, false)
 
     /** Remember that Android has actually shown this request once. After a
      *  second refusal the system stops showing it, and the row must say

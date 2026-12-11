@@ -60,9 +60,10 @@ void flush_outbound_frame() {
 
 namespace ws_console {
 
-void init(uint16_t port, bool bind_public) {
+void init(uint16_t port, bool bind_public, const char* allowed_origins) {
     if (g_server) return;
     g_server = new WebSocketServer(port, bind_public);
+    g_server->set_allowed_origins(allowed_origins);
     g_server->on_message(&on_ws_message);
     g_server->begin();
 }

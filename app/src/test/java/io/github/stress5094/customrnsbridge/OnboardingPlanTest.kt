@@ -47,4 +47,25 @@ class OnboardingPlanTest {
         val permissions = Onboarding.plan(33).flatMap { it.permissions }
         assertEquals(permissions.size, permissions.toSet().size)
     }
+
+    // Review finding 22: "Blocked" only on evidence of a permanent refusal.
+    @Test
+    fun aDismissedFirstRequestIsNotBlocked() {
+        assertFalse(Onboarding.blockedAfter(0, anyGranted = false, rationale = false))
+    }
+
+    @Test
+    fun aFirstRefusalWithRationaleIsNotBlocked() {
+        assertFalse(Onboarding.blockedAfter(0, anyGranted = false, rationale = true))
+    }
+
+    @Test
+    fun aSecondRefusalWithNoRationaleIsBlocked() {
+        assertTrue(Onboarding.blockedAfter(1, anyGranted = false, rationale = false))
+    }
+
+    @Test
+    fun aPartialGrantIsNeverBlocked() {
+        assertFalse(Onboarding.blockedAfter(5, anyGranted = true, rationale = false))
+    }
 }

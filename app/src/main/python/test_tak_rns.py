@@ -43,6 +43,24 @@ class BuildMeshTest(unittest.TestCase):
             self.assertEqual(b._counter, 0)
             self.assertEqual(a2._counter, a1._counter + 1)
 
+    def test_a_lost_counter_changes_the_node_id_and_sticks(self):
+        # Review: peers remember each origin's newest epoch, so coming back
+        # at epoch 0 under the same id would be refused by all of them.
+        with tempfile.TemporaryDirectory() as d:
+            ep = os.path.join(d, "epoch")
+            quiet = lambda m: None
+            first = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(first.origin.hex(), "a1b2c3")
+            again = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(again.origin.hex(), "a1b2c3")
+            os.remove(ep)                                    # counter lost
+            moved = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertNotEqual(moved.origin.hex(), "a1b2c3")
+            kept = tak_rns.build_mesh("pw", "a1b2c3", epoch_path=ep, log=quiet)
+            self.assertEqual(kept.origin, moved.origin)
+            other = tak_rns.build_mesh("pw", "d4e5f6", epoch_path=ep, log=quiet)
+            self.assertEqual(other.origin.hex(), "d4e5f6")
+
     def test_no_epoch_path_starts_fresh(self):
         m = tak_rns.build_mesh("pass", "a1b2c3")
         self.assertEqual(m._counter, 0)
@@ -105,6 +123,18 @@ class MeshViewTest(unittest.TestCase):
         self.assertEqual(len(view["nodes"]), 1)
         self.assertEqual(view["nodes"][0]["node_id"], "d4e5f6")
         self.assertIn("rnode", view["me"]["radios"])
+
+    def test_mesh_status_is_stamped_for_staleness_and_server_state(self):
+        import json
+        pt = peers.PeerTable(connected_s=180.0, forget_s=600.0)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "mesh.json")
+            tak_rns._write_mesh_status(path, {"node_id": "a1b2c3"}, pt,
+                                       server_connected=False, now=1234.5)
+            with open(path, encoding="utf-8") as f:
+                view = json.load(f)
+        self.assertEqual(view["updated"], 1234.5)
+        self.assertIs(view["server_connected"], False)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -169,6 +170,11 @@ class FmAudioBridgeService : RadioBridgeService() {
      */
     private data class AudioPlan(
         val sampleRateHz: Int,
+        // The CAPTURE rate, which is not the transmit rate: 48 kHz when
+        // fm_link runs the APRS receiver beside codec2 (fm_link.RX_CAPTURE_HZ;
+        // the phone's 8 kHz capture distorts Bell 202), else sampleRateHz.
+        // Handed back to feed_audio() with every chunk.
+        val rxSampleRateHz: Int,
         val keying: String,
         val leadInS: Double,
         val burstS: Double,
@@ -179,8 +185,8 @@ class FmAudioBridgeService : RadioBridgeService() {
         val profile: String,
         val summary: String,
     ) {
-        val chunkSamples: Int get() = maxOf(160, (sampleRateHz * RX_CHUNK_S).toInt())
-        val chunkMs: Long get() = (chunkSamples * 1000L) / sampleRateHz
+        val chunkSamples: Int get() = maxOf(160, (rxSampleRateHz * RX_CHUNK_S).toInt())
+        val chunkMs: Long get() = (chunkSamples * 1000L) / rxSampleRateHz
         val channelBusyMaxAgeMs: Long get() = chunkMs * CHANNEL_BUSY_MAX_AGE_CHUNKS
         val channelBusyMaxWaitMs: Long get() = (channelBusyWaitS * 1000).toLong()
         val keysPtt: Boolean get() = keying == KEYING_CM108
@@ -207,6 +213,7 @@ class FmAudioBridgeService : RadioBridgeService() {
                         .callAttr("audio_plan").toString())
                 AudioPlan(
                     sampleRateHz = json.getInt("sample_rate_hz"),
+                    rxSampleRateHz = json.optInt("rx_sample_rate_hz", json.getInt("sample_rate_hz")),
                     keying = json.getString("keying"),
                     leadInS = json.getDouble("lead_in_s"),
                     burstS = json.getDouble("burst_s"),
@@ -384,40 +391,61 @@ class FmAudioBridgeService : RadioBridgeService() {
             return
         }
 
+        val rxRate = fetched.rxSampleRateHz
         val minBuf = AudioRecord.getMinBufferSize(
-            fetched.sampleRateHz, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            rxRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) {
             Log.e(TAG, "AudioRecord.getMinBufferSize rejected " +
-                    "${fetched.sampleRateHz}Hz mono (got $minBuf)")
+                    "${rxRate}Hz mono (got $minBuf)")
             return
         }
 
-        val rec = try {
+        // Never MediaRecorder.AudioSource.VOICE_COMMUNICATION -- measured
+        // 2026-09-10/11 on a OnePlus 8T: the telephony-call pipeline it pulls
+        // in (echo cancellation, noise suppression, AGC) gated a real
+        // over-the-air burst down to near-silence, where MIC captured it
+        // cleanly. At 48 kHz (the APRS receiver is running) UNPROCESSED is
+        // tried first: on 2026-12-06 it decoded 3/3 APRS bursts where MIC's
+        // AGC clipped two of the same three. MIC remains the fallback, and the
+        // only source at the codec2-only rate, where it is the measured one.
+        // UNPROCESSED UNDER CODEC2 IS NOT YET MEASURED -- a bench item.
+        fun buildRecorder(source: Int): AudioRecord? = try {
             AudioRecord.Builder()
-                // MIC, not VOICE_COMMUNICATION -- measured 2026-09-10/11 on a
-                // OnePlus 8T: the telephony-call audio pipeline
-                // VOICE_COMMUNICATION pulls in (echo cancellation, noise
-                // suppression, AGC) gated a real over-the-air burst down to
-                // near-silence on that device, where MIC captured it cleanly.
-                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .setAudioSource(source)
                 .setAudioFormat(
                     AudioFormat.Builder()
-                        .setSampleRate(fetched.sampleRateHz)
+                        .setSampleRate(rxRate)
                         .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build())
-                .setBufferSizeInBytes(minBuf * 4)
+                // Larger at 48 kHz: six times the bytes per second, and the
+                // receive loop shares the GIL with transmit-side modulation.
+                .setBufferSizeInBytes(minBuf * if (rxRate > fetched.sampleRateHz) 8 else 4)
                 .build()
+                .also { r ->
+                    if (r.state != AudioRecord.STATE_INITIALIZED) {
+                        r.release()
+                        throw IllegalStateException("not initialized")
+                    }
+                }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to build AudioRecord", e)
+            Log.w(TAG, "AudioRecord with source $source at $rxRate Hz unavailable: ${e.message}")
+            null
+        }
+        val sources = if (rxRate > fetched.sampleRateHz)
+            listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
+        else listOf(MediaRecorder.AudioSource.MIC)
+        var rec: AudioRecord? = null
+        var source = -1
+        for (src in sources) {
+            rec = buildRecorder(src)
+            if (rec != null) { source = src; break }
+        }
+        if (rec == null) {
+            Log.e(TAG, "AudioRecord failed to initialize at $rxRate Hz")
             return
         }
         rec.preferredDevice = usbIn
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            Log.e(TAG, "AudioRecord failed to initialize")
-            rec.release()
-            return
-        }
 
         rec.startRecording()
         plan = fetched
@@ -430,7 +458,9 @@ class FmAudioBridgeService : RadioBridgeService() {
         // built-in mic, which looks identical to a real RF/signal problem
         // until this is checked directly.
         val routed = rec.routedDevice
-        Log.i(TAG, "FM audio link open at ${fetched.sampleRateHz} Hz, requested " +
+        Log.i(TAG, "FM audio link open: capture $rxRate Hz (source " +
+                (if (source == MediaRecorder.AudioSource.UNPROCESSED) "UNPROCESSED" else "MIC") +
+                "), transmit ${fetched.sampleRateHz} Hz, requested " +
                 "${usbIn.productName} (type ${usbIn.type}), " +
                 "routedDevice=${routed?.productName} (type ${routed?.type})")
         Log.i(TAG, "FM operating point: ${fetched.summary}")
@@ -558,6 +588,58 @@ class FmAudioBridgeService : RadioBridgeService() {
         return keyed
     }
 
+    /** Attributes for every FM burst: MEDIA usage, because the voice-call
+     * route delivered nothing to the USB headset on the OnePlus bench phone
+     * (2026-12-06), and SPEECH content so the volume curve stays the modem's.
+     * A data burst is not a phone call, and keeping it off the communication
+     * path also keeps Android's echo/noise processing away from it. */
+    private fun fmAudioAttributes(): AudioAttributes =
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+    /** Transient-exclusive media focus and maximum media volume for one
+     * burst, restored in close(). The app must not leave the user's music
+     * volume turned up, so the previous index is put back. */
+    private inner class FmAudioSession(private val am: AudioManager) {
+        private val request = AudioFocusRequest.Builder(
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(fmAudioAttributes())
+            .setWillPauseWhenDucked(false)
+            .build()
+        private val previousVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        private var focused = false
+
+        init {
+            focused = try {
+                am.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } catch (e: Exception) {
+                false
+            }
+            try {
+                // A FLOOR, not maximum. The bench's working media level was
+                // 18/30 (~60%); full scale overdrives the Baofeng's mic and
+                // costs the codec2 frame. Keep a louder user setting as-is.
+                val target = maxOf(
+                    previousVolume,
+                    (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 3) / 5)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            } catch (e: Exception) {
+                /* best effort: the track still carries the burst */
+            }
+        }
+
+        fun close() {
+            if (focused) {
+                try { am.abandonAudioFocusRequest(request) } catch (e: Exception) { /* best effort */ }
+            }
+            try {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, previousVolume, 0)
+            } catch (e: Exception) { /* best effort */ }
+        }
+    }
+
     // -- transmit -----------------------------------------------------------
 
     /**
@@ -681,7 +763,8 @@ class FmAudioBridgeService : RadioBridgeService() {
         if (!p.keysPtt) keylessReason = null
         spaceFromLastBurst(p)
         val open = plan
-        if (open != null && open.sampleRateHz != p.sampleRateHz) {
+        if (open != null && (open.sampleRateHz != p.sampleRateHz ||
+                    open.rxSampleRateHz != p.rxSampleRateHz)) {
             // The recorder cannot change rate under itself, and a burst played
             // at a rate the recorder is not on means the two directions of
             // this link disagree -- which is indistinguishable from dead
@@ -700,6 +783,7 @@ class FmAudioBridgeService : RadioBridgeService() {
         // mute with nothing but the original exceptions to say why. The
         // version this ports leaked one per failed burst.
         var track: AudioTrack? = null
+        var audio: FmAudioSession? = null
         try {
             if (!Python.isStarted()) {
                 Python.start(com.chaquo.python.android.AndroidPlatform(applicationContext))
@@ -714,7 +798,10 @@ class FmAudioBridgeService : RadioBridgeService() {
             // there to avoid. With the samples already in hand, the key-up
             // follows the reading by a poll interval.
             val fmLink = Python.getInstance().getModule("fm_link")
-            val pcm = fmLink.callAttr("build_tx_burst", applicationInfo.nativeLibraryDir, payload)
+            // The callsign is the AX.25 source when fm_link picks APRS for
+            // this burst; codec2 ignores it.
+            val pcm = fmLink.callAttr("build_tx_burst", applicationInfo.nativeLibraryDir, payload,
+                RadioLink.fmCallsign(applicationContext))
                 .toJava(ByteArray::class.java)
 
             val am = audioManager ?: return
@@ -722,11 +809,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             val minBuf = AudioTrack.getMinBufferSize(
                 p.sampleRateHz, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
+                .setAudioAttributes(fmAudioAttributes())
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setSampleRate(p.sampleRateHz)
@@ -738,8 +821,6 @@ class FmAudioBridgeService : RadioBridgeService() {
                 .build()
             if (usbOut != null) track.preferredDevice = usbOut
             track.setVolume(RadioLink.fmTxGain(applicationContext))
-            am.setStreamVolume(
-                AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0)
 
             track.write(pcm, 0, pcm.size)
 
@@ -748,6 +829,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             // receive loop must stop feeding the decoder, because what it is
             // about to capture is this phone's own burst.
             waitForChannelClear(p)
+            audio = FmAudioSession(am)
             isTransmitting.set(true)
             noteTxState(true)
 
@@ -766,6 +848,8 @@ class FmAudioBridgeService : RadioBridgeService() {
             keyed = keyIfConfigured(p)
             val keyupMs = (p.pttKeyupS * 1000).toLong()
             if (keyed && keyupMs > 0) Thread.sleep(keyupMs)
+            val preRollMs = RadioLink.fmSilentLeadInMs(applicationContext)
+            if (keyed && preRollMs > 0) Thread.sleep(preRollMs.toLong())
 
             track.play()
             val durationMs = (pcm.size / 2).toLong() * 1000L / p.sampleRateHz
@@ -784,6 +868,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             handleLinkFailure("transmit failed: ${e.message}")
         } finally {
             try { track?.release() } catch (e: Exception) { /* best effort */ }
+            audio?.close()
             // UNKEYED IN finally, unconditionally: every path out of this
             // block has to drop PTT, including the exception path. A radio
             // left keyed does not merely lose this message -- it holds the
@@ -866,6 +951,7 @@ class FmAudioBridgeService : RadioBridgeService() {
         spaceFromLastBurst(p)
         var keyed = false
         var track: AudioTrack? = null
+        var audio: FmAudioSession? = null
         var sent = false
         try {
             val am = audioManager ?: return false
@@ -873,11 +959,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             val minBuf = AudioTrack.getMinBufferSize(
                 p.sampleRateHz, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
+                .setAudioAttributes(fmAudioAttributes())
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setSampleRate(p.sampleRateHz)
@@ -889,16 +971,17 @@ class FmAudioBridgeService : RadioBridgeService() {
                 .build()
             if (usbOut != null) track.preferredDevice = usbOut
             track.setVolume(RadioLink.fmTxGain(applicationContext))
-            am.setStreamVolume(
-                AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0)
             track.write(pcm, 0, pcm.size)
 
             waitForChannelClear(p)
+            audio = FmAudioSession(am)
             isTransmitting.set(true)
             noteTxState(true)
             keyed = keyIfConfigured(p)
             val keyupMs = (p.pttKeyupS * 1000).toLong()
             if (keyed && keyupMs > 0) Thread.sleep(keyupMs)
+            val preRollMs = RadioLink.fmSilentLeadInMs(applicationContext)
+            if (keyed && preRollMs > 0) Thread.sleep(preRollMs.toLong())
             track.play()
             val durationMs = (pcm.size / 2).toLong() * 1000L / p.sampleRateHz
             Thread.sleep(durationMs + 300)
@@ -911,6 +994,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             Log.e(TAG, "station ID transmit failed", e)
         } finally {
             try { track?.release() } catch (e: Exception) { /* best effort */ }
+            audio?.close()
             // Same rule as transmitOneFrame: PTT is dropped on every path out.
             if (keyed) {
                 try { ptt?.unkey() } catch (e: Exception) { /* best effort */ }
@@ -969,17 +1053,14 @@ class FmAudioBridgeService : RadioBridgeService() {
     private fun playBenchBurst(pcm: ByteArray, rateHz: Int, p: AudioPlan, name: String) {
         var keyed = false
         var track: AudioTrack? = null
+        var audio: FmAudioSession? = null
         try {
             val am = audioManager ?: return
             val usbOut = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.isUsbAudioDevice() }
             val minBuf = AudioTrack.getMinBufferSize(
                 rateHz, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
+                .setAudioAttributes(fmAudioAttributes())
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setSampleRate(rateHz)
@@ -991,15 +1072,20 @@ class FmAudioBridgeService : RadioBridgeService() {
                 .build()
             if (usbOut != null) track.preferredDevice = usbOut
             track.setVolume(RadioLink.fmTxGain(applicationContext))
-            am.setStreamVolume(
-                AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0)
             track.write(pcm, 0, pcm.size)
 
+            audio = FmAudioSession(am)
             isTransmitting.set(true)
             noteTxState(true)
             keyed = keyIfConfigured(p)
             val keyupMs = (p.pttKeyupS * 1000).toLong()
             if (keyed && keyupMs > 0) Thread.sleep(keyupMs)
+            // The tone sweep measures the pre-roll itself, so it must start
+            // at key-up. Applying the configured pre-roll here would hide
+            // the very attack its probe exists to measure.
+            val preRollMs = if (name == "fm_tune_sweep.raw") 0
+                            else RadioLink.fmSilentLeadInMs(applicationContext)
+            if (keyed && preRollMs > 0) Thread.sleep(preRollMs.toLong())
             Log.i(TAG, "BENCH TX $name start=${System.currentTimeMillis()} " +
                     "${pcm.size / 2} samples @ $rateHz Hz keyed=$keyed")
             track.play()
@@ -1010,6 +1096,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             Log.e(TAG, "bench play failed", e)
         } finally {
             try { track?.release() } catch (e: Exception) { /* best effort */ }
+            audio?.close()
             if (keyed) {
                 try { ptt?.unkey() } catch (e: Exception) { /* best effort */ }
             }
@@ -1054,7 +1141,7 @@ class FmAudioBridgeService : RadioBridgeService() {
             // restarting the app to re-arm it.
             var dump: java.io.OutputStream? = null
             var dumped = 0L
-            val dumpCap = p.sampleRateHz.toLong() * 2L * 300L
+            val dumpCap = p.rxSampleRateHz.toLong() * 2L * 300L
             val dumpMarker = java.io.File(filesDir, "fm_rx_dump_on")
             val benchPlayReq = java.io.File(filesDir, BENCH_PLAY_REQUEST)
             while (running) {
@@ -1073,7 +1160,7 @@ class FmAudioBridgeService : RadioBridgeService() {
                     try {
                         dump = java.io.FileOutputStream(java.io.File(filesDir, "fm_rx_dump.raw"))
                         dumped = 0L
-                        Log.i(TAG, "rx dump ON -> fm_rx_dump.raw (${p.sampleRateHz} Hz mono PCM16)")
+                        Log.i(TAG, "rx dump ON -> fm_rx_dump.raw (${p.rxSampleRateHz} Hz mono PCM16)")
                     } catch (e: Exception) {
                         Log.e(TAG, "rx dump could not open", e)
                     }
@@ -1116,7 +1203,7 @@ class FmAudioBridgeService : RadioBridgeService() {
                     }
                     val fmLink = Python.getInstance().getModule("fm_link")
                     val decoded = fmLink.callAttr(
-                        "feed_audio", applicationInfo.nativeLibraryDir, pcm
+                        "feed_audio", applicationInfo.nativeLibraryDir, pcm, p.rxSampleRateHz
                     ).toJava(ByteArray::class.java)
                     // Already length-prefixed by fm_link.feed_audio(), so this
                     // forwards the bytes verbatim with no framing logic of its

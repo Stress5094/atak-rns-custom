@@ -297,7 +297,7 @@ class TestTheJsonEntryPointsNeverRaise(unittest.TestCase):
         self.assertEqual(d["net_code"], "4T-1000/400-400Bd-H1024.2048")
         self.assertEqual(d["matches_preset"], "fast")
         self.assertEqual(d["burst_s"], round(fm_config.OPERATING_POINT.burst_duration_s(), 3))
-        self.assertEqual(d["content_bytes"], 113)
+        self.assertEqual(d["content_bytes"], 112)
         self.assertIn("not measured", d["evidence"])
 
     def test_an_illegal_spec_still_shows_its_net_code(self):
@@ -437,6 +437,17 @@ class TestWhatAMismatchActuallyDoes(unittest.TestCase):
                                                       tone_spacing_hz=800)))
         self.assertFalse(self.decodes(self.BASE, dict(self.BASE,
                                                       codename="H_256_512_4")))
+
+
+# THIS FILE TESTS THE CODEC2 PATH. The transmit default is now "auto", which
+# sends APRS first (fm_modem_select); these tests build a burst and decode it
+# at 8 kHz, where only codec2 is received. test_fm_link_aprs covers APRS.
+def setUpModule():
+    fm_link.set_modem_mode("codec2")
+
+
+def tearDownModule():
+    fm_link.set_modem_mode("auto")
 
 
 if __name__ == "__main__":

@@ -466,7 +466,85 @@ void dump_filesystem(const char* basepath, uint8_t level = 0, uint8_t max_level 
 }
 #endif
 
+#if HAS_SLEEP == true && PLATFORM == PLATFORM_ESP32
+  // Survives deep sleep (RTC memory), lost on a power cut.
+  //   sleep_wake_on_usb : 0 = button only, 1 = also wake when USB is plugged in
+  //   sleep_usb_seen_absent : the cable has been seen unplugged since sleeping.
+  // The second flag matters because the app sends the sleep command OVER the
+  // cable: without it the board would wake a minute later, still plugged in
+  // to the same phone it was just told to sleep on.
+  RTC_DATA_ATTR uint8_t sleep_wake_on_usb = 0;
+  RTC_DATA_ATTR uint8_t sleep_usb_seen_absent = 0;
+  #define SLEEP_USB_POLL_US   (60ULL * 1000000ULL)
+  #define SLEEP_USB_WINDOW_MS 2500
+  // A plain charger or power bank is not a USB host, so the check above never
+  // sees it. It does lift the battery pin, though: on the V4 a full cell read
+  // about 13 counts (55 mV) higher on a cable than on its own, and a part-
+  // charged one about 6, against noise of +-2 (10 min soak: readings within 2). Each wake compares the pin with the lowest reading seen since the
+  // board went to sleep; a rise of SLEEP_VBAT_RISE counts means power arrived.
+  // The first wake only sets the baseline (the cell is still recovering from
+  // the load it was under when it went to sleep).
+  RTC_DATA_ATTR uint16_t sleep_vbat_base = 0xFFFF;   // 0xFFFF = not taken yet
+  RTC_DATA_ATTR uint16_t sleep_vbat_hist[24];        // raw readings, for the bench
+  RTC_DATA_ATTR uint8_t  sleep_vbat_n = 0;
+  RTC_DATA_ATTR uint8_t  sleep_wake_reason = 0;      // 1 USB host, 2 battery rise, 3 both
+  RTC_DATA_ATTR uint8_t  sleep_wake_report = 0;      // a wake is waiting to be printed
+  #define SLEEP_VBAT_RISE 5
+  #if BOARD_MODEL == BOARD_HELTEC32_V4
+  static uint16_t sleep_read_vbat() {
+    pinMode(37, OUTPUT); digitalWrite(37, HIGH);     // switch the divider on
+    delay(10);
+    uint32_t sum = 0;
+    for (uint8_t i = 0; i < 8; i++) { sum += analogRead(1); delay(2); }
+    digitalWrite(37, LOW);                           // and off: it would drain the cell
+    return (uint16_t)(sum / 8);
+  }
+  #endif
+#endif
+
+void sleep_now();
+
 void setup() {
+
+  #if HAS_SLEEP == true && PLATFORM == PLATFORM_ESP32
+    #if BOARD_MODEL == BOARD_HELTEC32_V4
+      gpio_hold_dis((gpio_num_t)34);      // let the GNSS code drive its rail again
+      gpio_deep_sleep_hold_dis();
+    #endif
+    // Woken by the once-a-minute timer, not the button: decide whether the
+    // cable was just plugged in, and go straight back to sleep if not. Done
+    // before the radio, display or anything else is touched.
+    #if BOARD_MODEL == BOARD_HELTEC32_V4   // HWCDC::isPlugged() needs the S3's native USB
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER && sleep_wake_on_usb) {
+      Serial.begin(115200);
+      bool plugged = false;
+      for (uint32_t t0 = millis(); millis() - t0 < SLEEP_USB_WINDOW_MS; delay(20)) {
+        if (HWCDC::isPlugged()) { plugged = true; break; }
+      }
+      if (!plugged) sleep_usb_seen_absent = 1;
+      bool charger = false;
+      {
+        uint16_t v = sleep_read_vbat();
+        if (sleep_vbat_n < 24) sleep_vbat_hist[sleep_vbat_n++] = v;
+        if (sleep_vbat_base == 0xFFFF) sleep_vbat_base = v;
+        else if (v >= sleep_vbat_base + SLEEP_VBAT_RISE) charger = true;
+        else if (v < sleep_vbat_base) sleep_vbat_base = v;
+      }
+      if (!((plugged && sleep_usb_seen_absent) || charger)) {
+        #if BOARD_MODEL == BOARD_HELTEC32_V4
+          pinMode(34, OUTPUT); digitalWrite(34, HIGH);
+          gpio_hold_en((gpio_num_t)34); gpio_deep_sleep_hold_en();
+        #endif
+        esp_sleep_enable_timer_wakeup(SLEEP_USB_POLL_US);
+        esp_sleep_enable_ext0_wakeup(PIN_WAKEUP, WAKEUP_LEVEL);
+        esp_deep_sleep_start();
+      }
+      sleep_wake_reason = (plugged && sleep_usb_seen_absent ? 1 : 0) | (charger ? 2 : 0);
+      sleep_wake_report = 1;
+      sleep_wake_on_usb = 0;     // plugged in again: this is a normal boot
+    }
+    #endif
+  #endif
 
   // Initialise serial communication
   memset(serialBuffer, 0, sizeof(serialBuffer));
@@ -2228,6 +2306,18 @@ void serial_callback(uint8_t sbyte) {
           }
         }
       #endif
+    } else if (command == CMD_SLEEP) {
+      #if HAS_SLEEP == true && PLATFORM == PLATFORM_ESP32
+        if (sbyte == 0x01 || sbyte == 0x02) {
+          sleep_wake_on_usb = (sbyte == 0x02) ? 1 : 0;
+          // Echo first, so the sender knows it was heard, then let the bytes
+          // leave before the USB port goes away.
+          serial_write(FEND); serial_write(CMD_SLEEP); serial_write(sbyte); serial_write(FEND);
+          Serial.flush();
+          delay(300);
+          sleep_now();
+        }
+      #endif
     } else if (command == CMD_BT_UNPAIR) {
       #if HAS_BLE
         if (sbyte == 0x01) { bt_debond_all(); }
@@ -2662,6 +2752,18 @@ void tx_queue_handler() {
 void work_while_waiting() { loop(); }
 
 void loop() {
+  #if HAS_SLEEP == true && PLATFORM == PLATFORM_ESP32 && BOARD_MODEL == BOARD_HELTEC32_V4
+    // Say why the last sleep ended, once, as soon as something is listening.
+    // Repeats every 3 s for the first 90 s awake: the host may not have the port open yet.
+    static uint32_t wake_report_t = 0;
+    if (sleep_wake_report && millis() - wake_report_t > 3000) {
+      wake_report_t = millis();
+      if (millis() > 90000) sleep_wake_report = 0;
+      Serial.printf("\n[sleep] woke reason=%u (1 usb, 2 battery rise) up=%lus base=%u hist:", sleep_wake_reason, millis()/1000, sleep_vbat_base);
+      for (uint8_t k = 0; k < sleep_vbat_n; k++) Serial.printf(" %u", sleep_vbat_hist[k]);
+      Serial.print("\n");
+    }
+  #endif
 
   #if MCU_VARIANT == MCU_NATIVE
     // Deferred-reboot hook: a KISS-driven property change or CMD_RESET in
@@ -2845,6 +2947,19 @@ void sleep_now() {
           delay(100);
         }
       #endif
+      #if BOARD_MODEL == BOARD_HELTEC32_V4
+        // The GNSS rail (VGNSS_Ctrl, active LOW) would otherwise float in deep
+        // sleep. Drive it off and hold it, so a sleeping tracker draws almost
+        // nothing. Released at the top of setup().
+        pinMode(34, OUTPUT);
+        digitalWrite(34, HIGH);
+        gpio_hold_en((gpio_num_t)34);
+        gpio_deep_sleep_hold_en();
+      #endif
+      sleep_usb_seen_absent = 0;
+      sleep_vbat_base = 0xFFFF;
+      sleep_vbat_n = 0;
+      if (sleep_wake_on_usb) esp_sleep_enable_timer_wakeup(SLEEP_USB_POLL_US);
       esp_sleep_enable_ext0_wakeup(PIN_WAKEUP, WAKEUP_LEVEL);
       esp_deep_sleep_start();
     #elif PLATFORM == PLATFORM_NRF52
@@ -2886,6 +3001,9 @@ void button_event(uint8_t event, unsigned long duration) {
         #endif
       } else if (duration > 700) {
         #if HAS_SLEEP
+          #if PLATFORM == PLATFORM_ESP32
+          sleep_wake_on_usb = 0;   // the button's own sleep: button wakes it
+          #endif
           sleep_now();
         #endif
       } else {

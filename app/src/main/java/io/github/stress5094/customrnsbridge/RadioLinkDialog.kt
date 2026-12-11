@@ -21,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -28,6 +30,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -95,6 +98,8 @@ class RadioLinkDialog(
     private var chosenAddress: String? = RadioLink.bleAddress(activity)
     private var chosenName: String? = RadioLink.bleName(activity)
     private var fmBackup = RadioLink.fmBackupEnabled(activity)
+    private var btOffOnCable = RadioLink.btOffOnCable(activity)
+    private lateinit var btOffSection: View
     private lateinit var fmBackupCheckbox: CheckBox
 
     // The LoRa board runs Meshtastic firmware rather than RNode. Offered over
@@ -110,17 +115,42 @@ class RadioLinkDialog(
     // controls that do not apply.
     private var toneProfile = RadioLink.fmToneProfile(activity)
     private lateinit var toneProfileSection: View
+    // The saved-plan picker and the measurement tool. Shown whenever FM is in
+    // use; the raw tone/custom controls stay behind Advanced.
+    private lateinit var profileSection: View
 
     // The FM cable has no PTT pin (K1 PRO class): VOX keys the radio. Lives in
     // the FM section, so it shows and hides with the tone picker.
     private var voxCable = RadioLink.fmVoxCable(activity)
     private lateinit var voxSection: View
 
+    // Silent carrier time between key-up and the waveform. A per-radio trait:
+    // the TYT pair needs none, the Baofeng Mini needs about a second.
+    private var silentLeadInMs = RadioLink.fmSilentLeadInMs(activity)
+    private var preRollGroup: RadioGroup? = null
+    private val preRollButtons = linkedMapOf<Int, RadioButton>()
+
     // The custom FM settings (fm_custom JSON), edited in FmCustomDialog and
     // saved with the rest of this dialog. "" until first set up.
     private var customSpec = RadioLink.fmCustomSpec(activity)
     private lateinit var customLabel: TextView
     private lateinit var customEditButton: View
+
+    // Saved per-radio plans. The USB interface has no serial, so this is a
+    // named snapshot the operator picks, not an automatic detection.
+    private var toneGroup: RadioGroup? = null
+    private var toneNames: List<String> = emptyList()
+    private var toneButtons: List<RadioButton> = emptyList()
+    private var voxCheck: com.google.android.material.checkbox.MaterialCheckBox? = null
+    private var profileSpinner: Spinner? = null
+    private var profileAdapter: ArrayAdapter<String>? = null
+    private var profileDeleteButton: Button? = null
+    private val profileEntries = mutableListOf<String>()
+    private var profileSpinnerReady = false
+    // Which saved plan this dialog is editing. null = leave the active profile
+    // alone; "" = the operator chose "Default"; a name = save into that plan.
+    // Kept until Save so Cancel changes nothing.
+    private var selectedProfileName: String? = null
 
     // The Advanced tab's "Advanced features" switch: off hides the WiFi mesh and
     // the whole FM tone section (placement, custom FM, no-PTT cable, test
@@ -141,6 +171,7 @@ class RadioLinkDialog(
     private lateinit var callsignField: EditText
     private lateinit var callsignIntervalField: EditText
     private var fmClear = RadioLink.fmClear(activity)
+    private var fmModem = RadioLink.fmModem(activity)
 
     // The WiFi link (802.11s BLOS mesh) -- independent of transport/FM backup
     // entirely, so it lives outside the RadioGroup below rather than as a
@@ -202,8 +233,10 @@ class RadioLinkDialog(
                 }
             })
             body.addView(TextView(activity).apply {
+                val onCable = RnodeId.onUsbCable(activity)
                 text = "Pairs the radio by Bluetooth and switches over. Keep the " +
-                    "cable in until the bridge restarts."
+                    "cable in until the bridge restarts." +
+                    (if (onCable != null) "\nOn the cable now: Node ID $onCable." else "")
                 textSize = 12f
                 setTextColor(COLOR_IDLE)
                 setPadding(0, dp(2), 0, dp(10))
@@ -254,6 +287,27 @@ class RadioLinkDialog(
             orientation = LinearLayout.VERTICAL
             addView(heading("Connection"))
             addView(connectionGroup)
+            btOffSection = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(com.google.android.material.checkbox.MaterialCheckBox(activity).apply {
+                    text = "Turn the radio's Bluetooth off while it is on the cable"
+                    isChecked = btOffOnCable
+                    setOnCheckedChangeListener { _, on -> btOffOnCable = on }
+                })
+                addView(TextView(activity).apply {
+                    text = "Stops a phone's Bluetooth connection from taking the " +
+                        "radio away from the cable. The radio keeps this setting " +
+                        "after you unplug it, so before you take it off the cable " +
+                        "pick Bluetooth here (or use Switch to Bluetooth) while " +
+                        "it is still plugged in."
+                    textSize = 12f
+                    setTextColor(COLOR_IDLE)
+                    setPadding(dp(32), 0, 0, dp(6))
+                })
+                visibility = if (connection == RadioLink.TRANSPORT_USB &&
+                    transport != RadioLink.TRANSPORT_FM && !meshtastic) View.VISIBLE else View.GONE
+            }
+            addView(btOffSection)
             visibility = if (transport == RadioLink.TRANSPORT_FM) View.GONE else View.VISIBLE
         }
         body.addView(connectionSection)
@@ -261,9 +315,14 @@ class RadioLinkDialog(
         fun refreshSections() {
             val fmOnly = transport == RadioLink.TRANSPORT_FM
             connectionSection.visibility = if (fmOnly) View.GONE else View.VISIBLE
+            btOffSection.visibility =
+                if (!fmOnly && connection == RadioLink.TRANSPORT_USB && !meshtastic) View.VISIBLE
+                else View.GONE
             bluetoothSection.visibility =
                 if (transport == RadioLink.TRANSPORT_BLE) View.VISIBLE else View.GONE
             fmBackupCheckbox.visibility = if (fmOnly) View.GONE else View.VISIBLE
+            profileSection.visibility =
+                if (fmInUse()) View.VISIBLE else View.GONE
             toneProfileSection.visibility =
                 if (fmInUse() && advanced) View.VISIBLE else View.GONE
             callsignSection.visibility = if (fmInUse()) View.VISIBLE else View.GONE
@@ -309,13 +368,21 @@ class RadioLinkDialog(
             setOnCheckedChangeListener { _, checked ->
                 fmBackup = checked
                 // Turning backup on is the other way FM starts carrying
-                // traffic, so it reveals the tone picker too.
+                // traffic, so it reveals the profile picker and the tone
+                // picker too.
+                profileSection.visibility =
+                    if (fmInUse()) View.VISIBLE else View.GONE
                 toneProfileSection.visibility =
                     if (fmInUse() && advanced) View.VISIBLE else View.GONE
                 callsignSection.visibility = if (fmInUse()) View.VISIBLE else View.GONE
             }
         }
         body.addView(fmBackupCheckbox)
+
+        profileSection = buildRadioProfileSection().apply {
+            visibility = if (fmInUse()) View.VISIBLE else View.GONE
+        }
+        body.addView(profileSection)
 
         toneProfileSection = buildToneProfileSection().apply {
             visibility = if (fmInUse() && advanced) View.VISIBLE else View.GONE
@@ -395,6 +462,309 @@ class RadioLinkDialog(
     private fun fmInUse(): Boolean =
         transport == RadioLink.TRANSPORT_FM || fmBackup
 
+    private fun buildRadioProfileSection(): View {
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        buildRadioProfileBlock(box)
+        return box
+    }
+
+    /**
+     * Saved per-radio modem plans.
+     *
+     * The USB audio interface is anonymous (every Digirig reports the same
+     * product name and no serial), so this cannot auto-detect the radio. It
+     * is a named snapshot the operator picks once per swap, which is still
+     * far less error-prone than re-entering tones, rate, keying and lead-in.
+     */
+    private fun buildRadioProfileBlock(box: LinearLayout) {
+        box.addView(TextView(activity).apply {
+            text = "Radio profile"
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        box.addView(TextView(activity).apply {
+            text = "Remembers tones, rate, keying and lead-in for a radio. The " +
+                "USB cable has no serial number, so pick the profile for the " +
+                "radio you plugged in. \u201CDefault\u201D only clears the label; " +
+                "the settings below stay."
+            textSize = 12f
+        })
+
+        val active = RadioLink.fmActiveRadio(activity)
+        profileEntries.clear()
+        profileEntries.add("Default (no saved profile)")
+        profileEntries.addAll(RadioLink.fmRadioProfileNames(activity))
+        profileAdapter = ArrayAdapter(
+            activity, android.R.layout.simple_spinner_dropdown_item, profileEntries)
+        profileSpinner = Spinner(activity).apply {
+            adapter = profileAdapter
+            setSelection(profileEntries.indexOf(active).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?, view: View?, position: Int, id: Long,
+                ) {
+                    if (!profileSpinnerReady) return
+                    val name = profileEntries.getOrNull(position).orEmpty()
+                    if (position == 0) {
+                        selectedProfileName = ""
+                        profileDeleteButton?.isEnabled = false
+                    } else if (name != selectedProfileName) {
+                        // The spinner reports its initial selection after the
+                        // dialog is built. That is not an edit: the active
+                        // profile is already the one the bridge loaded.
+                        if (selectedProfileName == null &&
+                            name == RadioLink.fmActiveRadio(activity)) {
+                            selectedProfileName = name
+                        } else {
+                            loadProfileIntoDialog(name)
+                        }
+                    }
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        box.addView(profileSpinner)
+
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(Ui.outlined(activity, "Save current as…").apply {
+            setOnClickListener { saveProfileAs() }
+        })
+        profileDeleteButton = Ui.outlined(activity, "Delete").apply {
+            isEnabled = active.isNotBlank()
+            setOnClickListener { deleteActiveProfile() }
+        }
+        row.addView(profileDeleteButton)
+        box.addView(row)
+        box.addView(Ui.outlined(activity, "Measure this radio…").apply {
+            setOnClickListener { measureRadio() }
+        })
+        box.addView(TextView(activity).apply {
+            text = "Silent pre-roll after key-up"
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(8), 0, 0)
+        })
+        box.addView(TextView(activity).apply {
+            text = "Some radios need the carrier up before the waveform. Off " +
+                "for the TYT bench pair; about 1 s for the Baofeng Mini."
+            textSize = 12f
+        })
+        preRollGroup = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
+        preRollButtons.clear()
+        listOf(0 to "Off", 500 to "0.5 s", 1000 to "1 s", 1500 to "1.5 s").forEach { (ms, label) ->
+            val button = RadioButton(activity).apply {
+                id = View.generateViewId()
+                text = label
+                textSize = 12f
+                isChecked = silentLeadInMs == ms
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) silentLeadInMs = ms
+                }
+            }
+            preRollButtons[ms] = button
+            preRollGroup!!.addView(button)
+        }
+        box.addView(preRollGroup)
+        box.addView(TextView(activity).apply {
+            text = "The Home tab's net code is still the only check that " +
+                "both ends agree."
+            textSize = 12f
+        })
+        box.addView(View(activity).apply { minimumHeight = dp(8) })
+    }
+
+    private fun loadProfileIntoDialog(name: String) {
+        val plan = RadioLink.fmRadioProfiles(activity)[name]
+        if (plan == null) {
+            refreshProfileSpinner()
+            return
+        }
+        selectedProfileName = name
+        showFmPlan(plan.toneProfile, plan.customSpec, plan.voxCable, plan.silentLeadInMs)
+        profileDeleteButton?.isEnabled = true
+        Toast.makeText(activity, "Loaded profile: $name", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Put one FM plan into the dialog's fields and controls. */
+    private fun showFmPlan(tone: String, custom: String, vox: Boolean, leadInMs: Int) {
+        toneProfile = tone
+        customSpec = custom
+        voxCable = vox
+        selectTone(toneProfile)
+        voxCheck?.isChecked = voxCable
+        silentLeadInMs = leadInMs
+        preRollButtons.entries.forEach { (ms, b) -> b.isChecked = ms == silentLeadInMs }
+        showCustomState()
+    }
+
+    /** Back to the FM settings actually in use, e.g. after the profile that
+     * was loaded into the dialog has been deleted. */
+    private fun showLiveFmSettings() {
+        showFmPlan(RadioLink.fmToneProfile(activity), RadioLink.fmCustomSpec(activity),
+                   RadioLink.fmVoxCable(activity), RadioLink.fmSilentLeadInMs(activity))
+    }
+
+    private fun selectTone(name: String) {
+        val index = toneNames.indexOf(name)
+        if (index >= 0) toneButtons.getOrNull(index)?.isChecked = true
+        // Custom is advanced-only, but it must stay visible while it is the
+        // selected plan -- a hidden setting must never be the one in use.
+        val customIndex = toneNames.indexOf(RadioLink.PROFILE_CUSTOM)
+        toneButtons.getOrNull(customIndex)?.visibility =
+            if (advanced || toneProfile == RadioLink.PROFILE_CUSTOM) View.VISIBLE
+            else View.GONE
+    }
+
+    private fun refreshProfileSpinner() {
+        val shown = selectedProfileName ?: RadioLink.fmActiveRadio(activity)
+        profileEntries.clear()
+        profileEntries.add("Default (no saved profile)")
+        profileEntries.addAll(RadioLink.fmRadioProfileNames(activity))
+        profileAdapter?.notifyDataSetChanged()
+        profileSpinnerReady = false
+        profileSpinner?.setSelection(profileEntries.indexOf(shown).coerceAtLeast(0))
+        profileSpinnerReady = true
+        profileDeleteButton?.isEnabled = shown.isNotBlank()
+    }
+
+    private fun saveProfileAs() {
+        val field = EditText(activity).apply {
+            hint = "Radio name (e.g. Baofeng Mini)"
+            setSingleLine()
+        }
+        val dlg = MaterialAlertDialogBuilder(activity)
+            .setTitle("Save radio profile")
+            .setMessage("Remembers the current tones, rate, keying and lead-in.")
+            .setView(field)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = field.text.toString().trim()
+                if (name.isEmpty()) {
+                    field.error = "Enter a name"
+                    return@setOnClickListener
+                }
+                if (RadioLink.fmRadioProfiles(activity).containsKey(name)) {
+                    MaterialAlertDialogBuilder(activity)
+                        .setTitle("Overwrite profile?")
+                        .setMessage("A profile named \"$name\" already exists.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Overwrite") { _, _ ->
+                            doSaveProfile(name)
+                            dlg.dismiss()
+                        }
+                        .show()
+                } else {
+                    doSaveProfile(name)
+                    dlg.dismiss()
+                }
+            }
+        }
+        dlg.show()
+    }
+
+    private fun doSaveProfile(name: String) {
+        if (toneProfile == RadioLink.PROFILE_CUSTOM && customSpec.isBlank()) {
+            Toast.makeText(
+                activity, "Set up the custom FM settings first", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!RadioLink.saveFmRadioPlan(
+                activity, name, toneProfile, customSpec, voxCable,
+                silentLeadInMs = silentLeadInMs, activate = false)) return
+        selectedProfileName = name
+        refreshProfileSpinner()
+        Toast.makeText(activity, "Saved profile: $name", Toast.LENGTH_SHORT).show()
+    }
+
+    /** The tone sweep, run from the radio-profile section. It saves the chosen
+     * candidate as a profile and loads it into this dialog; the normal Save
+     * still owns applying it and asking for the restart. */
+    private fun measureRadio() {
+        FmTuneDialog(activity, onSaveProfile = { specJson, netCode, preRollMs ->
+            saveMeasuredProfile(specJson, netCode, preRollMs)
+        }).show()
+    }
+
+    private fun saveMeasuredProfile(specJson: String, netCode: String, preRollMs: Int) {
+        // Snap the measurement to the profile's 0.5 s steps. The value is the
+        // SENDER's pre-roll, so the dialog says to use the same on both ends.
+        val pre = listOf(0, 500, 1000, 1500)
+            .minByOrNull { kotlin.math.abs(it - preRollMs) } ?: 0
+        val suggested = (selectedProfileName
+            ?: RadioLink.fmActiveRadio(activity)).ifBlank { "Measured radio" }
+        val field = EditText(activity).apply {
+            setText(suggested)
+            hint = "Radio name"
+            setSingleLine()
+        }
+        val dlg = MaterialAlertDialogBuilder(activity)
+            .setTitle("Save measured plan")
+            .setMessage(("Net code $netCode. Sender pre-roll %.1f s; use the " +
+                "same value on both ends.").format(pre / 1000.0))
+            .setView(field)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = field.text.toString().trim()
+                if (name.isEmpty()) {
+                    field.error = "Enter a name"
+                    return@setOnClickListener
+                }
+                if (!RadioLink.saveFmRadioPlan(
+                        activity, name, RadioLink.PROFILE_CUSTOM, specJson, voxCable,
+                        silentLeadInMs = pre, activate = false))
+                    return@setOnClickListener
+                selectedProfileName = name
+                toneProfile = RadioLink.PROFILE_CUSTOM
+                customSpec = specJson
+                silentLeadInMs = pre
+                selectTone(RadioLink.PROFILE_CUSTOM)
+                preRollButtons[pre]?.isChecked = true
+                showCustomState()
+                refreshProfileSpinner()
+                Toast.makeText(activity,
+                    "Saved \"$name\" with a %.1f s pre-roll. Use the same on both ends."
+                        .format(pre / 1000.0),
+                    Toast.LENGTH_LONG).show()
+                dlg.dismiss()
+            }
+        }
+        dlg.show()
+    }
+
+    private fun deleteActiveProfile() {
+        val name = (selectedProfileName ?: RadioLink.fmActiveRadio(activity)).trim()
+        if (name.isEmpty()) return
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Delete radio profile?")
+            .setMessage("Remove \"$name\"? The current FM settings stay as they are.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                RadioLink.deleteFmRadioProfile(activity, name)
+                if (selectedProfileName == name) {
+                    // The dialog is still showing the deleted profile's
+                    // settings. Left there, the next Save wrote them into the
+                    // ACTIVE profile (review finding 17). Show what is
+                    // actually in use instead.
+                    selectedProfileName = null
+                    showLiveFmSettings()
+                }
+                refreshProfileSpinner()
+                Toast.makeText(
+                    activity, "Deleted profile: $name", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
     /**
      * The FM tone placement picker.
      *
@@ -422,9 +792,9 @@ class RadioLinkDialog(
         // Same explicit-id requirement as the transport group above -- see its
         // comment: RadioGroup unchecks the previous selection by
         // findViewById(), which silently no-ops at the default NO_ID.
-        val group = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
-        val names = RadioLink.TONE_PROFILES + RadioLink.PROFILE_CUSTOM
-        val buttons = names.map { name ->
+        toneGroup = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
+        toneNames = RadioLink.TONE_PROFILES + RadioLink.PROFILE_CUSTOM
+        toneButtons = toneNames.map { name ->
             RadioButton(activity).apply {
                 id = View.generateViewId()
                 text = if (name == RadioLink.PROFILE_CUSTOM)
@@ -436,20 +806,20 @@ class RadioLinkDialog(
                 // in use, so a hidden setting is never the selected one.
                 if (name == RadioLink.PROFILE_CUSTOM && !advanced &&
                     toneProfile != RadioLink.PROFILE_CUSTOM) visibility = View.GONE
-                group.addView(this)
+                toneGroup!!.addView(this)
             }
         }
-        group.setOnCheckedChangeListener { _, checked ->
-            val index = buttons.indexOfFirst { it.id == checked }
+        toneGroup!!.setOnCheckedChangeListener { _, checked ->
+            val index = toneButtons.indexOfFirst { it.id == checked }
             if (index < 0) return@setOnCheckedChangeListener
-            toneProfile = names[index]
+            toneProfile = toneNames[index]
             showCustomState()
             // Nothing to run on yet: open the editor straight away.
             if (toneProfile == RadioLink.PROFILE_CUSTOM && customSpec.isBlank()) {
                 openCustomEditor()
             }
         }
-        box.addView(group)
+        box.addView(toneGroup)
 
         customLabel = TextView(activity).apply {
             textSize = 12f
@@ -465,11 +835,13 @@ class RadioLinkDialog(
         // this checkbox applies to the presets only and hides for Custom.
         voxSection = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(com.google.android.material.checkbox.MaterialCheckBox(activity).apply {
+            val check = com.google.android.material.checkbox.MaterialCheckBox(activity).apply {
                 text = "Cable has no PTT pin (K1 PRO / VOX radio)"
                 isChecked = voxCable
                 setOnCheckedChangeListener { _, checked -> voxCable = checked }
-            })
+            }
+            voxCheck = check
+            addView(check)
             addView(TextView(activity).apply {
                 text = "Off for a Digirig Lite. On adds ~1 s lead-in for VOX."
                 textSize = 12f
@@ -477,6 +849,9 @@ class RadioLinkDialog(
         }
         box.addView(voxSection)
         showCustomState()
+        // Only now can a spinner change safely redraw the tone group: the
+        // buttons and the VOX checkbox exist.
+        profileSpinnerReady = true
 
         if (advanced) box.addView(com.google.android.material.checkbox.MaterialCheckBox(activity).apply {
             text = "Test mode: receive only, do not transmit"
@@ -495,6 +870,34 @@ class RadioLinkDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
+        // Which modem this phone SENDS on. Not a net setting: every phone
+        // decodes both, so phones on different choices still hear each other.
+        box.addView(TextView(activity).apply {
+            text = "FM modem"
+            textSize = 12f
+        })
+        val modemGroup = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
+        listOf(
+            RadioLink.FM_MODEM_AUTO to "Auto: APRS, codec2 when weak",
+            RadioLink.FM_MODEM_CODEC2 to "codec2 only",
+            RadioLink.FM_MODEM_APRS to "APRS only (testing)",
+        ).forEach { (mode, label) ->
+            modemGroup.addView(RadioButton(activity).apply {
+                id = View.generateViewId()
+                text = label
+                textSize = 12f
+                isChecked = fmModem == mode
+                setOnCheckedChangeListener { _, checked -> if (checked) fmModem = mode }
+            })
+        }
+        box.addView(modemGroup)
+        box.addView(TextView(activity).apply {
+            text = "APRS is about 2-4x faster but needs a stronger signal. " +
+                "Resends always use codec2. Phones on different choices still " +
+                "hear each other."
+            textSize = 12f
+        })
+        box.addView(View(activity).apply { minimumHeight = dp(8) })
         box.addView(TextView(activity).apply {
             text = "FM station ID"
             textSize = 12f
@@ -1056,11 +1459,11 @@ class RadioLinkDialog(
                 ((meshtastic && transport != RadioLink.TRANSPORT_FM) !=
                         RadioLink.isMeshtastic(activity)) ||
                 (wifiEnabled && newWifiIfname != RadioLink.wifiIfname(activity)) ||
-                (fmInUse() && toneProfile != RadioLink.fmToneProfile(activity)) ||
-                (fmInUse() && voxCable != RadioLink.fmVoxCable(activity)) ||
+                (fmInUse() && toneProfile != RadioLink.activeFmToneProfile(activity)) ||
+                (fmInUse() && voxCable != RadioLink.activeFmVoxCable(activity)) ||
                 (fmInUse() && fmClear != RadioLink.fmClear(activity)) ||
                 (fmInUse() && toneProfile == RadioLink.PROFILE_CUSTOM &&
-                        customSpec != RadioLink.fmCustomSpec(activity))
+                        customSpec != RadioLink.activeFmCustomSpec(activity))
 
         if (fmInUse() && toneProfile == RadioLink.PROFILE_CUSTOM && customSpec.isBlank()) {
             Toast.makeText(
@@ -1110,6 +1513,32 @@ class RadioLinkDialog(
             return
         }
 
+        // Leaving the cable for Bluetooth while the radio's Bluetooth is being
+        // held off on the cable: it has to be switched back on now, over the
+        // cable, because once it is unplugged nothing can reach it. Judged by
+        // the saved setting, which is what the radio was last told.
+        if (transport == RadioLink.TRANSPORT_BLE && !meshtastic &&
+            RadioLink.transport(activity) == RadioLink.TRANSPORT_USB &&
+            RadioLink.btOffOnCable(activity)) {
+            val r = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
+            if (!r.startsWith("Bluetooth switched on")) {
+                Toast.makeText(
+                    activity,
+                    "Plug the radio into the cable and wait for it to show as " +
+                        "connected first. Its Bluetooth is switched off while it " +
+                        "is on the cable, and this has to switch it back on.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+        }
+        // Unticking the box on the cable gives the radio its Bluetooth back, so
+        // the setting cannot be left stuck off with nothing in the app saying so.
+        val wasHeldOff = RadioLink.btOffOnCable(activity)
+        RadioLink.setBtOffOnCable(activity, btOffOnCable)
+        if (wasHeldOff && !btOffOnCable && transport == RadioLink.TRANSPORT_USB && !meshtastic) {
+            Thread { PythonRnsService.call("enable_rnode_bluetooth", "on") }.start()
+        }
         RadioLink.setTransport(activity, transport)
         RadioLink.setBleDevice(activity, chosenAddress, chosenName)
         RadioLink.setFmBackupEnabled(activity, fmBackup)
@@ -1125,9 +1554,34 @@ class RadioLinkDialog(
         RadioLink.setFmToneProfile(activity, toneProfile)
         RadioLink.setFmVoxCable(activity, voxCable)
         RadioLink.setFmCustomSpec(activity, customSpec)
+        // Read per burst by the audio service, so this one needs no restart.
+        RadioLink.setFmSilentLeadInMs(activity, silentLeadInMs)
+        // The selected profile is the plan this save is editing. A profile
+        // selection only changes the dialog until here, so Cancel changes
+        // nothing; Save makes it active and updates its snapshot.
+        val selected = selectedProfileName
+        if (selected != null) {
+            if (selected.isBlank()) {
+                RadioLink.setFmActiveRadio(activity, "")
+            } else {
+                RadioLink.setFmActiveRadio(activity, selected)
+                RadioLink.saveCurrentFmRadioProfile(activity, selected)
+            }
+        } else {
+            val activeProfile = RadioLink.fmActiveRadio(activity)
+            if (activeProfile.isNotBlank()) {
+                RadioLink.saveCurrentFmRadioProfile(activity, activeProfile)
+            }
+        }
         RadioLink.setFmTxOff(activity, txOff)
         RadioLink.setFmCallsign(activity, callsign)
         RadioLink.setFmClear(activity, fmClear)
+        if (fmModem != RadioLink.fmModem(activity)) {
+            RadioLink.setFmModem(activity, fmModem)
+            // Live: the next burst uses it, no restart (fm_modem_select).
+            val mode = fmModem
+            Thread { PythonRnsService.call("set_fm_modem", mode) }.start()
+        }
         RadioLink.setFmCallsignIntervalMin(activity, idMinutes)
         dialog?.dismiss()
         // Changing the wire under a running bridge means two services fighting

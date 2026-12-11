@@ -52,7 +52,7 @@ means the same careless traffic that LoRa absorbs will saturate FM. See
 # measures the sealed packet it received. So the envelope is already inside
 # `payload_len` and adding it here would charge it twice.
 RNS_HEADER_BYTES = 19
-MESH_ENVELOPE_BYTES = 12          # mesh.OVERHEAD, already inside payload_len
+MESH_ENVELOPE_BYTES = 13          # mesh.OVERHEAD, already inside payload_len
 
 # Measured on the bench, 2026-09-05: MD-UV390 on GMRS1, keyed by a Digirig
 # Lite's CM108 GPIO, carrier timed against the assertion on a receiving UV-5R
@@ -168,6 +168,20 @@ class Link(object):
     def __repr__(self):
         return ("Link(%r, %.0f bps, per_tx=%.0f ms)"
                 % (self.name, self.bitrate(), self.per_tx_s * 1000))
+
+
+def lora_bitrate_bps(spreading_factor, bandwidth_hz, coding_rate):
+    """The LoRa bit rate for these settings, exactly as Reticulum's
+    RNodeInterface computes its `.bitrate` (so this agrees with what the
+    interface reports once it is up). `coding_rate` is the denominator, 5-8
+    for 4/5-4/8."""
+    sf = int(spreading_factor)
+    cr = int(coding_rate)
+    bw = float(bandwidth_hz)
+    if not (5 <= sf <= 12) or not (5 <= cr <= 8) or bw <= 0:
+        raise ValueError("LoRa settings out of range: SF%r BW%r CR4/%r"
+                         % (spreading_factor, bandwidth_hz, coding_rate))
+    return sf * ((4.0 / cr) / (2.0 ** sf / (bw / 1000.0))) * 1000.0
 
 
 def lora(bitrate_bps, fallback_bps):

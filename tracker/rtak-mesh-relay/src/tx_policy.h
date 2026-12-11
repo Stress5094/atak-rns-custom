@@ -108,6 +108,16 @@ class TxPolicy {
     // The displacement threshold currently in force.
     double min_distance_m() const { return min_distance_m_; }
 
+    // Whether a displacement between fixes may, by itself, declare movement.
+    // True until the receiver proves it reports ground speed; from then on
+    // speed is the authority and distance is ignored. Measured on a parked
+    // bench tracker indoors (2026-12-10): the position drifted 20-45 m a
+    // minute at HDOP 1.1-1.5 while the receiver's Doppler speed read 0.00,
+    // so the distance test reported a stationary tracker as moving and ATAK
+    // drew it walking across the map.
+    void set_distance_counts(bool v) { distance_counts_ = v; }
+    bool distance_counts() const { return distance_counts_; }
+
     // Raise the threshold for a duty-cycled receiver. Called when duty
     // cycling is configured, because that is exactly when consecutive fixes
     // stop being consecutive observations of one solution.
@@ -155,6 +165,7 @@ class TxPolicy {
     double last_sent_s_;
     bool moving_;
     double min_distance_m_;
+    bool distance_counts_ = true;
     // MUTABLE so decide() can record it while staying const. decide() is
     // where the comparison actually happens every cycle; commit() only runs
     // when a position goes out, and skips the distance entirely for an

@@ -72,6 +72,9 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:extractNativeLibs="true"
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@style/Theme.RtakFm">
 
         <!-- The QR scanner (settings sharing). The library's default locks it
