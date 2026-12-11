@@ -41,6 +41,11 @@ object RadioLink {
     private const val KEY_TRANSPORT = "transport"
     private const val KEY_BLE_ADDRESS = "ble_address"
     private const val KEY_BLE_NAME = "ble_name"
+    // Whether the radio's own Bluetooth is switched off while it is on the USB
+    // cable. Off by default: the radio keeps the setting after the cable is
+    // pulled, so a radio left with Bluetooth off cannot be reached by Bluetooth
+    // until it is put back on over the cable.
+    private const val KEY_BT_OFF_ON_CABLE = "bt_off_on_cable"
     // Set when the app switched to the cable on purpose to re-pair a radio that
     // lost its Bluetooth pairing; the next start runs the pairing flow.
     private const val KEY_REPAIR_PENDING = "repair_pending"
@@ -608,6 +613,13 @@ object RadioLink {
 
     fun bleName(context: Context): String? =
         prefs(context).getString(KEY_BLE_NAME, null)
+
+    fun btOffOnCable(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BT_OFF_ON_CABLE, false)
+
+    fun setBtOffOnCable(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BT_OFF_ON_CABLE, on).apply()
+    }
 
     fun repairPending(context: Context): Boolean =
         prefs(context).getBoolean(KEY_REPAIR_PENDING, false)

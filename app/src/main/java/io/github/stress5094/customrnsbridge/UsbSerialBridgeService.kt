@@ -30,6 +30,8 @@ class UsbSerialBridgeService : RadioBridgeService() {
         private const val TAG = "UsbSerialBridge"
         private const val ACTION_USB_PERMISSION = "io.github.stress5094.customrnsbridge.USB_PERMISSION"
         private const val BAUD_RATE = 115200 // confirm against your RNode firmware config
+        // How long to keep asking for the radio's Bluetooth to be switched off.
+        private const val BT_OFF_WAIT_MS = 40_000L
 
         // How long a re-attach waits before putting up its own permission
         // prompt. Android grants permission by itself to the app chosen to
@@ -214,6 +216,40 @@ class UsbSerialBridgeService : RadioBridgeService() {
     override fun writeToLink(data: ByteArray) {
         val port = serialPort ?: throw IOException("RNode port is not open")
         port.write(data, 1000)
+    }
+
+    // Once per service instance, so a Python reconnect in the middle of a
+    // pairing cannot switch Bluetooth off under it.
+    private var btOffSent = false
+
+    /**
+     * With "Turn the radio's Bluetooth off while it is on the cable" ticked, the
+     * first time Python reaches the radio over this cable, switch its Bluetooth
+     * off. The radio only writes its storage when the setting actually changes.
+     * Python answers "No link" until the radio has come up, so ask again for a
+     * while.
+     */
+    override fun onPythonConnected() {
+        if (btOffSent || !RadioLink.btOffOnCable(this) || RadioLink.isMeshtastic(this)) return
+        btOffSent = true
+        Thread {
+            val deadline = System.currentTimeMillis() + BT_OFF_WAIT_MS
+            while (System.currentTimeMillis() < deadline) {
+                val r = PythonRnsService.call("enable_rnode_bluetooth", "off").orEmpty()
+                if (r.startsWith("Bluetooth switched off")) {
+                    Log.i(TAG, "Radio's Bluetooth switched off while on the cable")
+                    return@Thread
+                }
+                val retryable = r.isEmpty() || r.startsWith("No link to the radio right now") ||
+                    r.startsWith("Could not reach the radio")
+                if (!retryable) {
+                    Log.w(TAG, "Could not switch the radio's Bluetooth off: $r")
+                    return@Thread
+                }
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { return@Thread }
+            }
+            Log.w(TAG, "Gave up switching the radio's Bluetooth off: no link to the radio")
+        }.start()
     }
 
     override fun closeLink() {

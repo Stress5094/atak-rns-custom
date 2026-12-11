@@ -98,6 +98,8 @@ class RadioLinkDialog(
     private var chosenAddress: String? = RadioLink.bleAddress(activity)
     private var chosenName: String? = RadioLink.bleName(activity)
     private var fmBackup = RadioLink.fmBackupEnabled(activity)
+    private var btOffOnCable = RadioLink.btOffOnCable(activity)
+    private lateinit var btOffSection: View
     private lateinit var fmBackupCheckbox: CheckBox
 
     // The LoRa board runs Meshtastic firmware rather than RNode. Offered over
@@ -285,6 +287,27 @@ class RadioLinkDialog(
             orientation = LinearLayout.VERTICAL
             addView(heading("Connection"))
             addView(connectionGroup)
+            btOffSection = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(com.google.android.material.checkbox.MaterialCheckBox(activity).apply {
+                    text = "Turn the radio's Bluetooth off while it is on the cable"
+                    isChecked = btOffOnCable
+                    setOnCheckedChangeListener { _, on -> btOffOnCable = on }
+                })
+                addView(TextView(activity).apply {
+                    text = "Stops a phone's Bluetooth connection from taking the " +
+                        "radio away from the cable. The radio keeps this setting " +
+                        "after you unplug it, so before you take it off the cable " +
+                        "pick Bluetooth here (or use Switch to Bluetooth) while " +
+                        "it is still plugged in."
+                    textSize = 12f
+                    setTextColor(COLOR_IDLE)
+                    setPadding(dp(32), 0, 0, dp(6))
+                })
+                visibility = if (connection == RadioLink.TRANSPORT_USB &&
+                    transport != RadioLink.TRANSPORT_FM && !meshtastic) View.VISIBLE else View.GONE
+            }
+            addView(btOffSection)
             visibility = if (transport == RadioLink.TRANSPORT_FM) View.GONE else View.VISIBLE
         }
         body.addView(connectionSection)
@@ -292,6 +315,9 @@ class RadioLinkDialog(
         fun refreshSections() {
             val fmOnly = transport == RadioLink.TRANSPORT_FM
             connectionSection.visibility = if (fmOnly) View.GONE else View.VISIBLE
+            btOffSection.visibility =
+                if (!fmOnly && connection == RadioLink.TRANSPORT_USB && !meshtastic) View.VISIBLE
+                else View.GONE
             bluetoothSection.visibility =
                 if (transport == RadioLink.TRANSPORT_BLE) View.VISIBLE else View.GONE
             fmBackupCheckbox.visibility = if (fmOnly) View.GONE else View.VISIBLE
@@ -1487,6 +1513,32 @@ class RadioLinkDialog(
             return
         }
 
+        // Leaving the cable for Bluetooth while the radio's Bluetooth is being
+        // held off on the cable: it has to be switched back on now, over the
+        // cable, because once it is unplugged nothing can reach it. Judged by
+        // the saved setting, which is what the radio was last told.
+        if (transport == RadioLink.TRANSPORT_BLE && !meshtastic &&
+            RadioLink.transport(activity) == RadioLink.TRANSPORT_USB &&
+            RadioLink.btOffOnCable(activity)) {
+            val r = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
+            if (!r.startsWith("Bluetooth switched on")) {
+                Toast.makeText(
+                    activity,
+                    "Plug the radio into the cable and wait for it to show as " +
+                        "connected first. Its Bluetooth is switched off while it " +
+                        "is on the cable, and this has to switch it back on.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+        }
+        // Unticking the box on the cable gives the radio its Bluetooth back, so
+        // the setting cannot be left stuck off with nothing in the app saying so.
+        val wasHeldOff = RadioLink.btOffOnCable(activity)
+        RadioLink.setBtOffOnCable(activity, btOffOnCable)
+        if (wasHeldOff && !btOffOnCable && transport == RadioLink.TRANSPORT_USB && !meshtastic) {
+            Thread { PythonRnsService.call("enable_rnode_bluetooth", "on") }.start()
+        }
         RadioLink.setTransport(activity, transport)
         RadioLink.setBleDevice(activity, chosenAddress, chosenName)
         RadioLink.setFmBackupEnabled(activity, fmBackup)
