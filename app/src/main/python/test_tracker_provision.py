@@ -282,6 +282,17 @@ class SetRoleTests(unittest.TestCase):
         self.assertTrue(b.reset)
         self.assertEqual(int.from_bytes(b.params[1], "big"), 915000000)
 
+    def test_tracker_can_keep_the_radio_settings_the_board_already_has(self):
+        b = FakeBoard()
+        log = Log()
+        rc = tp.make_tracker(OneBoardFactory(b), False, log,
+                             sleep=lambda s: None, clock=self._clock())
+        self.assertEqual(rc, 0, log.lines)
+        self.assertTrue(b.conf_ok)          # still saved and still a tracker
+        self.assertEqual(b.bt, b"\x00")
+        self.assertEqual(b.params, {})      # but no frequency, bandwidth ... sent
+        self.assertTrue(any("keeping the radio settings" in m for m in log.lines))
+
     def test_radio_clears_the_boot_setting_and_turns_bluetooth_back_on(self):
         b = FakeBoard(conf_ok=True)
         rc, log = self.run_role(b, "radio")

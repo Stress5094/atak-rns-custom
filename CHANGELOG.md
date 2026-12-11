@@ -15,6 +15,7 @@ list.
 ### Added
 - Put a radio to sleep from the app (Tracker tab). It wakes when its USB cable is unplugged and plugged back in (needs a battery in the radio and a phone or computer on the cable), or on its button. A plain wall charger or power bank wakes it too (the firmware notices the battery voltage rise; proven on one V4 with a full battery). Firmware command 0x71.
 - "Make it a phone radio" now turns Bluetooth back on. A tracker has it switched off, the setting survives the role change, and the radio could not be paired until it was re-enabled.
+- "Make it a tracker" now offers three ticks, all on by default: this phone's radio settings, this phone's network key, and the node name and callsign. It applies the key and names right after the role switch, once the board has restarted. Untick any to leave that part as the board has it.
 
 - **One firmware image, two roles.** The Tracker tab has **Make it a tracker**
   and **Make it a phone radio**. A tracker boots standalone (relay, beacons and

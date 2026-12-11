@@ -285,12 +285,22 @@ def sleep_board(factory, mode=SLEEP_BUTTON, log=None, sleep=time.sleep,
             t.close()
 
 
-def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
+def make_tracker(factory, send_radio, log=None, sleep=time.sleep,
+                 clock=time.monotonic):
+    """set_role(TRACKER) with the radio-settings switch, for callers that cannot
+    pass keyword arguments (the Kotlin side)."""
+    return set_role(factory, ROLE_TRACKER, log=log, sleep=sleep, clock=clock,
+                    send_radio=bool(send_radio))
+
+
+def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic,
+             send_radio=True):
     """Make the attached board a tracker (boots standalone) or a plain radio.
 
     TRACKER: send this phone's radio settings, start the radio, save them as
     the boot config, turn Bluetooth off (a tracker should not advertise), and
-    reset. RADIO: delete the boot config, turn Bluetooth back on (the off
+    reset. With send_radio=False the tracker keeps whatever radio settings
+    it already has and only saves those. RADIO: delete the boot config, turn Bluetooth back on (the off
     setting is saved on the board and survives a reflash or a role change, so
     a former tracker would otherwise never advertise and could not be paired),
     and reset. Either way the saved config is read back first, and nothing is
@@ -305,14 +315,17 @@ def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic):
     try:
         t = fw_update.AndroidUsbTransport(factory.open())
         if role == ROLE_TRACKER:
-            freq, bw, txp, sf, cr = _phone_radio()
-            emit("sending this phone's radio settings: %.3f MHz, SF%d, "
-                 "%d kHz, %d dBm" % (freq / 1e6, sf, bw // 1000, txp))
-            t.write(_kiss(_CMD_FREQUENCY, _u32(freq)))
-            t.write(_kiss(_CMD_BANDWIDTH, _u32(bw)))
-            t.write(_kiss(_CMD_TXPOWER, bytes([txp])))
-            t.write(_kiss(_CMD_SF, bytes([sf])))
-            t.write(_kiss(_CMD_CR, bytes([cr])))
+            if send_radio:
+                freq, bw, txp, sf, cr = _phone_radio()
+                emit("sending this phone's radio settings: %.3f MHz, SF%d, "
+                     "%d kHz, %d dBm" % (freq / 1e6, sf, bw // 1000, txp))
+                t.write(_kiss(_CMD_FREQUENCY, _u32(freq)))
+                t.write(_kiss(_CMD_BANDWIDTH, _u32(bw)))
+                t.write(_kiss(_CMD_TXPOWER, bytes([txp])))
+                t.write(_kiss(_CMD_SF, bytes([sf])))
+                t.write(_kiss(_CMD_CR, bytes([cr])))
+            else:
+                emit("keeping the radio settings the board already has")
             t.write(_kiss(_CMD_RADIO_STATE, b"\x01"))
             sleep(1.5)      # the board saves only once its radio is online
             t.write(_kiss(_CMD_CONF_SAVE, b"\x00"))

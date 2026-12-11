@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -737,23 +738,66 @@ class TrackerSetupUi(private val act: MainActivity) {
 
     private fun confirmAndSetRole(role: String) {
         val dev = boards().firstOrNull() ?: return
-        val tracker = role == ROLE_TRACKER
+        val name = Ui.usbName(dev.productName, dev.deviceName)
+        if (role != ROLE_TRACKER) {
+            MaterialAlertDialogBuilder(act)
+                .setTitle("Make this board a phone radio?")
+                .setMessage(
+                    "$name will boot as a plain radio for a phone: no relay, " +
+                        "no beacons, no GPS.\n\n" +
+                        "Bluetooth is turned back on, so you can pair it." +
+                        "\n\nThe board restarts (about 30 s).")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Make radio") { _, _ -> runRole(role, true, false, false) }
+                .show()
+            return
+        }
+        // Everything a new tracker needs is ticked by default: it boots as a
+        // tracker, then gets this phone's key and a name so it can join the
+        // mesh without a second trip through this tab. Each part can be left
+        // out, e.g. to keep the key a board already has.
+        val names = namesSummary()
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        box.addView(TextView(act).apply {
+            text = "$name will boot on its own, send its position, relay for " +
+                "the team and turn Bluetooth off. If it is the radio this " +
+                "phone is using, the phone loses its radio until you switch " +
+                "it back.\n\nApply:"
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+        })
+        val cbRadio = CheckBox(act).apply {
+            text = "This phone's radio settings"
+            isChecked = true
+        }
+        val cbKey = CheckBox(act).apply {
+            text = if (hasMeshKey) "This phone's network key"
+                else "This phone's network key (this phone has none yet)"
+            isChecked = hasMeshKey
+            isEnabled = hasMeshKey
+        }
+        val cbNames = CheckBox(act).apply {
+            text = if (names.isEmpty()) "Node name and callsign (both boxes are empty)"
+                else "Node name and callsign: $names"
+            isChecked = names.isNotEmpty()
+            isEnabled = names.isNotEmpty()
+        }
+        box.addView(cbRadio); box.addView(cbKey); box.addView(cbNames)
+        box.addView(TextView(act).apply {
+            text = "The board restarts (about 30 s). With the key or a name " +
+                "ticked it restarts a second time to apply them."
+            Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(8), 0, 0)
+        })
         MaterialAlertDialogBuilder(act)
-            .setTitle(if (tracker) "Make this board a tracker?" else "Make this board a phone radio?")
-            .setMessage(
-                (if (tracker)
-                    "${Ui.usbName(dev.productName, dev.deviceName)} will boot on " +
-                        "its own, start on this phone's radio settings, send its " +
-                        "position and relay for the team, and turn Bluetooth off.\n\n" +
-                        "If this board is the radio this phone is using, the " +
-                        "phone loses its radio until you switch it back."
-                else
-                    "${Ui.usbName(dev.productName, dev.deviceName)} will boot as a " +
-                        "plain radio for a phone: no relay, no beacons, no GPS.\n\n" +
-                        "Bluetooth is turned back on, so you can pair it.") +
-                    "\n\nThe board restarts (about 30 s).")
+            .setTitle("Make this board a tracker?")
+            .setView(box)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton(if (tracker) "Make tracker" else "Make radio") { _, _ -> runRole(role) }
+            .setPositiveButton("Make tracker") { _, _ ->
+                runRole(role, cbRadio.isChecked, cbKey.isChecked, cbNames.isChecked)
+            }
             .show()
     }
 
@@ -831,35 +875,75 @@ class TrackerSetupUi(private val act: MainActivity) {
         }
     }
 
-    private fun runRole(role: String) {
+    private fun runRole(role: String, sendRadio: Boolean, withKey: Boolean, withNames: Boolean) {
         if (flashBusy) return
+        // Read the boxes now: the worker thread must not touch views.
+        val nodeName = nodeNameInput.text.toString().trim().ifEmpty { null }
+        val callsign = callsignInput.text.toString().trim().ifEmpty { null }
         flashBusy = true
         beginRun("switching role")
         UsbSerialBridgeService.suspendFor("changing a board's role")
         worker.execute {
             var rc = 1
+            var rc2 = 0
+            val second = role == ROLE_TRACKER && (withKey || withNames)
             try {
                 Thread.sleep(400)
                 if (!Python.isStarted()) {
                     append("error: Python is not running; start the bridge first")
                 } else {
-                    rc = Python.getInstance().getModule("tracker_provision")
-                        .callAttr("set_role", PortFactory(), role, LogSink()).toInt()
+                    val py = Python.getInstance().getModule("tracker_provision")
+                    rc = if (role == ROLE_TRACKER)
+                        py.callAttr("make_tracker", PortFactory(), sendRadio, LogSink()).toInt()
+                    else py.callAttr("set_role", PortFactory(), role, LogSink()).toInt()
+                    if (rc == 0 && second) {
+                        waitForBoardRestart()
+                        append(if (withKey) "applying this phone's key" +
+                            (if (withNames) " and the names" else "")
+                            else "applying the names")
+                        val nameArg = if (withNames) nodeName else null
+                        val callsignArg = if (withNames) callsign else null
+                        rc2 = if (withKey)
+                            py.callAttr("provision_current", PortFactory(), nameArg,
+                                LogSink(), callsignArg).toInt()
+                        else
+                            py.callAttr("rename", PortFactory(), nameArg,
+                                callsignArg, LogSink()).toInt()
+                    }
                 }
             } catch (e: Exception) {
                 append("error: ${e.javaClass.simpleName}: ${e.message}")
+                if (rc == 0) rc2 = 1
             } finally {
                 UsbSerialBridgeService.resumeAfterSuspend()
                 flashBusy = false
-                val ok = rc == 0
                 main.post {
-                    val verdict = if (ok) "done — the board is restarting"
-                        else "FAILED — see the log; the board was not changed"
-                    Log.i(TAG, "role $role rc=$rc: $verdict")
+                    val verdict = when {
+                        rc != 0 -> "FAILED — see the log; the board was not changed"
+                        rc2 != 0 -> "the board is a tracker, but the key or name " +
+                            "step FAILED — see the log, then use Provision below"
+                        second -> "done — a tracker with this phone's settings, restarting"
+                        else -> "done — the board is restarting"
+                    }
+                    Log.i(TAG, "role $role rc=$rc rc2=$rc2: $verdict")
                     endRun(verdict, null, keepBar = false)
                 }
             }
         }
+    }
+
+    /**
+     * Waits for a board to restart: first for it to leave USB, then for it to
+     * come back, then a few seconds for its firmware to start answering. Worker
+     * thread only. If it never seems to leave (a fast reboot between two polls)
+     * the wait for it to return is satisfied at once, and the delay still holds.
+     */
+    private fun waitForBoardRestart() {
+        append("waiting for the board to restart")
+        val t0 = System.currentTimeMillis()
+        while (boards().isNotEmpty() && System.currentTimeMillis() - t0 < 12_000) Thread.sleep(200)
+        while (boards().isEmpty() && System.currentTimeMillis() - t0 < 90_000) Thread.sleep(300)
+        Thread.sleep(8_000)
     }
 
     private enum class Mode { CURRENT, NEW_KEY, RENAME }
