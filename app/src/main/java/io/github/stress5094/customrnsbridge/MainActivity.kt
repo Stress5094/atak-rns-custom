@@ -1847,7 +1847,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(row(Ui.outlined(this, "Invite: show QR").apply {
             setOnClickListener { shareUi.showQrShare() }
         }, Ui.outlined(this, "Type the key").apply {
-            setOnClickListener { showNetworkSettings() }
+            setOnClickListener { showNetworkSettings(NetPart.KEY) }
         }))
 
         // Last, away from the thumb, behind a confirmation: it ends the whole
@@ -1909,6 +1909,12 @@ class MainActivity : AppCompatActivity() {
             "setup guide"))
         box.addView(full(Ui.outlined(this, "Radio link: " + RadioLink.label(this)).apply {
             setOnClickListener { showRadioLinkDialog() }
+        }))
+        box.addView(full(Ui.outlined(this, "Team key").apply {
+            setOnClickListener { showNetworkSettings(NetPart.KEY) }
+        }))
+        box.addView(full(Ui.outlined(this, "Radio settings").apply {
+            setOnClickListener { showNetworkSettings(NetPart.RADIO) }
         }))
         box.addView(full(Ui.outlined(this, "Open setup guide").apply {
             setOnClickListener {
@@ -2485,7 +2491,12 @@ class MainActivity : AppCompatActivity() {
      * readable on demand -- but not by default, on a screen someone else can
      * see. (It used to be shown in plain text whenever the dialog opened.)
      */
-    private fun showNetworkSettings() {
+    /** Which part of the network settings a dialog shows. [BOTH] is what the fix
+     *  cards and the setup guide open; the focused ones are reached from Home
+     *  ("Type the key") and More. */
+    private enum class NetPart { BOTH, KEY, RADIO }
+
+    private fun showNetworkSettings(part: NetPart = NetPart.BOTH) {
         executor.execute {
             val config = try {
                 JSONObject(callPython("get_radio_config") ?: "{}")
@@ -2499,18 +2510,20 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Network settings are unavailable until the " +
                         "bridge is running", Toast.LENGTH_LONG).show()
                 } else {
-                    buildNetworkDialog(config, current)
+                    buildNetworkDialog(config, current, part)
                 }
             }
         }
     }
 
-    private fun buildNetworkDialog(config: JSONObject, currentPassphrase: String) {
+    private fun buildNetworkDialog(config: JSONObject, currentPassphrase: String,
+                                   part: NetPart = NetPart.BOTH) {
+        val showKey = part != NetPart.RADIO
+        val showRadio = part != NetPart.KEY
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), 0)
         }
-        layout.addView(fieldHeading("Passphrase", top = 0))
         val passBox = com.google.android.material.textfield.TextInputLayout(this).apply {
             endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_PASSWORD_TOGGLE
         }
@@ -2526,22 +2539,26 @@ class MainActivity : AppCompatActivity() {
             setText(currentPassphrase)
         }
         passBox.addView(passField)
-        layout.addView(passBox)
         val passNote = TextView(this).apply {
             text = "Tap the eye to show it. A new passphrase starts a new network: " +
                 "every phone needs the same one."
             textSize = 12f
             setTextColor(COLOR_IDLE)
         }
-        layout.addView(passNote)
         // Next to the field rather than a third dialog button: three buttons
         // stack on a phone and the third falls off the bottom.
         val newPassButton = Ui.textButton(this, "New passphrase")
-        layout.addView(newPassButton)
+        if (showKey) {
+            layout.addView(fieldHeading(if (part == NetPart.KEY) "Team key" else "Passphrase", top = 0))
+            layout.addView(passBox)
+            layout.addView(passNote)
+            layout.addView(newPassButton)
+        }
 
-        val readRadio = addRadioFields(layout, config)
+        val readRadio: () -> Triple<String, String, String>? =
+            if (showRadio) addRadioFields(layout, config) else { { null } }
 
-        if (RadioLink.isMeshtastic(this)) {
+        if (showRadio && RadioLink.isMeshtastic(this)) {
             layout.addView(Ui.outlined(this, "Meshtastic board settings…").apply {
                 setOnClickListener {
                     MeshBoardDialog(
@@ -2553,15 +2570,25 @@ class MainActivity : AppCompatActivity() {
             })
         }
         layout.addView(TextView(this).apply {
-            text = "Every phone must match all of these: compare the Network key line " +
-                "on the Home tab. The frequency must be legal where you are."
+            text = when (part) {
+                NetPart.KEY -> "Every phone on the team needs the same key. Show the QR to " +
+                    "another phone, or tell them the words."
+                NetPart.RADIO -> "Every phone must match these: compare the Network key " +
+                    "line on the Home tab. The frequency must be legal where you are."
+                NetPart.BOTH -> "Every phone must match all of these: compare the Network " +
+                    "key line on the Home tab. The frequency must be legal where you are."
+            }
             textSize = 12f
             setTextColor(COLOR_IDLE)
             setPadding(0, dp(12), 0, 0)
         })
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Network settings")
+            .setTitle(when (part) {
+                NetPart.KEY -> "Team key"
+                NetPart.RADIO -> "Radio settings"
+                NetPart.BOTH -> "Network settings"
+            })
             .setView(ScrollView(this).apply { addView(layout) })
             .setPositiveButton("Apply", null)     // wired below so it can stay open
             .setNegativeButton("Cancel", null)
@@ -2587,6 +2614,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!showKey) {
+                    dialog.dismiss()
+                    readRadio()?.let { (preset, freq, power) -> applyRadio(preset, freq, power) }
+                    return@setOnClickListener
+                }
                 val entered = passField.text.toString().trim()
                 if (entered.isEmpty()) {
                     // An empty passphrase derives a valid key every install
