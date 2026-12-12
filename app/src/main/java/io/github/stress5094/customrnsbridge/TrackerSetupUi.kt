@@ -127,6 +127,10 @@ class TrackerSetupUi(private val act: MainActivity) {
     private lateinit var bar: LinearProgressIndicator
     private lateinit var roleTrackerButton: com.google.android.material.button.MaterialButton
     private lateinit var roleRadioButton: com.google.android.material.button.MaterialButton
+    private lateinit var roleBox: LinearLayout
+    private lateinit var emptyBox: LinearLayout
+    private lateinit var logScroll: ScrollView
+    private lateinit var logToggleButton: android.widget.Button
     // The name box in the tracker dialog starts from the last name used (or a
     // fresh random "word-trkr"), so a tracker made without anyone touching the
     // name still gets a distinct one. The callsign follows the name until the
@@ -319,6 +323,26 @@ class TrackerSetupUi(private val act: MainActivity) {
             setPadding(0, dp(4), 0, dp(12))
         })
 
+        // With nothing plugged in, the only thing to do is plug a board in, so
+        // say that and show nothing else. The role buttons appear once there
+        // is a board for them to act on.
+        emptyBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(0), dp(8), dp(0), dp(8))
+        }
+        emptyBox.addView(TextView(act).apply {
+            text = "Plug in a board"
+            Ui.heading(this)
+        })
+        emptyBox.addView(TextView(act).apply {
+            text = "Connect a tracker or radio board to this phone with a USB cable. " +
+                "Then you can set it up here. Nothing is changed until you pick " +
+                "an action."
+            Ui.style(this, Ui.Type.BODY_MEDIUM, Ui.onSurfaceVariant(act))
+            setPadding(0, dp(4), 0, 0)
+        })
+        box.addView(emptyBox)
+
         deviceLine = TextView(act).apply {
             Ui.style(this, Ui.Type.BODY_MEDIUM)
         }
@@ -338,16 +362,17 @@ class TrackerSetupUi(private val act: MainActivity) {
         }
         box.addView(statusLine)
 
+        roleBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         // -- Role -----------------------------------------------------------
         // One firmware image, two jobs. The board's boot mode picks the job:
         // a tracker boots standalone (relay, beacons and GPS run), a phone's
         // radio boots host-controlled (they stay off). See tracker_provision.
-        box.addView(TextView(act).apply {
+        roleBox.addView(TextView(act).apply {
             text = "Use this board as"
             Ui.heading(this)
             setPadding(0, dp(12), 0, dp(4))
         })
-        box.addView(TextView(act).apply {
+        roleBox.addView(TextView(act).apply {
             text = "A tracker runs on its own and sends its position. A phone " +
                 "radio is driven by a phone and does nothing by itself. The " +
                 "board restarts to switch."
@@ -358,29 +383,37 @@ class TrackerSetupUi(private val act: MainActivity) {
             setOnClickListener { confirmAndSetRole(ROLE_TRACKER) }
             isEnabled = false
         }
-        box.addView(roleTrackerButton)
+        roleBox.addView(roleTrackerButton)
         roleRadioButton = Ui.tonal(act, "Make it a phone radio").apply {
             setOnClickListener { confirmAndSetRole(ROLE_RADIO) }
             isEnabled = false
         }
-        box.addView(roleRadioButton)
+        roleBox.addView(roleRadioButton)
+        box.addView(roleBox)
 
-        box.addView(TextView(act).apply {
-            text = "Log"
-            Ui.heading(this)
-            setPadding(0, dp(10), 0, dp(4))
-        })
+        // The log is for when something goes wrong, so it starts folded. A run
+        // that is under way opens it (renderRun), so progress is still seen.
+        logToggleButton = Ui.outlined(act, "Show log").apply {
+            setOnClickListener {
+                val show = logScroll.visibility != View.VISIBLE
+                logScroll.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "Hide log" else "Show log"
+            }
+        }
+        box.addView(logToggleButton)
         logView = TextView(act).apply {
             Ui.style(this, Ui.Type.BODY_SMALL, Ui.onSurfaceVariant(act))
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 11f
             setTextIsSelectable(true)
         }
-        box.addView(ScrollView(act).apply {
+        logScroll = ScrollView(act).apply {
             addView(logView)
+            visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
-        })
+        }
+        box.addView(logScroll)
         // Not refresh() here: pageVisible(true) does it on the first tap.
         // Only a run that is already going (this page rebuilt mid-flash) is
         // drawn now.
@@ -413,6 +446,10 @@ class TrackerSetupUi(private val act: MainActivity) {
         if (!Run.indeterminate) bar.progress = Run.progress
         val keepOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (flashBusy) act.window.addFlags(keepOn) else act.window.clearFlags(keepOn)
+        if (flashBusy && logScroll.visibility != View.VISIBLE) {
+            logScroll.visibility = View.VISIBLE
+            logToggleButton.text = "Hide log"
+        }
         refresh()
     }
 
@@ -495,6 +532,10 @@ class TrackerSetupUi(private val act: MainActivity) {
 
     private fun refresh() {
         val devs = boards()
+        emptyBox.visibility = if (devs.isEmpty()) View.VISIBLE else View.GONE
+        deviceLine.visibility = if (devs.isEmpty()) View.GONE else View.VISIBLE
+        roleBox.visibility = if (devs.isEmpty()) View.GONE else View.VISIBLE
+        statusLine.visibility = if (statusLine.text.toString() == "idle") View.GONE else View.VISIBLE
         deviceLine.text = when {
             devs.isEmpty() -> "No board attached."
             else -> "Board: ${Ui.usbName(devs[0].productName, devs[0].deviceName)}" +
