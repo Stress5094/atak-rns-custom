@@ -276,7 +276,7 @@ object SettingsSearch {
 
         // -- Advanced -------------------------------------------------------
         Hit(
-            "advanced.setup_guide", "Setup guide", "Advanced → Setup",
+            "advanced.setup_guide", "Setup guide", "More → Radio and team",
             "Permissions, the radio link and ATAK in one place.",
             "setup guide onboarding permissions radio atak", ACTION_SETUP_GUIDE,
         ),
@@ -287,7 +287,7 @@ object SettingsSearch {
             "adv_advanced_features",
         ),
         Hit(
-            "advanced.status_details", "Detailed status", "Advanced → Setup",
+            "advanced.status_details", "Detailed status", "More → Expert mode → Display",
             "Show the full radio and channel lines on Status.",
             "detailed status diagnostics radio channel lines verbose",
             ACTION_GOTO, "adv_status_details",
@@ -304,29 +304,29 @@ object SettingsSearch {
             "adv_advanced_features",
         ),
         Hit(
-            "advanced.auto_erase", "Auto-erase", "Advanced → Auto-erase",
+            "advanced.auto_erase", "Auto-erase", "More → Privacy",
             "Erase every setting and key after a time, or after silence.",
             "auto erase wipe security deadman silence timer lost phone",
             ACTION_GOTO, "adv_auto_erase",
         ),
         Hit(
-            "advanced.link_override", "Force a link", "Advanced → Link",
+            "advanced.link_override", "Force a link", "More → Expert mode → Link",
             "Suspend automatic failover and use LoRa, FM or WiFi.",
             "force link override failover lora fm wifi auto", ACTION_GOTO, "adv_link",
         ),
         Hit(
-            "advanced.log", "Log recording", "Advanced → Log",
+            "advanced.log", "Log recording", "More → Expert mode → Log",
             "Start, stop or export the bridge log.",
             "log recording export file diagnostics save", ACTION_GOTO, "adv_log",
         ),
         Hit(
-            "advanced.diagnostics", "Survey and range test", "Advanced → Link diagnostics",
+            "advanced.diagnostics", "Survey and range test", "More → Expert mode → Link diagnostics",
             "Run coverage and distance checks over the live mesh.",
             "survey range test diagnostics distance coverage", ACTION_GOTO,
             "adv_diagnostics",
         ),
         Hit(
-            "advanced.bridge", "Restart bridge", "Advanced → Bridge",
+            "advanced.bridge", "Restart bridge", "More → Expert mode → Bridge",
             "Stop the radio, ATAK connection and mesh, then start again.",
             "restart bridge reboot reload", ACTION_GOTO, "adv_bridge",
         ),

@@ -489,8 +489,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun goToSearchTarget(key: String) {
         val advancedOnly = setOf(
-            "adv_status_details", 
-            "adv_auto_erase", "adv_link"
+            "adv_status_details", "adv_link", "adv_log", "adv_diagnostics", "adv_bridge"
         )
         if (key in advancedOnly && !RadioLink.advancedEnabled(this)) {
             showTab(1)
@@ -1920,93 +1919,12 @@ class MainActivity : AppCompatActivity() {
         box.addView(full(Ui.outlined(this, "Put the radio to sleep").apply {
             setOnClickListener { flashUi.sleepFromMore() }
         }))
-        box.addView(TextView(this).apply {
-            text = "The log, and bench diagnostics for setting up and troubleshooting " +
-                    "hardware -- not needed for normal field use."
-            textSize = 12f
-            setTextColor(COLOR_IDLE)
-            setPadding(0, 0, 0, dp(4))
-        })
 
-        // Advanced features (operator, 2026-11-10): one switch that hides the
-        // settings a normal user never needs -- the link force buttons below,
-        // and in Radio link the WiFi mesh, custom FM, the no-PTT cable and
-        // receive-only test mode. It only hides them; values already set stay.
-        box.addView(sectionLabel("Expert mode"))
-        box.addView(sectionCaption("One switch for everything a normal user never needs: the Share and " +
-            "Tracker tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
-        // The Tracker tab is an extra destination, so it is shown only while
-        // this switch is on. Rebuilt at
-        // runtime because the tab bar already exists by the time either is
-        // tapped.
-        fun renderFlashTab() {
-            if (!::nav.isInitialized) return
-            val on = RadioLink.advancedEnabled(this@MainActivity) &&
-                TrackerSetupUi.enabled(this@MainActivity)
-            nav.menu.findItem(5).isVisible = on
-            // Share follows the same switch, but is not gated by the
-            // tracker-flashing toggle.
-            val shareOn = RadioLink.shareTabEnabled(this@MainActivity)
-            nav.menu.findItem(4).isVisible = shareOn
-            // Turning it off while standing on the tab would otherwise leave
-            // the page showing with no way back to it.
-            if (!on && currentTab == 5) showTab(1)
-            if (!shareOn && currentTab == 4) showTab(1)
-        }
-        val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = "Expert mode"
-            isChecked = RadioLink.advancedEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                RadioLink.setAdvancedEnabled(this@MainActivity, on)
-                advancedBox.visibility = if (on) View.VISIBLE else View.GONE
-                renderFlashTab()
-            }
-        }
-        box.addView(rememberSearchTarget("adv_advanced_features", 1, advancedSwitch))
-        advancedBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = if (RadioLink.advancedEnabled(this@MainActivity)) View.VISIBLE else View.GONE
-        }
-        // The same guide a new install sees. Kept here rather than on Status:
-        // it is a setup/troubleshooting action, and an operator who skipped it
-        // can find it again without reinstalling.
-        advancedBox.addView(sectionLabel("Setup"))
-        advancedBox.addView(sectionCaption("Permissions, radio link and ATAK in one place"))
-        advancedBox.addView(rememberSearchTarget("adv_setup_guide", 1,
-            Ui.outlined(this, "Open setup guide").apply {
-                setOnClickListener {
-                    startActivity(
-                        Intent(this@MainActivity, OnboardingActivity::class.java)
-                            .putExtra(OnboardingActivity.EXTRA_MANUAL, true)
-                    )
-                }
-            }))
-        val statusDetailsSwitch =
-            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                text = "Show detailed status on the Home tab"
-                isChecked = RadioLink.statusDetails(this@MainActivity)
-                setOnCheckedChangeListener { _, on ->
-                    RadioLink.setStatusDetails(this@MainActivity, on)
-                }
-            }
-        advancedBox.addView(rememberSearchTarget("adv_status_details", 1, statusDetailsSwitch))
-        advancedBox.addView(TextView(this).apply {
-            text = "The Share tab (Expert mode) sends radio settings to the team over WiFi, or " +
-                "from a settings server: LoRa preset, frequency and power, FM " +
-                "settings, the coverage model, and optionally the passphrase. " +
-                "One phone hosts; each phone approves a change with its own PIN " +
-                "(or trusts the host), and everyone switches at the same moment. " +
-                "Nothing is sent over the radio. Share settings and Scan QR on the " +
-                "Home tab work without it."
-            textSize = 12f
-            setTextColor(COLOR_IDLE)
-            setPadding(0, 0, 0, dp(8))
-        })
         // Auto-erase (security): wipe every setting and key on a timer, for a
         // phone that may be lost or captured.
-        advancedBox.addView(rememberSearchTarget("adv_auto_erase", 1,
-            sectionLabel("Auto-erase")))
-        advancedBox.addView(sectionCaption("Erases every setting and key on this phone after the " +
+        box.addView(rememberSearchTarget("adv_auto_erase", 1,
+            sectionLabel("Privacy")))
+        box.addView(sectionCaption("Erases every setting and key on this phone after the " +
             "chosen time, or after that long with no peer heard. For a phone that may be lost."))
         var wipeLoading = true
         var deadmanS = 0
@@ -2049,10 +1967,10 @@ class MainActivity : AppCompatActivity() {
                 saveWipe()
             }
         }
-        advancedBox.addView(deadmanSwitch)
-        advancedBox.addView(deadmanDuration)
-        advancedBox.addView(silenceSwitch)
-        advancedBox.addView(silenceDuration)
+        box.addView(deadmanSwitch)
+        box.addView(deadmanDuration)
+        box.addView(silenceSwitch)
+        box.addView(silenceDuration)
         executor.execute {
             val policy = callPython("get_wipe_policy")?.let { JSONObject(it) }
             handler.post {
@@ -2066,6 +1984,67 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Advanced features (operator, 2026-11-10): one switch that hides the
+        // settings a normal user never needs -- the link force buttons below,
+        // and in Radio link the WiFi mesh, custom FM, the no-PTT cable and
+        // receive-only test mode. It only hides them; values already set stay.
+        box.addView(sectionLabel("Expert mode"))
+        box.addView(sectionCaption("One switch for everything a normal user never needs: the Share and " +
+            "Tracker tabs, link forcing, status detail, WiFi mesh and FM tone settings"))
+        // The Tracker tab is an extra destination, so it is shown only while
+        // this switch is on. Rebuilt at
+        // runtime because the tab bar already exists by the time either is
+        // tapped.
+        fun renderFlashTab() {
+            if (!::nav.isInitialized) return
+            val on = RadioLink.advancedEnabled(this@MainActivity) &&
+                TrackerSetupUi.enabled(this@MainActivity)
+            nav.menu.findItem(5).isVisible = on
+            // Share follows the same switch, but is not gated by the
+            // tracker-flashing toggle.
+            val shareOn = RadioLink.shareTabEnabled(this@MainActivity)
+            nav.menu.findItem(4).isVisible = shareOn
+            // Turning it off while standing on the tab would otherwise leave
+            // the page showing with no way back to it.
+            if (!on && currentTab == 5) showTab(1)
+            if (!shareOn && currentTab == 4) showTab(1)
+        }
+        val advancedSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "Expert mode"
+            isChecked = RadioLink.advancedEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                RadioLink.setAdvancedEnabled(this@MainActivity, on)
+                advancedBox.visibility = if (on) View.VISIBLE else View.GONE
+                renderFlashTab()
+            }
+        }
+        box.addView(rememberSearchTarget("adv_advanced_features", 1, advancedSwitch))
+        advancedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (RadioLink.advancedEnabled(this@MainActivity)) View.VISIBLE else View.GONE
+        }
+        advancedBox.addView(sectionLabel("Display"))
+        val statusDetailsSwitch =
+            com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                text = "Show detailed status on the Home tab"
+                isChecked = RadioLink.statusDetails(this@MainActivity)
+                setOnCheckedChangeListener { _, on ->
+                    RadioLink.setStatusDetails(this@MainActivity, on)
+                }
+            }
+        advancedBox.addView(rememberSearchTarget("adv_status_details", 1, statusDetailsSwitch))
+        advancedBox.addView(TextView(this).apply {
+            text = "The Share tab (Expert mode) sends radio settings to the team over WiFi, or " +
+                "from a settings server: LoRa preset, frequency and power, FM " +
+                "settings, the coverage model, and optionally the passphrase. " +
+                "One phone hosts; each phone approves a change with its own PIN " +
+                "(or trusts the host), and everyone switches at the same moment. " +
+                "Nothing is sent over the radio. Share settings and Scan QR on the " +
+                "Home tab work without it."
+            textSize = 12f
+            setTextColor(COLOR_IDLE)
+            setPadding(0, 0, 0, dp(8))
+        })
         advancedBox.addView(TextView(this).apply {
             text = "Link"
             textSize = 13f
@@ -2116,8 +2095,8 @@ class MainActivity : AppCompatActivity() {
 
         // The log moved here from Status (operator, 2026-10-22): it is for
         // troubleshooting, and it records from start-up whatever this says.
-        box.addView(sectionLabel("Log"))
-        box.addView(sectionCaption("Everything the bridge reports, to a file you can export"))
+        advancedBox.addView(sectionLabel("Log"))
+        advancedBox.addView(sectionCaption("Everything the bridge reports, to a file you can export"))
         logToggle = Ui.outlined(this, "Start log").apply {
             setOnClickListener {
                 if (LogRecorder.isRecording()) {
@@ -2134,7 +2113,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        box.addView(rememberSearchTarget("adv_log", 1,
+        advancedBox.addView(rememberSearchTarget("adv_log", 1,
             row(logToggle, Ui.outlined(this, "Export").apply {
                 setOnClickListener { exportLog() }
             })))
@@ -2144,17 +2123,17 @@ class MainActivity : AppCompatActivity() {
             setTextColor(COLOR_IDLE)
             setPadding(0, dp(6), 0, 0)
         }
-        box.addView(logLine)
+        advancedBox.addView(logLine)
 
-        box.addView(sectionLabel("Link diagnostics"))
-        box.addView(sectionCaption("Coverage and distance checks over the live mesh"))
+        advancedBox.addView(sectionLabel("Link diagnostics"))
+        advancedBox.addView(sectionCaption("Coverage and distance checks over the live mesh"))
         surveyButton = Ui.tonal(this, "Survey").apply {
             setOnClickListener { toggleSurvey() }
         }
         rangeButton = Ui.tonal(this, "Range test").apply {
             setOnClickListener { toggleRangeTest() }
         }
-        box.addView(rememberSearchTarget("adv_diagnostics", 1, row(surveyButton, rangeButton)))
+        advancedBox.addView(rememberSearchTarget("adv_diagnostics", 1, row(surveyButton, rangeButton)))
         // No separate Export button (2026-11-10): stopping a range test saves
         // the CSV to Downloads by itself. The CSV is app-private, and the
         // walking phone -- the one whose own GPS makes its distances the
@@ -2165,14 +2144,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, 0)
             visibility = View.GONE
         }
-        box.addView(rangeLine)
+        advancedBox.addView(rangeLine)
         surveyLine = TextView(this).apply {
             textSize = 13f
             setTextColor(COLOR_IDLE)
             setPadding(0, dp(4), 0, 0)
             visibility = View.GONE
         }
-        box.addView(surveyLine)
+        advancedBox.addView(surveyLine)
 
         // THE FM BENCH BUTTONS LIVED HERE until 2026-10-01: a codec2
         // self-test, FM TX/RX tests, an FM chat screen, and a "beacon burst"
@@ -2201,13 +2180,13 @@ class MainActivity : AppCompatActivity() {
         audioBench.addView(full(Ui.outlined(this, "Test tone (10 s)").apply {
             setOnClickListener { runTestTone() }
         }))
-        box.addView(audioBench)
+        advancedBox.addView(audioBench)
 
         // Moved from the Status tab (2026-11-10). Rarely needed by hand: the
         // app offers a restart itself whenever a change needs one.
-        box.addView(sectionLabel("Bridge"))
-        box.addView(sectionCaption("Stops the radio, ATAK connection and mesh, then starts again"))
-        box.addView(rememberSearchTarget("adv_bridge", 1,
+        advancedBox.addView(sectionLabel("Bridge"))
+        advancedBox.addView(sectionCaption("Stops the radio, ATAK connection and mesh, then starts again"))
+        advancedBox.addView(rememberSearchTarget("adv_bridge", 1,
             Ui.danger(this, "Restart bridge").apply {
                 setOnClickListener { confirmRestart() }
             }))
