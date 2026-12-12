@@ -112,15 +112,27 @@ class BluetoothSetup(
         return true
     }
 
-    fun start() {
+    /**
+     * [afterRestart]: this run was started automatically right after the app
+     * restarted itself (the re-pair flow), rather than from a tap with the
+     * app already warm. A cold process start can still be claiming the USB
+     * port or waiting on a permission prompt when this begins, so the first
+     * command needs longer than the ordinary "app already running" case
+     * before giving up (review finding 2).
+     */
+    fun start(afterRestart: Boolean = false) {
         if (permissionMissing()) return
         manualPairing = false
         title = "Switch to Bluetooth"
         showProgress()
         val onCable = RnodeId.onUsbCable(activity)
+        // This step is going to forget every phone the radio was ever paired
+        // with (review finding 8) -- said up front, before anything
+        // irreversible actually happens below, while Cancel is still live.
         say((if (onCable != null) "Radio on the USB cable: Node ID $onCable\n\n" else "") +
-            "Turning on the radio's Bluetooth…")
-        executor.execute { radioSteps() }
+            "Turning on the radio's Bluetooth…\n\nThis also forgets any other " +
+            "phone the radio was paired with.")
+        executor.execute { radioSteps(if (afterRestart) RESTART_BRIDGE_WAIT_MS else BRIDGE_WAIT_MS) }
     }
 
     /**
@@ -155,10 +167,14 @@ class BluetoothSetup(
             bond(device, name, "")
             return
         }
-        say("Putting the radio into pairing mode…")
+        // Said up front, before anything irreversible happens -- see start()
+        // (review finding 8).
+        say("Waiting for the radio link…\n\nThis also forgets any other phone " +
+            "the radio was paired with.")
+        // Cleared in cleanup() -- see radioSteps() (review finding 6).
+        UsbSerialBridgeService.pairingInProgress = true
         executor.execute {
-            PythonRnsService.call("enable_rnode_bluetooth", "pair")
-            val pin = PythonRnsService.call("get_bt_pairing_pin").orEmpty()
+            val pin = enterPairingModeOverCable(BRIDGE_WAIT_MS) ?: return@execute
             handler.post { if (!cancelled) bond(device, name, pin) }
         }
     }
@@ -187,8 +203,8 @@ class BluetoothSetup(
      * Meshtastic board, an unknown mode) is not. This is what makes the
      * first-run guide's pairing step work when it starts the bridge itself.
      */
-    private fun enableRadioBluetooth(): String {
-        val deadline = System.currentTimeMillis() + BRIDGE_WAIT_MS
+    private fun enableRadioBluetooth(waitMs: Long): String {
+        val deadline = System.currentTimeMillis() + waitMs
         var last = ""
         while (!cancelled && System.currentTimeMillis() < deadline) {
             last = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
@@ -202,23 +218,52 @@ class BluetoothSetup(
         return last
     }
 
-    /** Background thread: the two commands over the cable. */
-    private fun radioSteps() {
-        say("Waiting for the radio link…")
-        val on = enableRadioBluetooth()
-        if (cancelled) return
+    /**
+     * Over the cable: switch the radio's Bluetooth on, then put it into
+     * pairing mode, returning the pairing PIN it reports (or "" if none
+     * came back). On failure, shows the dialog via [fail] and returns null --
+     * callers must check for that rather than proceeding.
+     *
+     * Always sends "on" before "pair": the pairing-mode command also tells
+     * the radio to forget every phone it was paired with (so a stale pairing
+     * on OUR side cannot block the new one), and that forget step is a no-op
+     * on firmware whose Bluetooth is currently off -- it needs the radio
+     * stack actually running first (review finding 3).
+     *
+     * Does NOT itself manage [UsbSerialBridgeService.pairingInProgress] --
+     * the radio has to stay reachable and discoverable through the scan and
+     * bond that follow this call returning, not just through this one call,
+     * so the caller sets the flag before calling this and clears it only
+     * once the whole run ends (review finding 6: clearing it here, right
+     * after the PIN comes back but before scanning and bonding even start,
+     * left exactly that window unprotected -- the one that matters most).
+     */
+    private fun enterPairingModeOverCable(waitMs: Long): String? {
+        val on = enableRadioBluetooth(waitMs)
+        if (cancelled) return null
         if (!on.startsWith("Bluetooth switched on")) {
             fail(on.ifEmpty { "The bridge is not running, so the radio cannot be reached." } +
                 "\n\nThis needs the radio on the USB cable and showing as connected.")
-            return
+            return null
         }
-        // Give the radio a moment to bring its Bluetooth up before asking it
-        // to pair; a pairing request on a radio still starting is ignored.
+        // Give the radio a moment to bring its Bluetooth up before asking
+        // it to pair; a pairing request on a radio still starting is
+        // ignored.
         Thread.sleep(1500)
-        if (cancelled) return
+        if (cancelled) return null
         say("Putting the radio into pairing mode…")
         PythonRnsService.call("enable_rnode_bluetooth", "pair")
-        val pin = PythonRnsService.call("get_bt_pairing_pin").orEmpty()
+        return PythonRnsService.call("get_bt_pairing_pin").orEmpty()
+    }
+
+    /** Background thread: the two commands over the cable. */
+    private fun radioSteps(waitMs: Long) {
+        say("Waiting for the radio link…")
+        // Set here, cleared in cleanup() -- covers the pairing-mode command
+        // AND the scan/bond that follow, the whole window the radio must
+        // stay reachable (review finding 6).
+        UsbSerialBridgeService.pairingInProgress = true
+        val pin = enterPairingModeOverCable(waitMs) ?: return
         if (cancelled) return
         handler.post { scan(pin) }
     }
@@ -492,6 +537,11 @@ class BluetoothSetup(
         bondReceiver = null
         pinReceiver = null
         executor.shutdown()
+        // Whatever set this (radioSteps/pairPicked, over the cable) is done
+        // now, success or not -- finish(), fail() and cancel() all funnel
+        // through here, so this is the one place that reliably ends the
+        // window (review finding 6). Harmless to clear when it was never set.
+        UsbSerialBridgeService.pairingInProgress = false
     }
 
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
@@ -506,5 +556,12 @@ class BluetoothSetup(
         // first command is cheaper and less error-prone than making every
         // caller know when the bridge is ready.
         private const val BRIDGE_WAIT_MS = 12_000L
+        // The re-pair flow (MainActivity.startRepair) begins right after the
+        // whole app process was killed and restarted: besides Python and the
+        // USB port coming up, a USB permission prompt may still be pending
+        // from before the restart. 12 s was measured against an already-warm
+        // app and is too tight here (review finding 2); this is a deliberate
+        // guess at "generous enough for a cold start", not a measurement.
+        private const val RESTART_BRIDGE_WAIT_MS = 30_000L
     }
 }

@@ -532,7 +532,12 @@ class TrackerSetupUi(private val act: MainActivity) {
 
     private fun refresh() {
         val devs = boards()
-        emptyBox.visibility = if (devs.isEmpty()) View.VISIBLE else View.GONE
+        // A role switch or flash reboots the board, which can vanish from the
+        // USB bus for a few seconds on its own. Showing "Plug in a board"
+        // right then invites exactly the wrong move -- touching the cable
+        // mid-operation (review finding 9) -- so it's suppressed while one is
+        // running; the progress bar and log already say what is happening.
+        emptyBox.visibility = if (devs.isEmpty() && !busy) View.VISIBLE else View.GONE
         deviceLine.visibility = if (devs.isEmpty()) View.GONE else View.VISIBLE
         roleBox.visibility = if (devs.isEmpty()) View.GONE else View.VISIBLE
         statusLine.visibility = if (statusLine.text.toString() == "idle") View.GONE else View.VISIBLE

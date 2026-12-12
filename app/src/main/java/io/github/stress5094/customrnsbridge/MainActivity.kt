@@ -2408,12 +2408,23 @@ class MainActivity : AppCompatActivity() {
         }
         if (repairAsked || !RadioLink.isBluetooth(this) || RadioLink.isMeshtastic(this)) return
         val addr = RadioLink.bleAddress(this) ?: return
-        val dev = try {
-            (getSystemService(BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager)
-                .adapter?.getRemoteDevice(addr)
+        val adapter = try {
+            (getSystemService(BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter
         } catch (e: Exception) { null } ?: return
+        // Android reports every device as BOND_NONE while the adapter itself
+        // is off, indistinguishable here from "really unpaired" -- do not
+        // offer to re-pair a radio just because this PHONE's own Bluetooth
+        // happens to be off right now (review finding 1).
+        if (!adapter.isEnabled) return
+        val dev = try { adapter.getRemoteDevice(addr) } catch (e: Exception) { null } ?: return
         if (dev.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) return
         val onCable = RnodeId.onUsbCable(this) ?: return
+        // Two boards on one bench is the normal case (RnodeId's kdoc): the
+        // board on the cable right now might not be the one this phone is
+        // missing a pairing for. Only offer to re-pair when the firmware's
+        // own advertised id for the saved radio matches the cabled board's.
+        val expectedId = RnodeId.fromBleName(RadioLink.bleName(this))
+        if (expectedId != null && expectedId != onCable) return
         repairAsked = true
         MaterialAlertDialogBuilder(this)
             .setTitle("Re-pair the radio?")
@@ -2441,7 +2452,7 @@ class MainActivity : AppCompatActivity() {
             RadioLink.setBleDevice(this, address, name)
             RadioLink.setRadioFirmware(this, RadioLink.RADIO_RNODE)
             confirmRestart()
-        }.start()
+        }.start(afterRestart = true)
     }
 
     private fun restartApp() {

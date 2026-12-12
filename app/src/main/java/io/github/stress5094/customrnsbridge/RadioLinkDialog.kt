@@ -1453,6 +1453,14 @@ class RadioLinkDialog(
         val changed = transport != RadioLink.transport(activity) ||
                 chosenAddress != RadioLink.bleAddress(activity) ||
                 (fmBackup && transport != RadioLink.TRANSPORT_FM) != RadioLink.fmBackupEnabled(activity) ||
+                // Only takes effect through UsbSerialBridgeService's own
+                // Python-reconnect hook, so a plain save() with no restart
+                // left it stuck until some unrelated later restart happened
+                // to apply it (review finding 4c). Compared directly, not
+                // "as it would take effect" like the toggles below: an extra
+                // restart when it would not have mattered is harmless, unlike
+                // the silent no-op this replaces.
+                btOffOnCable != RadioLink.btOffOnCable(activity) ||
                 wifiEnabled != RadioLink.wifiEnabled(activity) ||
                 // Compared as it would take effect (not on FM), the same trap
                 // the FM backup toggle documents above.
@@ -1517,21 +1525,68 @@ class RadioLinkDialog(
         // held off on the cable: it has to be switched back on now, over the
         // cable, because once it is unplugged nothing can reach it. Judged by
         // the saved setting, which is what the radio was last told.
+        //
+        // Only reachable at all when the OLD transport was USB: FM never
+        // opens a link to the radio (FmAudioBridgeService does not touch the
+        // USB serial port), so "on" would always answer "No link to the
+        // radio right now" from FM -- broadening this to also cover FM
+        // (review finding 4a, first attempt) made a save from FM to
+        // Bluetooth impossible rather than catching it up; FM gets a
+        // non-blocking warning instead, below.
+        //
+        // PythonRnsService.call() blocks -- it can wait on the Python
+        // interpreter, the radio's tx lock, or a 1 s serial write -- and must
+        // never run on the UI thread, which is the thread save() runs on
+        // (review finding 5). This is the only blocking call in save(), so it
+        // alone moves to a background thread; everything else below
+        // continues from its result, on the main thread, in finishSave(). The
+        // Save button is disabled for that wait so a second tap cannot start
+        // a second attempt and duplicate everything finishSave() does
+        // (review finding 5), and the dialog's continued existence is
+        // rechecked before touching it -- the screen can be gone by the time
+        // a background thread reports back (same class of bug as
+        // BluetoothSetup's own alive() check, see review finding 10 there).
+        val oldTransport = RadioLink.transport(activity)
         if (transport == RadioLink.TRANSPORT_BLE && !meshtastic &&
-            RadioLink.transport(activity) == RadioLink.TRANSPORT_USB &&
             RadioLink.btOffOnCable(activity)) {
-            val r = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
-            if (!r.startsWith("Bluetooth switched on")) {
+            if (oldTransport == RadioLink.TRANSPORT_USB) {
+                val saveButton = dialog?.getButton(AlertDialog.BUTTON_POSITIVE)
+                saveButton?.isEnabled = false
+                Thread {
+                    val r = PythonRnsService.call("enable_rnode_bluetooth", "on").orEmpty()
+                    Handler(Looper.getMainLooper()).post {
+                        if (dialog?.isShowing != true) return@post
+                        saveButton?.isEnabled = true
+                        if (r.startsWith("Bluetooth switched on")) {
+                            finishSave(changed, newWifiIfname, callsign, idMinutes)
+                        } else {
+                            Toast.makeText(
+                                activity,
+                                "Plug the radio into the cable and wait for it to show as " +
+                                    "connected first. Its Bluetooth is switched off while it " +
+                                    "is on the cable, and this has to switch it back on.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }.start()
+                return
+            } else if (oldTransport == RadioLink.TRANSPORT_FM) {
                 Toast.makeText(
                     activity,
-                    "Plug the radio into the cable and wait for it to show as " +
-                        "connected first. Its Bluetooth is switched off while it " +
-                        "is on the cable, and this has to switch it back on.",
+                    "The radio's Bluetooth may still be off from running FM-only. " +
+                        "If pairing can't find it, plug it into the cable and switch " +
+                        "its Bluetooth on first.",
                     Toast.LENGTH_LONG
                 ).show()
-                return
             }
         }
+        finishSave(changed, newWifiIfname, callsign, idMinutes)
+    }
+
+    private fun finishSave(
+        changed: Boolean, newWifiIfname: String, callsign: String, idMinutes: Int
+    ) {
         // Unticking the box on the cable gives the radio its Bluetooth back, so
         // the setting cannot be left stuck off with nothing in the app saying so.
         val wasHeldOff = RadioLink.btOffOnCable(activity)

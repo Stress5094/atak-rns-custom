@@ -39,6 +39,14 @@ object RnodeId {
         return "%02X%02X".format(h[14].toInt() and 0xFF, h[15].toInt() and 0xFF)
     }
 
+    /** "RNode D9F1" -> "D9F1", or null when [name] is not that shape. */
+    fun fromBleName(name: String?): String? {
+        val n = name?.trim() ?: return null
+        if (!n.startsWith("RNode ")) return null
+        val id = n.removePrefix("RNode ").trim()
+        return if (id.length == 4 && id.all { it.isDigit() || it in 'A'..'F' }) id else null
+    }
+
     /** The id of the RNode plugged into this phone, or null if unknown. */
     fun onUsbCable(context: Context): String? = try {
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager

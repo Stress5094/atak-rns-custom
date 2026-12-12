@@ -53,6 +53,16 @@ class UsbSerialBridgeService : RadioBridgeService() {
         @Volatile var awaitingPermissionFor: String? = null
             private set
 
+        /**
+         * Set by [BluetoothSetup] for as long as it is deliberately switching
+         * the radio's Bluetooth on and pairing it over this cable, so the
+         * "hold Bluetooth off while on the cable" retry loop below does not
+         * race it and switch Bluetooth back off mid-pairing (review finding
+         * 6). Both run in-process; this is the cheapest way for two unrelated
+         * classes to coordinate without one owning the other.
+         */
+        @Volatile var pairingInProgress = false
+
         /** True between prepareLink() and releaseLink(): read by
          * UsbAttachActivity to decide whether a radio attaching should start
          * the app or is already being looked after. */
@@ -171,6 +181,12 @@ class UsbSerialBridgeService : RadioBridgeService() {
                     // rather than the silent retry.
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                         Log.i(TAG, "USB device attached, looking for an RNode")
+                        // A newly attached board -- possibly a different one
+                        // than whatever this service already tried (or gave
+                        // up on) -- deserves its own fresh attempt rather
+                        // than inheriting the previous board's result for the
+                        // rest of this service's life (review finding 4b).
+                        btOffSent = false
                         // Without prompting first: the grant for an "always
                         // open" device may still be on its way (see
                         // PERMISSION_PROMPT_DELAY_MS).
@@ -218,9 +234,12 @@ class UsbSerialBridgeService : RadioBridgeService() {
         port.write(data, 1000)
     }
 
-    // Once per service instance, so a Python reconnect in the middle of a
-    // pairing cannot switch Bluetooth off under it.
-    private var btOffSent = false
+    // Not "once per service instance" any more (review finding 4b: that
+    // left it stuck after one slow attempt, or wrong after a different board
+    // was plugged in) -- read and written from the USB broadcast receiver,
+    // the accept-loop thread (onPythonConnected) and this retry thread, so
+    // @Volatile matters now in a way a same-thread-only flag would not.
+    @Volatile private var btOffSent = false
 
     /**
      * With "Turn the radio's Bluetooth off while it is on the cable" ticked, the
@@ -233,8 +252,24 @@ class UsbSerialBridgeService : RadioBridgeService() {
         if (btOffSent || !RadioLink.btOffOnCable(this) || RadioLink.isMeshtastic(this)) return
         btOffSent = true
         Thread {
-            val deadline = System.currentTimeMillis() + BT_OFF_WAIT_MS
+            var deadline = System.currentTimeMillis() + BT_OFF_WAIT_MS
             while (System.currentTimeMillis() < deadline) {
+                // A deliberate pairing is in progress (BluetoothSetup, over
+                // this same cable) -- do not fight it by switching the
+                // radio's Bluetooth back off mid-pairing (review finding 6).
+                // Wait it out, and push the deadline back by the same amount:
+                // it exists for the radio-not-ready case, and a pairing can
+                // legitimately run longer than BT_OFF_WAIT_MS on its own (it
+                // has its own, separate wait -- BluetoothSetup.BRIDGE_WAIT_MS
+                // or RESTART_BRIDGE_WAIT_MS), so time spent waiting it out
+                // must not be charged against this deadline, or a slow
+                // pairing leaves none of the budget left to actually try
+                // "off" once it is done.
+                if (pairingInProgress) {
+                    try { Thread.sleep(500) } catch (_: InterruptedException) { return@Thread }
+                    deadline += 500
+                    continue
+                }
                 val r = PythonRnsService.call("enable_rnode_bluetooth", "off").orEmpty()
                 if (r.startsWith("Bluetooth switched off")) {
                     Log.i(TAG, "Radio's Bluetooth switched off while on the cable")
@@ -248,6 +283,12 @@ class UsbSerialBridgeService : RadioBridgeService() {
                 }
                 try { Thread.sleep(1000) } catch (_: InterruptedException) { return@Thread }
             }
+            // Gave up only because the radio link was never ready in this
+            // window -- a slow USB permission prompt can eat the whole 40 s
+            // (review finding 4b) -- not because of a refusal. Let a LATER
+            // Python reconnect try again instead of blocking this for the
+            // rest of the service's life.
+            btOffSent = false
             Log.w(TAG, "Gave up switching the radio's Bluetooth off: no link to the radio")
         }.start()
     }

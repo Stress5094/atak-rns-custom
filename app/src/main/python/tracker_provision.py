@@ -339,8 +339,22 @@ def set_role(factory, role, log=None, sleep=time.sleep, clock=time.monotonic,
                  "I can confirm")
             return 1
         if saved != (role == ROLE_TRACKER):
-            emit("error: the board did not %s the boot setting"
-                 % ("save" if role == ROLE_TRACKER else "clear"))
+            # eeprom_conf_save() (firmware) only writes once the radio is
+            # actually online -- with send_radio=False the board starts its
+            # radio with whatever settings (if any) were already in its
+            # memory, and a board that was never configured (freq/bw/etc.
+            # still unset) never comes online, so this is exactly where that
+            # shows up: a clean readback, just not the saved-OK byte. Naming
+            # the likely cause beats a bare "did not save" here (review
+            # finding 7; first attempt put this hint on the wrong branch --
+            # `got is None` is a board that did not answer AT ALL, which this
+            # is not).
+            hint = (" This can happen when the board has never had its own "
+                    "radio settings -- try again with \"This phone's radio "
+                    "settings\" ticked."
+                    if role == ROLE_TRACKER and not send_radio else "")
+            emit("error: the board did not %s the boot setting.%s"
+                 % ("save" if role == ROLE_TRACKER else "clear", hint))
             return 1
         # A tracker should not advertise; a plain radio must be able to pair.
         t.write(_kiss(_CMD_BT_CTRL, b"\x00" if role == ROLE_TRACKER else b"\x01"))

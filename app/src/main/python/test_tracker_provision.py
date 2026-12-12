@@ -314,6 +314,25 @@ class SetRoleTests(unittest.TestCase):
         self.assertIsNone(b.bt)
         self.assertTrue(any("did not save" in m for m in log.lines))
 
+    def test_a_refused_save_with_no_radio_settings_sent_names_the_likely_cause(self):
+        # Same refusal as above, but with send_radio=False -- the shape a
+        # never-configured board actually fails in (review finding 7: the
+        # hint first landed on the "board did not answer at all" branch,
+        # which this is not; `got` is a real byte here, just not the OK one).
+        class Refusing(FakeBoard):
+            def _cmd(self, c, d):
+                if c == 0x53:
+                    return              # radio never came online: no save
+                FakeBoard._cmd(self, c, d)
+        b = Refusing()
+        log = Log()
+        rc = tp.make_tracker(OneBoardFactory(b), False, log,
+                             sleep=lambda s: None, clock=self._clock())
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(any("did not save" in m for m in log.lines))
+        self.assertTrue(any("This phone's radio settings" in m for m in log.lines),
+                        log.lines)
+
     def test_a_silent_board_is_not_reported_as_done(self):
         b = FakeBoard(answers=False)
         rc, log = self.run_role(b, "tracker")
