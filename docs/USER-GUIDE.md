@@ -289,6 +289,8 @@ Bench and field-test tools.
 
 <img src="images/advanced.png" width="300" alt="The More tab with advanced features shown: the three switches, and the start of the Auto-erase section. Link forcing, the log and the diagnostics are further down.">
 
+- **Privacy:** **Auto-erase** is always shown, with or without Expert mode.
+  See [below](#auto-erase).
 - **Advanced features:** **Show advanced features** reveals:
   - **Show the Share tab:** off by default. *Share settings* and *Scan QR* on the
     Home tab work either way. With the tab hidden, settings offers that
@@ -301,13 +303,14 @@ Bench and field-test tools.
     counts and the **Diagnostics** section (channel noise and the position
     policy counters).
     Warnings always show, including which way to turn the volume knob.
-  - **Auto-erase:** see [below](#auto-erase).
   - **Tracker flashing:** see [below](#tracker-flashing). Off by default, and
     only visible once *Show advanced features* is on.
   - **Link:** **Auto** lets the app choose. **Force LoRa / Force FM / Force
     WiFi** pins one link after you confirm. Health is still measured
     underneath, so going back to *Auto* resumes cleanly. A `*` marks the
     current choice. The buttons are greyed out while only one link is set up.
+  - **Log**, **Link diagnostics** (survey and range test), the **Audio bench**
+    and **Restart bridge**, which used to sit above the switch.
   - the advanced options in [Radio link](#3-connecting-the-radio).
 
 - **Log:**
@@ -454,10 +457,10 @@ prediction and hasn't been checked against measured range.
 Hidden unless *Show the Share tab* is on (Advanced → Advanced features).
 Settings sharing between phones. See [section 11](#11-sharing-settings-with-a-team).
 
-- **This phone as a host:** **Host settings for phones on this WiFi**.
+- **Send settings to nearby phones:** **Send settings to phones on this WiFi**.
 - **Receiving:**
-  - **Listen for hosts on this WiFi**
-  - **Servers and hosts:** add a server by address, or scan its code.
+  - **Accept settings from nearby phones**
+  - **Settings servers and phones:** add a server by address, or scan its code.
   - **Undo the last shared change**
 - **Security:** **PIN and trusted hosts** sets this phone's approval PIN and
   manages which hosts it trusts.
@@ -467,6 +470,11 @@ Settings sharing between phones. See [section 11](#11-sharing-settings-with-a-te
 ### Network settings
 
 Everything every phone on the network must match, in one dialog.
+
+**Type the key** on Home opens just the team key. On the More tab, **Team key**
+opens the key alone and **Radio settings** opens the preset, frequency and
+power alone. The fix cards and the setup guide open the combined dialog
+described here.
 
 <img src="images/network-settings.png" width="300" alt="The Network settings dialog: masked passphrase, New passphrase, LoRa preset, frequency and transmit power">
 
@@ -909,8 +917,8 @@ changes at once and nobody is left on the old settings
   what to include. *Scan QR* on the others. A QR code that includes the
   passphrase gives the network key to anyone who photographs it.
 - **Over Wi-Fi:**
-  1. Turn on the Share tab on each phone (see above). On the host: *Share → Host settings for phones on this WiFi*.
-  2. On the others: *Share → Listen for hosts on this WiFi*, then approve the
+  1. Turn on the Share tab on each phone (see above). On the host: *Share → Send settings to phones on this WiFi*.
+  2. On the others: *Share → Accept settings from nearby phones*, then approve the
      host.
   3. On the host: **Push settings**.
 - **Settings server:** `server/` runs the same host code on Linux, with an

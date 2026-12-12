@@ -249,17 +249,17 @@ object SettingsSearch {
             "passphrase network accept security allow", ACTION_PIN,
         ),
         Hit(
-            "share.servers", "Settings servers", "Share → Servers and hosts",
+            "share.servers", "Settings servers", "Share → Settings servers and phones",
             "Add a server by code or address, or remove one.",
             "server settings address code connect host remove", ACTION_SERVERS,
         ),
         Hit(
-            "share.host", "Host settings on this WiFi", "Share → This phone as a host",
+            "share.host", "Host settings on this WiFi", "Share → Send settings to nearby phones",
             "Send this phone's settings to the team.",
             "host hosting share push settings roster wifi hotspot", ACTION_HOST,
         ),
         Hit(
-            "share.push", "Push settings to phones", "Share → This phone as a host",
+            "share.push", "Push settings to phones", "Share → Send settings to nearby phones",
             "Send LoRa, FM, coverage and optionally the passphrase.",
             "push send share settings phones roster", ACTION_PUSH,
         ),

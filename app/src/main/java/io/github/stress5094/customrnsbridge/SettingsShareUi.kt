@@ -326,16 +326,16 @@ class SettingsShareUi(
         // Sharing by QR code in person is not repeated here: its two buttons,
         // Share settings and Scan QR, are on the Status tab.
 
-        box.addView(heading("This phone as a host"))
-        pageHostButton = button("Host settings for phones on this WiFi", Ui::tonal) { showHost() }
+        box.addView(heading("Send settings to nearby phones"))
+        pageHostButton = button("Send settings to phones on this WiFi", Ui::tonal) { showHost() }
             .also { box.addView(it) }
-        box.addView(note("Phones on the same WiFi that approve this phone can then be sent " +
-            "its settings. Each still needs its own PIN unless it trusts this phone."))
+        box.addView(note("Phones on the same WiFi can receive this phone's settings once they accept " +
+            "it. Each asks for its own PIN unless it already trusts this phone."))
 
-        box.addView(heading("Receiving"))
+        box.addView(heading("Receive settings"))
         // A switch: an on/off setting that takes effect at once.
         pageListen = com.google.android.material.materialswitch.MaterialSwitch(activity).apply {
-            text = "Listen for hosts on this WiFi"
+            text = "Accept settings from nearby phones"
             minHeight = dp(48)
             setOnCheckedChangeListener { _, on ->
                 if (pageListenSetting) return@setOnCheckedChangeListener
@@ -347,7 +347,7 @@ class SettingsShareUi(
                 }
             }
         }.also { box.addView(it) }
-        pageServersButton = button("Servers and hosts") { showServers() }.also { box.addView(it) }
+        pageServersButton = button("Settings servers and phones") { showServers() }.also { box.addView(it) }
         pageUndoButton = button("Undo the last shared change") { confirmUndo() }.apply {
             visibility = View.GONE
         }.also { box.addView(it) }
@@ -387,9 +387,9 @@ class SettingsShareUi(
         val trusted = st.optJSONArray("trusted")?.length() ?: 0
         pageSummary?.text = listOf(
             if (st.optBoolean("has_pin")) "PIN set" else "No PIN yet (asked for with the first change)",
-            "listening on WiFi: " + if (st.optBoolean("listening")) "on" else "off",
-            "hosting: " + if (st.optBoolean("hosting")) "on" else "off",
-            "servers and hosts: " + if (total == 0) "none" else "$connected of $total connected",
+            "accepting from nearby phones: " + if (st.optBoolean("listening")) "on" else "off",
+            "sending to nearby phones: " + if (st.optBoolean("hosting")) "on" else "off",
+            "servers and phones: " + if (total == 0) "none" else "$connected of $total connected",
             "trusted: " + if (trusted == 0) "none" else "$trusted",
         ).joinToString(" · ")
 
@@ -413,14 +413,14 @@ class SettingsShareUi(
         }
 
         pageHostButton?.text = if (st.optBoolean("hosting")) "Hosting on this WiFi: phones and pushes"
-                               else "Host settings for phones on this WiFi"
+                               else "Send settings to phones on this WiFi"
         pageListen?.let {
             pageListenSetting = true
             it.isChecked = st.optBoolean("listening")
             pageListenSetting = false
         }
-        pageServersButton?.text = if (total == 0) "Servers and hosts: none yet"
-                                  else "Servers and hosts: $connected of $total connected"
+        pageServersButton?.text = if (total == 0) "Settings servers and phones: none yet"
+                                  else "Settings servers and phones: $connected of $total connected"
         val undo = st.optJSONObject("undo")
         pageUndoButton?.apply {
             visibility = if (undo == null) View.GONE else View.VISIBLE
@@ -707,7 +707,7 @@ class SettingsShareUi(
             val wifi = st.optJSONArray("wifi_hosts") ?: JSONArray()
             val ignored = st.optJSONArray("ignored") ?: JSONArray()
             val b = MaterialAlertDialogBuilder(activity)
-                .setTitle("Servers and hosts")
+                .setTitle("Settings servers and phones")
                 .setMessage(serversText(st))
                 .setPositiveButton("Scan a server code") { _, _ -> startScan() }
                 .setNegativeButton("Type an address") { _, _ -> showTypeServer() }
@@ -834,7 +834,7 @@ class SettingsShareUi(
             .setNegativeButton("Ignore") { _, _ ->
                 py("host_ignore", f.optString("host")) { r ->
                     toast(r.optString("error").ifEmpty {
-                        "Ignored: $name is not asked about again. Undo: Share → Servers and hosts → Remove…"
+                        "Ignored: $name is not asked about again. Undo: Share → Settings servers and phones → Remove…"
                     })
                 }
             }
