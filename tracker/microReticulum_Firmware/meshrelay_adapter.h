@@ -21,3 +21,8 @@ void meshrelay_loop();
 
 // True once a key is derived and the destination is registered.
 bool meshrelay_ready();
+
+// A short line for the display's status bar when this node must not be
+// trusted to transmit (still on the placeholder passphrase, or transmit
+// stopped), or nullptr when all is well.
+const char *meshrelay_display_warning();

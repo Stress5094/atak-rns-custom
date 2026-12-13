@@ -61,8 +61,8 @@ digvec["unusable"] = {
 # Mirrors Mesh.wrap() exactly, using mesh's own nonce derivation + constants.
 def wrap_exact(key, origin_hex, epoch, seq, hops, plaintext):
     origin = mesh.node_id_bytes(origin_hex)
-    header = (bytes([cot_codec.CTRL_MESH]) + origin + bytes([epoch])
-              + struct.pack(">H", seq) + bytes([hops]))
+    header = (bytes([cot_codec.CTRL_MESH]) + origin
+              + struct.pack(">HH", epoch, seq) + bytes([hops]))
     sealed = AESCCM(key, tag_length=mesh.TAG_LEN).encrypt(
         mesh._nonce(header), bytes(plaintext), header[:mesh.AAD_LEN])
     return header + sealed
@@ -84,7 +84,7 @@ inners = [
 ]
 seq = 0
 for origin_hex in ("a1b2c3", "000001"):
-    for epoch in (0, 7):
+    for epoch in (0, 7, 0x1234):
         for hops in (0, 2, 3):
             for label, inner in inners:
                 seq = (seq + 1) & 0xFFFF
@@ -118,13 +118,20 @@ framevec["rejects"] = {
     "wrong_key":         mesh.Mesh("ffffff", mesh.derive_key("other")).unwrap(bytes(good)) is None,
     "truncated":         mesh.Mesh("ffffff", KEY).unwrap(bytes(good[:-1])) is None,
 }
-# hops is OUTSIDE the AAD: rewriting it must still authenticate
+# Frame format 2: hops is INSIDE the AAD, so rewriting it must be rejected.
 hv = mesh.Mesh("ffffff", KEY).unwrap(bytes(hops_only))
-framevec["hops_outside_aad"] = {
+framevec["hops_tamper"] = {
     "frame": h(bytes(hops_only)),
     "accepts": hv is not None,
     "hops_read": None if hv is None else hv.hops,
 }
+# Relaying re-seals: the C++ forward() must produce exactly what mesh.py's does.
+framevec["forwards"] = []
+relay_node = mesh.Mesh(node_id="eeeeee", key=KEY)
+for c in framevec["cases"]:
+    out = relay_node.forward(bytes.fromhex(c["frame"]))
+    framevec["forwards"].append({"in": c["frame"],
+                                 "out": None if out is None else h(out)})
 
 for name, obj in (("keys", keyvec), ("digest", digvec), ("frames", framevec)):
     p = os.path.join(OUT, name + ".json")

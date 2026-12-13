@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ (android:dataExtractionRules): cloud backup AND device-to-device
+  transfer.
+
+  The files directory is Python's HOME, and everything the bridge keeps there
+  is either a secret or this phone's identity: the mesh passphrase, the
+  settings PIN hash and trusted hosts, the node id, the transmit counter, the
+  peer replay floors and the Reticulum identity. Restoring any of it onto
+  another phone is wrong: the PIN and key would leave the device, and two
+  phones with the same node id and counter would reuse encryption nonces.
+  So none of it is backed up or transferred: a new phone sets its PIN and
+  mesh passphrase again (review finding 11, agreed 2026-12-09).
+
+  Shared preferences (radio choice, display and coverage settings) hold
+  nothing secret and still back up.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="." />
+    </device-transfer>
+</data-extraction-rules>

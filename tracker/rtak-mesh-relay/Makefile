@@ -11,7 +11,8 @@ SRC := src/aes_ccm.cpp src/kdf.cpp src/mesh_frame.cpp src/digest.cpp \
        src/seen_cache.cpp src/relay_policy.cpp src/relay_queue.cpp \
        src/beacon.cpp src/neighbour_table.cpp src/mesh_relay.cpp \
        src/nmea.cpp src/cot_position.cpp src/tx_policy.cpp src/key_cache.cpp \
-       src/gnss_duty.cpp src/gnss_sleep.cpp
+       src/gnss_duty.cpp src/gnss_sleep.cpp src/node_identity.cpp \
+       src/replay_window.cpp
 CXXFLAGS := -std=c++11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(CRYPTO) -Isrc
 
 BUILD := build
@@ -42,7 +43,13 @@ $(BUILD)/test_duty: $(BUILD) tests/test_duty.cpp $(SRC) src/*.h
 $(BUILD)/test_key_cache: $(BUILD) tests/test_key_cache.cpp $(SRC) src/*.h
 	$(CXX) $(CXXFLAGS) -o $@ tests/test_key_cache.cpp $(SRC) $(CRYPTO_SRC)
 
-test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty $(BUILD)/test_key_cache
+$(BUILD)/test_identity: $(BUILD) tests/test_identity.cpp $(SRC) src/*.h
+	$(CXX) $(CXXFLAGS) -o $@ tests/test_identity.cpp $(SRC) $(CRYPTO_SRC)
+
+$(BUILD)/test_ws_origin: $(BUILD) tests/test_ws_origin.cpp $(FW)/WsOrigin.h
+	$(CXX) $(CXXFLAGS) -I$(FW) -o $@ tests/test_ws_origin.cpp
+
+test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_coord $(BUILD)/test_position $(BUILD)/test_duty $(BUILD)/test_key_cache $(BUILD)/test_identity $(BUILD)/test_ws_origin
 	./$(BUILD)/test_mesh
 	./$(BUILD)/test_relay
 	./$(BUILD)/test_beacon
@@ -50,8 +57,11 @@ test: $(BUILD)/test_mesh $(BUILD)/test_relay $(BUILD)/test_beacon $(BUILD)/test_
 	./$(BUILD)/test_position
 	./$(BUILD)/test_duty
 	./$(BUILD)/test_key_cache
+	./$(BUILD)/test_identity
+	./$(BUILD)/test_ws_origin
 	python3 -I tools/test_esp_flash.py
 	python3 -I tools/test_provision.py
+	python3 -I tools/flash_web.py --selftest
 
 # The generators need Reticulum's own package. Override PY if it lives in a
 # virtualenv rather than the default interpreter:

@@ -32,6 +32,11 @@ on:
       - '.github/workflows/console-exe.yml'
   workflow_dispatch:
 
+
+# Builds and uploads an artifact; never writes to the repository.
+permissions:
+  contents: read
+
 concurrency:
   group: console-exe-${{ github.ref }}
   cancel-in-progress: true
@@ -41,13 +46,15 @@ jobs:
     name: Build RTAKConsole.exe (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # PyInstaller and cryptography both publish Windows wheels for this
       # interpreter. 3.11 is a build choice only: the console code still has
       # to run on the phone's 3.9, which tests.yml enforces.
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
 
@@ -75,7 +82,7 @@ jobs:
       # The exe bundles Reticulum, so the licence text and notices go with it
       # (THIRD-PARTY-NOTICES.md, "Any binary release must carry...").
       - name: Keep the exe and its notices
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: RTAKConsole-windows
           path: tools/console_exe/dist/

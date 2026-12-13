@@ -75,29 +75,29 @@ object SettingsSearch {
     val entries: List<Hit> = listOf(
         // -- Status -> Network settings -----------------------------------
         Hit(
-            "network.settings", "Network settings", "Status → Network settings",
+            "network.settings", "Network settings", "Home → Type the key",
             "Passphrase, LoRa preset, frequency and transmit power.",
             "network settings radio lora", ACTION_NETWORK,
         ),
         Hit(
-            "network.passphrase", "Network passphrase", "Status → Network settings",
+            "network.passphrase", "Network passphrase", "Home → Type the key",
             "The shared key every phone on the mesh must match.",
             "passphrase pass phrase network key password secret encryption " +
                 "change new generate", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_preset", "LoRa preset", "Status → Network settings",
+            "network.lora_preset", "LoRa preset", "Home → Type the key",
             "Spreading factor, bandwidth and coding rate; every phone must match.",
             "lora preset spreading factor bandwidth coding rate sf bw cr " +
                 "data rate channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_frequency", "LoRa frequency", "Status → Network settings",
+            "network.lora_frequency", "LoRa frequency", "Home → Type the key",
             "The frequency in MHz, such as 915.000. It must be legal where you are.",
             "lora frequency freq mhz band 915 868 433 radio channel", ACTION_NETWORK,
         ),
         Hit(
-            "network.lora_power", "LoRa transmit power", "Status → Network settings",
+            "network.lora_power", "LoRa transmit power", "Home → Type the key",
             "Transmit power in dBm, up to the radio's maximum.",
             "lora transmit power tx dbm watts output", ACTION_NETWORK,
         ),
@@ -244,17 +244,17 @@ object SettingsSearch {
             "passphrase network accept security allow", ACTION_PIN,
         ),
         Hit(
-            "share.servers", "Settings servers", "Share → Servers and hosts",
+            "share.servers", "Settings servers", "Share → Settings servers and phones",
             "Add a server by code or address, or remove one.",
             "server settings address code connect host remove", ACTION_SERVERS,
         ),
         Hit(
-            "share.host", "Host settings on this WiFi", "Share → This phone as a host",
+            "share.host", "Host settings on this WiFi", "Share → Send settings to nearby phones",
             "Send this phone's settings to the team.",
             "host hosting share push settings roster wifi hotspot", ACTION_HOST,
         ),
         Hit(
-            "share.push", "Push settings to phones", "Share → This phone as a host",
+            "share.push", "Push settings to phones", "Share → Send settings to nearby phones",
             "Send LoRa, FM, coverage and optionally the passphrase.",
             "push send share settings phones roster", ACTION_PUSH,
         ),
@@ -271,7 +271,7 @@ object SettingsSearch {
 
         // -- Advanced -------------------------------------------------------
         Hit(
-            "advanced.setup_guide", "Setup guide", "Advanced → Setup",
+            "advanced.setup_guide", "Setup guide", "More → Radio and team",
             "Permissions, the radio link and ATAK in one place.",
             "setup guide onboarding permissions radio atak", ACTION_SETUP_GUIDE,
         ),
@@ -282,46 +282,46 @@ object SettingsSearch {
             "adv_advanced_features",
         ),
         Hit(
-            "advanced.status_details", "Detailed status", "Advanced → Setup",
+            "advanced.status_details", "Detailed status", "More → Expert mode → Display",
             "Show the full radio and channel lines on Status.",
             "detailed status diagnostics radio channel lines verbose",
             ACTION_GOTO, "adv_status_details",
         ),
         Hit(
-            "advanced.share_tab", "Show the Share tab", "Advanced → Setup",
-            "Add the Share tab to the bottom bar.",
-            "share tab show hide navigation bar", ACTION_GOTO, "adv_share_tab",
+            "advanced.share_tab", "Share tab (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Share tab to the bottom bar.",
+            "share tab show hide navigation bar expert advanced", ACTION_GOTO, "adv_advanced_features",
         ),
         Hit(
-            "advanced.tracker_flash", "Tracker flashing", "Advanced → Setup",
-            "Show the Flash tab for writing tracker firmware.",
-            "tracker flash firmware flash tab board write", ACTION_GOTO,
-            "adv_tracker_flash",
+            "advanced.tracker_setup", "Tracker name and key (Expert mode)", "More → Expert mode",
+            "Expert mode adds the Tracker tab for naming a tracker and setting its mesh key.",
+            "tracker name rename callsign key provision tab board expert advanced", ACTION_GOTO,
+            "adv_advanced_features",
         ),
         Hit(
-            "advanced.auto_erase", "Auto-erase", "Advanced → Auto-erase",
+            "advanced.auto_erase", "Auto-erase", "More → Privacy",
             "Erase every setting and key after a time, or after silence.",
             "auto erase wipe security deadman silence timer lost phone",
             ACTION_GOTO, "adv_auto_erase",
         ),
         Hit(
-            "advanced.link_override", "Force a link", "Advanced → Link",
+            "advanced.link_override", "Force a link", "More → Expert mode → Link",
             "Suspend automatic failover and use LoRa, FM or WiFi.",
             "force link override failover lora fm wifi auto", ACTION_GOTO, "adv_link",
         ),
         Hit(
-            "advanced.log", "Log recording", "Advanced → Log",
+            "advanced.log", "Log recording", "More → Expert mode → Log",
             "Start, stop or export the bridge log.",
             "log recording export file diagnostics save", ACTION_GOTO, "adv_log",
         ),
         Hit(
-            "advanced.diagnostics", "Survey and range test", "Advanced → Link diagnostics",
+            "advanced.diagnostics", "Survey and range test", "More → Expert mode → Link diagnostics",
             "Run coverage and distance checks over the live mesh.",
             "survey range test diagnostics distance coverage", ACTION_GOTO,
             "adv_diagnostics",
         ),
         Hit(
-            "advanced.bridge", "Restart bridge", "Advanced → Bridge",
+            "advanced.bridge", "Restart bridge", "More → Expert mode → Bridge",
             "Stop the radio, ATAK connection and mesh, then start again.",
             "restart bridge reboot reload", ACTION_GOTO, "adv_bridge",
         ),

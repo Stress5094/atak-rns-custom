@@ -77,6 +77,21 @@ void parse_pin_list(const std::string& v, std::vector<std::pair<int,bool>>& out)
     }
 }
 
+// A TCP port, 1-65535. Anything else used to be cast to uint16_t and wrap
+// silently (70000 -> 4464), so the daemon listened somewhere nobody asked
+// for; it is now refused with a message and the default kept.
+uint16_t parse_port(const std::string& v, uint16_t def, const std::string& key,
+                    const std::string& path, int lineno) {
+    const int p = parse_int(v, -1);
+    if (p < 1 || p > 65535) {
+        std::fprintf(stderr, "[config] %s:%d: %s = '%s' is not a port (1-65535); "
+                     "keeping %u\n", path.c_str(), lineno, key.c_str(),
+                     v.c_str(), (unsigned)def);
+        return def;
+    }
+    return static_cast<uint16_t>(p);
+}
+
 } // namespace
 
 bool load(const std::string& path) {
@@ -148,9 +163,10 @@ bool load(const std::string& path) {
             else if (v == "SX1280") g_config.modem = 0x04;
             else                    g_config.modem = static_cast<uint8_t>(parse_int(v, g_config.modem));
         }
-        else if (k == "kiss_tcp_port")   g_config.kiss_tcp_port   = static_cast<uint16_t>(parse_int(v, g_config.kiss_tcp_port));
+        else if (k == "kiss_tcp_port")   g_config.kiss_tcp_port   = parse_port(v, g_config.kiss_tcp_port, k, path, lineno);
         else if (k == "kiss_tcp_public") g_config.kiss_tcp_public = parse_bool(v, g_config.kiss_tcp_public);
-        else if (k == "kiss_ws_port")    g_config.kiss_ws_port    = static_cast<uint16_t>(parse_int(v, g_config.kiss_ws_port));
+        else if (k == "kiss_ws_port")    g_config.kiss_ws_port    = parse_port(v, g_config.kiss_ws_port, k, path, lineno);
+        else if (k == "kiss_ws_allowed_origins") g_config.kiss_ws_allowed_origins = v;
         else if (k == "kiss_ws_public")  g_config.kiss_ws_public  = parse_bool(v, g_config.kiss_ws_public);
         else if (k == "reboot_on_tx_failure") g_config.reboot_on_tx_failure = parse_bool(v, g_config.reboot_on_tx_failure);
         else {

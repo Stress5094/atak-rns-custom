@@ -19,20 +19,25 @@ top of it.
 
 WHAT THIS LAYER ADDS, AND WHAT IT COSTS
 
-    [ctrl 1][origin 3][epoch 1][seq 2][hops 1]  header, sent in clear
+    [ctrl 1][origin 3][epoch 2][seq 2][hops 1]  header, sent in clear
     [ ciphertext, same length as the plaintext frame            ]
     [ tag 4                                                     ]
 
-12 bytes on a 61-byte position report. The header is deliberately readable --
+13 bytes on a 61-byte position report. The header is deliberately readable --
 duplicate suppression has to work before anything is decrypted, or a relay
-would have to trial-decrypt everything it hears -- but all of it except `hops`
-is covered by the authentication tag, so `origin` and `seq` cannot be altered.
+would have to trial-decrypt everything it hears -- and ALL of it, `hops`
+included, is covered by the authentication tag, so no header byte can be
+altered by anyone without the key.
 
-`hops` is excluded because a relay must be able to decrement it, exactly as
-with an IP TTL, and it is therefore the one field an attacker can rewrite. It
-is placed last so that the authenticated part is a contiguous prefix, and it is
-clamped on the way in, so the worst a forged value can buy is bounded by the
-duplicate cache.
+FRAME FORMAT 2 (2026-12). Format 1 had a one-byte epoch and left `hops` out of
+the authenticated data so that a relay could decrement it without the key.
+Two problems followed: under one key a node could spend only 256 epochs before
+it had to stop transmitting, and anyone in earshot could rewrite `hops` --
+which is what separates a frame heard directly from one a relay passed on, so
+a rewritten copy could plant a false neighbour in every node's table. Format 2
+widens the epoch to two bytes and authenticates `hops`; a relay now decrypts
+and re-seals the frame with one hop spent (see Mesh.forward). The cost is one
+byte per frame. Format 1 frames are refused and reported as `wrong_version`.
 
 WHY THE NONCE IS NOT ON THE WIRE
 
@@ -40,11 +45,19 @@ AES-CCM needs a 12-byte nonce that never repeats under one key. Transmitting
 one would cost 12 bytes a frame; instead it is *derived* from header fields
 that are already there and already authenticated:
 
-    nonce = origin(3) || epoch(1) || seq(2) || six zero bytes
+    nonce = origin(3) || epoch(2) || seq(2) || hops(1) || 00 00 00 || 02
 
-That is what keeps the crypto overhead at 4 bytes (plus the 8-byte header)
-rather than 16 (plus the header). It also
-means nonce uniqueness is exactly the question "can one node ever reuse an
+That is what keeps the crypto overhead at 4 bytes (plus the 9-byte header)
+rather than 16 (plus the header). The trailing 02 is the frame format, so no
+format-2 nonce can equal a format-1 nonce (whose last byte was always 0).
+
+`hops` is IN the nonce because a relay re-seals: the same (origin, epoch, seq)
+goes out once per hop count. Including `hops` makes every one of those a
+different nonce, so re-sealing is ordinary CCM use and never a reuse. Two
+relays forwarding the same frame at the same hop count produce byte-identical
+packets -- same key, nonce, plaintext and AAD -- which reveals nothing.
+
+So nonce uniqueness is exactly the question "can one node ever reuse an
 (epoch, seq) pair", which is why the sequencing below is written the way it is
 and should be changed with care: reusing a nonce under CCM leaks the XOR of
 two plaintexts and opens the door to forgery. It is the one bug in this file
@@ -55,21 +68,17 @@ start again from zero, so a COUNTER is persisted and incremented at every
 start -- one small file write per process, not per frame -- and a wrap of `seq`
 bumps it too. See `Mesh.next_frame_id`.
 
-THE EPOCH BYTE IS ONLY 8 BITS OF A LONGER COUNTER. The wire carries
-`counter & 0xFF`, but the counter itself is a full integer that is never
-masked, stored in the epoch file in a map of key fingerprint -> counter (at
-most MAX_EPOCH_KEYS keys, least recently used dropped), so returning to an
-earlier passphrase continues its count. Under one key it can be spent 256 times
-(every process start, every re-key, every 16-bit seq wrap); after that
-the next bump would repeat a nonce. So at 256 the Mesh refuses to transmit
-(`wrap()` raises MeshError) until the passphrase is changed, which gives a new
-key and therefore a fresh nonce space. Receiving is unaffected. The same stop
-applies when the counter cannot be written to disk: there is no random-epoch
-fallback any more, because a 1-in-256 instant collision is not a trade worth
-making in this file. A LOST counter file under an UNCHANGED key restarts the
-counter at 0 and so could reuse low counters; that case is flagged
-(`counter_reset`) and the caller is expected to change the node id, but the
-airtight answer is always to re-key.
+THE EPOCH IS SIXTEEN BITS. The counter is stored in the epoch file in a map of
+key fingerprint -> counter (at most MAX_EPOCH_KEYS keys, least recently used
+dropped), so returning to an earlier passphrase continues its count. Under one
+key it can be spent 65536 times (every process start, every re-key, every
+16-bit seq wrap) -- years of restarts -- after which the Mesh refuses to
+transmit (`wrap()` raises MeshError) until the passphrase is changed, which
+gives a new key and therefore a fresh nonce space. Receiving is unaffected.
+The same stop applies when the counter cannot be written to disk: there is no
+random-epoch fallback. A LOST counter file under an UNCHANGED key restarts
+the counter at 0 and so could reuse low counters; that case is flagged
+(`counter_reset`) and the bridge comes back under a new node id.
 
 WHY AES-CCM WITH A TRUNCATED TAG
 
@@ -91,6 +100,14 @@ squad whose radios are all accounted for, but it is a choice and not an
 oversight. Per-node signatures would close it at 64 bytes a frame (Ed25519),
 which more than doubles a position report; there is room in the frame type
 space to add that later without disturbing this format.
+
+What an outsider (no key) can still do, stated plainly: record a frame in one
+place and transmit it somewhere else. Everything in it verifies, so a node
+that has not heard it yet accepts it, and if it was a direct copy that node
+now believes the far-away origin is its neighbour. Duplicate suppression and
+the replay window stop it from working twice, but only time or position
+checks could stop it working once. Right after a node restarts, a recording
+from a peer's current epoch can also be accepted once (see ReplayWindow).
 
 Two further consequences worth stating: a lost radio compromises the group
 until the passphrase is changed, and the readable header leaks who is
@@ -133,19 +150,21 @@ class MeshError(Exception):
     pass
 
 
-# Header layout. `hops` sits last so that the authenticated part -- everything
-# before it -- is a contiguous prefix and the nonce is a contiguous slice.
+# Header layout (frame format 2). Every byte is authenticated, so the AAD is
+# the whole header.
 #
 #   0      ctrl    (PROTOCOL_VERSION << 4) | T_MESH
 #   1-3    origin  raw node id
-#   4      epoch   key/counter generation
-#   5-6    seq     per-origin, big-endian
-#   7      hops    remaining, NOT authenticated
-HEADER_LEN = 8
+#   4-5    epoch   key/counter generation, big-endian
+#   6-7    seq     per-origin, big-endian
+#   8      hops    remaining; a relay re-seals with one fewer
+HEADER_LEN = 9
 ORIGIN_LEN = 3
-AAD_LEN = 7          # ctrl through seq; excludes hops
+AAD_LEN = HEADER_LEN
 NONCE_LEN = 12
-
+# The frame format, as a number: 2 since the 16-bit epoch and the authenticated
+# hop count. Also the last byte of every nonce (see _nonce).
+FRAME_FORMAT = 2
 # Authentication tag. FOUR bytes, not the eight this shipped with.
 #
 # Every frame on this link pays it, and the frames that matter most are tiny --
@@ -170,17 +189,17 @@ OVERHEAD = HEADER_LEN + TAG_LEN
 # A clear frame (cot_codec.T_CLEAR) is the header and the plaintext: no tag.
 CLEAR_OVERHEAD = HEADER_LEN
 
-_HOPS_OFFSET = 7
-# origin || epoch || seq, i.e. the authenticated header minus its ctrl byte.
-_NONCE_SLICE = slice(1, AAD_LEN)
-_NONCE_PAD = b"\x00" * (NONCE_LEN - (AAD_LEN - 1))
+_HOPS_OFFSET = 8
+_NONCE_PAD = b"\x00\x00\x00" + bytes([FRAME_FORMAT])
 
 
 def _nonce(header):
-    """Derived, never transmitted -- the whole reason crypto costs 8 bytes here
-    and not 20. Unique exactly as long as one origin never reuses an
-    (epoch, seq) pair."""
-    return bytes(header[_NONCE_SLICE]) + _NONCE_PAD
+    """Derived, never transmitted. origin || epoch || seq || hops, then the
+    pad ending in FRAME_FORMAT. Unique exactly as long as one origin never
+    reuses an (epoch, seq) pair: the hop count only ever separates re-seals of
+    the same frame, which carry the same plaintext."""
+    return bytes(header[1:HEADER_LEN]) + _NONCE_PAD
+
 
 # Callers cap this well below the limit; it exists so a forged hop count cannot
 # ask the network for more than a bounded amount of work. Three bits' worth,
@@ -265,8 +284,8 @@ def node_id_hex(raw):
     return raw.hex()
 
 
-# The wire epoch is one byte, so a key has 256 counter values to spend.
-EPOCH_SPACE = 256
+# The wire epoch is two bytes, so a key has 65536 counter values to spend.
+EPOCH_SPACE = 65536
 
 # Why a Mesh will not transmit. None means it will.
 EXHAUSTED_SPACE = "space"      # the counter reached EPOCH_SPACE under this key
@@ -279,8 +298,8 @@ STATUS_SPACE = ("TRANSMIT STOPPED: counter space used up \u2014 "
 STATUS_PERSIST = ("TRANSMIT STOPPED: cannot persist the transmit counter "
                   "\u2014 free storage space or set a NEW passphrase")
 # From this many counters spent under one key, the status line asks for a new
-# passphrase before the 256 run out and transmit stops.
-COUNTER_WARN_AT = 240
+# passphrase before the counter runs out and transmit stops.
+COUNTER_WARN_AT = EPOCH_SPACE - 1024
 STATUS_COUNTER_LOW = ("COUNTER LOW: %d of %d used \u2014 change the passphrase "
                       "soon")
 STATUS_COUNTER_RESET = ("COUNTER FILE WAS LOST \u2014 change the passphrase soon")
@@ -527,6 +546,75 @@ REPLAY_REJECT = "replayed"              # behind the window, or a retired epoch
 REPLAY_REJECT_UNKNOWN = "replayed_unknown_epoch"
 
 
+_PEER_EPOCH_PATH = os.path.expanduser("~/.atakrns_mesh_peer_epochs")
+# Origins remembered per key, least recently advanced dropped first. A dropped
+# origin simply has no floor, which is how every origin was treated before.
+MAX_PEER_FLOORS = 256
+# Keys whose floors are kept. Epochs are per key, so a floor learned under one
+# passphrase means nothing under another; a few are kept so that switching
+# back and forth between two passphrases does not discard them.
+MAX_PEER_FLOOR_KEYS = 4
+
+
+class PeerEpochStore(object):
+    """Each origin's newest epoch under one key, persisted for ReplayWindow.
+
+    {"floors": {fingerprint: {origin_hex: epoch, ...}, ...}} in one file,
+    rewritten atomically on every advance. A missing or corrupt file reads as
+    empty -- no floors -- which is the old behaviour, never a lockout.
+    """
+
+    def __init__(self, fp, path=_PEER_EPOCH_PATH):
+        self.fp = fp or ""
+        self.path = path
+        self._all = self._read()
+        self._mine = self._all.pop(self.fp, collections.OrderedDict())
+        self._all[self.fp] = self._mine          # most recently used key last
+        while len(self._all) > MAX_PEER_FLOOR_KEYS:
+            del self._all[next(iter(self._all))]
+
+    def _read(self):
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+            table = data["floors"]
+            out = collections.OrderedDict()
+            for fp, origins in table.items():
+                inner = collections.OrderedDict()
+                for hx, ep in origins.items():
+                    if (isinstance(ep, int) and not isinstance(ep, bool)
+                            and 0 <= ep < EPOCH_SPACE and len(hx) == 2 * ORIGIN_LEN):
+                        bytes.fromhex(hx)
+                        inner[hx] = ep
+                out[str(fp)] = inner
+            return out
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return collections.OrderedDict()
+
+    def get(self, origin):
+        return self._mine.get(bytes(origin).hex())
+
+    def record(self, origin, epoch):
+        """Remember `epoch` as `origin`'s floor. Never lowers one. Returns
+        whether the file write stuck; a failure keeps the floor in memory."""
+        hx = bytes(origin).hex()
+        old = self._mine.pop(hx, None)
+        self._mine[hx] = epoch if old is None else max(old, epoch)
+        while len(self._mine) > MAX_PEER_FLOORS:
+            del self._mine[next(iter(self._mine))]
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                f.write(json.dumps({"floors": self._all}))
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            return False
+
+    def __len__(self):
+        return len(self._mine)
+
+
 class ReplayWindow(object):
     """Per-origin anti-replay window over AUTHENTICATED frames only.
 
@@ -549,10 +637,21 @@ class ReplayWindow(object):
 
     Origins are kept in an LRU of MAX_REPLAY_ORIGINS; an evicted origin is
     simply re-learned.
+
+    SURVIVING A RESTART OF THE RECEIVER. The window lives in memory, so on its
+    own a restarted node would believe the first frame it hears from anyone,
+    however old. `floors` (a PeerEpochStore) closes most of that: it remembers
+    each origin's newest epoch ON DISK, written only when an origin's epoch
+    advances -- once per peer restart, not per frame. A frame from an epoch
+    below an origin's floor is rejected even after this node restarts. What
+    remains open, and is stated rather than hidden: right after a restart, a
+    recording from a peer's CURRENT epoch can be accepted once, until that
+    peer's next genuine frame moves the window past it.
     """
 
     def __init__(self, window=REPLAY_WINDOW, max_origins=MAX_REPLAY_ORIGINS,
-                 max_retired=MAX_RETIRED_EPOCHS):
+                 max_retired=MAX_RETIRED_EPOCHS, floors=None):
+        self.floors = floors
         self.window = window
         self.max_origins = max_origins
         self.max_retired = max_retired
@@ -573,9 +672,14 @@ class ReplayWindow(object):
         with self._lock:
             st = self._origins.get(origin)
             if st is None:
+                floor = self.floors.get(origin) if self.floors is not None else None
+                if floor is not None and epoch < floor:
+                    return REPLAY_REJECT
                 self._origins[origin] = self._fresh_state(epoch, seq)
                 while len(self._origins) > self.max_origins:
                     self._origins.popitem(last=False)
+                if self.floors is not None and (floor is None or epoch > floor):
+                    self.floors.record(origin, epoch)
                 return REPLAY_ACCEPT
             self._origins.move_to_end(origin)
 
@@ -598,8 +702,9 @@ class ReplayWindow(object):
                 st["bitmap"] |= bit
                 return REPLAY_ACCEPT
 
-            d = (epoch - st["epoch"]) & 0xFF
-            if 1 <= d <= 127:
+            # Epochs are sixteen bits and never wrap under one key (the sender
+            # stops at EPOCH_SPACE), so "newer" is plain comparison.
+            if epoch > st["epoch"]:
                 # A genuine restart: retire the epoch we were tracking.
                 old = st["old"]
                 old.pop(st["epoch"], None)
@@ -608,6 +713,8 @@ class ReplayWindow(object):
                     old.popitem(last=False)
                 old.pop(epoch, None)
                 st["epoch"], st["high"], st["bitmap"] = epoch, seq, 1
+                if self.floors is not None:
+                    self.floors.record(origin, epoch)
                 return REPLAY_ACCEPT
             if epoch in st["old"]:
                 return REPLAY_REJECT
@@ -648,7 +755,7 @@ class Mesh(object):
             raise MeshError("key must be %d bytes, got %d" % (KEY_BYTES, len(key)))
         self.origin = node_id_bytes(node_id)
         self._aead = AESCCM(key, tag_length=TAG_LEN)
-        # The full, never-masked counter; the wire carries counter & 0xFF.
+        # The full counter; it is stopped before it outgrows the wire's 16 bits.
         self._counter = int(epoch)
         self._exhausted = exhausted
         if self._exhausted is None and self._counter >= EPOCH_SPACE:
@@ -681,6 +788,9 @@ class Mesh(object):
         # The version last heard from a peer that is not on ours, so a report
         # can name which build to update rather than only that something is off.
         self._peer_version = None
+        # The frame format of that peer, when it is our protocol version on an
+        # older envelope -- the one case the version number cannot describe.
+        self._peer_format = None
         # Whether unencrypted frames (cot_codec.T_CLEAR) are accepted. Off by
         # default: a clear frame proves nothing about who sent it, so a node
         # that has not opted in treats them as foreign. A node set to send FM
@@ -691,8 +801,9 @@ class Mesh(object):
 
     @property
     def _epoch(self):
-        """The byte that goes on the wire."""
-        return self._counter & 0xFF
+        """The two bytes that go on the wire. The counter never reaches
+        EPOCH_SPACE while transmitting, so this is the counter itself."""
+        return self._counter & 0xFFFF
 
     def tx_stopped(self):
         """The status line explaining why this Mesh will not transmit, or None."""
@@ -735,7 +846,7 @@ class Mesh(object):
                         stuck = False
                     if stuck is False:
                         self._exhausted = EXHAUSTED_PERSIST
-            return counter & 0xFF, seq
+            return counter & 0xFFFF, seq
 
     def wrap(self, frame, hops=DEFAULT_HOPS):
         """One complete inner frame -> one mesh frame ready for the radio.
@@ -749,28 +860,34 @@ class Mesh(object):
             raise MeshError("cannot wrap an empty frame")
         epoch, seq = self.next_frame_id()
         header = (bytes([cot_codec.CTRL_MESH]) + self.origin
-                  + bytes([epoch]) + struct.pack(">H", seq)
+                  + struct.pack(">HH", epoch, seq)
                   + bytes([min(max(int(hops), 0), MAX_HOPS)]))
-        sealed = self._aead.encrypt(_nonce(header), bytes(frame), header[:AAD_LEN])
+        sealed = self._aead.encrypt(_nonce(header), bytes(frame), header)
         self._stats["wrapped"] += 1
         return header + sealed
 
     def forward(self, packet):
-        """The same packet with one hop spent, ready to go out again.
+        """The same frame with one hop spent, ready to go out again.
 
-        A relay does NOT re-wrap. Re-wrapping would re-encrypt under this
-        node's own origin and sequence, which would erase the sender the
-        receiver needs and break the `(origin, epoch, seq)` identity every
-        node's duplicate suppression is keyed on -- the frame would flood
-        forever, once per relay. So the ciphertext, the tag and every
-        authenticated header byte are passed through untouched and only `hops`
-        changes, which is the entire reason that byte is outside the AAD.
+        A relay does NOT re-wrap under its own identity. That would re-encrypt
+        under this node's origin and sequence, erasing the sender the receiver
+        needs and breaking the `(origin, epoch, seq)` identity every node's
+        duplicate suppression is keyed on -- the frame would flood forever,
+        once per relay. Instead it RE-SEALS: decrypt, lower `hops`, encrypt
+        again under the SAME origin, epoch and seq. Because `hops` is part of
+        both the nonce and the authenticated data, the result is a different
+        nonce (no reuse) and a tag nobody without the key could have made, so
+        an outsider can no longer rewrite the hop count.
 
         A consequence worth naming: the original sender hears its own frame
         come back, recognises its own origin and drops it. That is free passive
         acknowledgement -- proof the relay happened, at no airtime cost.
 
-        Returns None if there is nothing left to spend.
+        A clear frame (T_CLEAR) has no tag to re-make, so only its hop count
+        changes.
+
+        Returns None if there is nothing left to spend, or if a sealed frame
+        does not verify under this key (it is not ours to pass on).
         """
         clear = is_clear(packet)
         if clear:
@@ -781,10 +898,21 @@ class Mesh(object):
         hops = min(packet[_HOPS_OFFSET], MAX_HOPS)
         if hops <= 0:
             return None
-        out = bytearray(packet)
-        out[_HOPS_OFFSET] = hops - 1
+        header = bytearray(packet[:HEADER_LEN])
+        if clear:
+            header[_HOPS_OFFSET] = hops - 1
+            self._stats["forwarded"] += 1
+            return bytes(header) + bytes(packet[HEADER_LEN:])
+        try:
+            frame = self._aead.decrypt(_nonce(bytes(packet[:HEADER_LEN])),
+                                       bytes(packet[HEADER_LEN:]),
+                                       bytes(packet[:HEADER_LEN]))
+        except InvalidTag:
+            return None
+        header[_HOPS_OFFSET] = hops - 1
+        header = bytes(header)
         self._stats["forwarded"] += 1
-        return bytes(out)
+        return header + self._aead.encrypt(_nonce(header), frame, header)
 
     def to_clear(self, packet):
         """A sealed mesh frame -> the same frame unencrypted (T_CLEAR), for
@@ -804,7 +932,7 @@ class Mesh(object):
         header = bytes(packet[:HEADER_LEN])
         try:
             frame = self._aead.decrypt(_nonce(header), bytes(packet[HEADER_LEN:]),
-                                       header[:AAD_LEN])
+                                       header)
         except InvalidTag:
             return None
         self._stats["sent_clear"] += 1
@@ -841,9 +969,15 @@ class Mesh(object):
                 # half-finished rollout produce two radios that transmit
                 # perfectly and ignore each other. Everything else -- noise,
                 # other people's networks -- is genuinely foreign and boring.
-                if packet and (packet[0] & 0x0F) == cot_codec.T_MESH:
+                if packet and packet[0] in cot_codec.LEGACY_ENVELOPE_CTRLS:
+                    # Frame format 1: same protocol version, older envelope.
+                    self._stats["wrong_version"] += 1
+                    self._peer_version = cot_codec.PROTOCOL_VERSION
+                    self._peer_format = 1
+                elif packet and (packet[0] & 0x0F) == cot_codec.T_MESH:
                     self._stats["wrong_version"] += 1
                     self._peer_version = packet[0] >> 4
+                    self._peer_format = None
                 else:
                     self._stats["foreign"] += 1
                 return None
@@ -851,15 +985,14 @@ class Mesh(object):
                 self._stats["truncated"] += 1
                 return None
 
-            header = packet[:HEADER_LEN]
+            header = bytes(packet[:HEADER_LEN])
             origin = header[1:1 + ORIGIN_LEN]
-            epoch = header[4]
-            (seq,) = struct.unpack(">H", header[5:7])
+            epoch, seq = struct.unpack(">HH", header[4:8])
             hops = min(header[_HOPS_OFFSET], MAX_HOPS)
 
             try:
-                frame = self._aead.decrypt(_nonce(header), packet[HEADER_LEN:],
-                                           header[:AAD_LEN])
+                frame = self._aead.decrypt(_nonce(header), bytes(packet[HEADER_LEN:]),
+                                           header)
             except InvalidTag:
                 # Either a foreign network sharing the frequency, corruption the
                 # radio's own CRC let through, or someone trying it on. All
@@ -923,10 +1056,9 @@ class Mesh(object):
         if len(packet) < HEADER_LEN + 1:
             self._stats["truncated"] += 1
             return None
-        header = packet[:HEADER_LEN]
-        origin = bytes(header[1:1 + ORIGIN_LEN])
-        epoch = header[4]
-        (seq,) = struct.unpack(">H", bytes(header[5:7]))
+        header = bytes(packet[:HEADER_LEN])
+        origin = header[1:1 + ORIGIN_LEN]
+        epoch, seq = struct.unpack(">HH", header[4:8])
         hops = min(header[_HOPS_OFFSET], MAX_HOPS)
         frame_id = (origin, epoch, seq)
         fresh = self.seen_clear.check(frame_id)
@@ -955,8 +1087,11 @@ class Mesh(object):
             out["counter_reset"] = True
         out["since_accept"] = self._since_accept
         out["version"] = cot_codec.PROTOCOL_VERSION
+        out["frame_format"] = FRAME_FORMAT
         if self._peer_version is not None:
             out["peer_version"] = self._peer_version
+        if self._peer_format is not None:
+            out["peer_frame_format"] = self._peer_format
         return out
 
     def summary_line(self):
@@ -976,10 +1111,15 @@ class Mesh(object):
         if s.get("wrong_version"):
             # Checked first: it is a strictly better explanation than the
             # passphrase one when both could apply, and the fix is different.
-            line += (" -- HEARD %d FRAMES FROM PROTOCOL v%s WHILE ON v%d, "
-                     "UPDATE THE OTHER NODES"
-                     % (s["wrong_version"], self._peer_version,
-                        cot_codec.PROTOCOL_VERSION))
+            if self._peer_format is not None:
+                line += (" -- HEARD %d FRAMES IN FRAME FORMAT %d WHILE ON %d, "
+                         "UPDATE THE OTHER NODES"
+                         % (s["wrong_version"], self._peer_format, FRAME_FORMAT))
+            else:
+                line += (" -- HEARD %d FRAMES FROM PROTOCOL v%s WHILE ON v%d, "
+                         "UPDATE THE OTHER NODES"
+                         % (s["wrong_version"], self._peer_version,
+                            cot_codec.PROTOCOL_VERSION))
         elif self._since_accept >= MISMATCH_THRESHOLD:
             line += (" -- NOTHING HAS DECRYPTED IN %d FRAMES, CHECK THE PASSPHRASE"
                      % self._since_accept)

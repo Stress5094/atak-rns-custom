@@ -163,7 +163,7 @@ object PythonRnsService {
                 // first beacon carries it. Deliberately not ATAK's callsign:
                 // when ATAK is the thing that's broken, you still need to know
                 // which physical radio you're talking to to confirm the link.
-                bridge.callAttr("set_node_name", deviceName())
+                bridge.callAttr("set_node_name", NodeName.effective(context))
                 // The app build this phone is running, so a field-test log
                 // is self-describing without having to ask "which APK was
                 // this?" afterward -- see the session-start line in start().
@@ -198,6 +198,11 @@ object PythonRnsService {
                 // see FmAudioBridgeService.AudioPlan. Moving this call earlier
                 // would not fix it either: the service's own startup is
                 // asynchronous.
+                // The active radio profile wins over the individual prefs at
+                // every start: the dialog keeps the two in sync, but an edit
+                // made outside it (or a half-written save) must not silently
+                // put a node on a tone plan the operator did not choose.
+                RadioLink.applyActiveFmRadioProfile(context)
                 bridge.callAttr(
                     "set_fm_profile", RadioLink.fmToneProfile(context),
                     RadioLink.fmVoxForBridge(context),
@@ -339,15 +344,4 @@ object PythonRnsService {
      * with no configuration. MODEL already contains MANUFACTURER on some
      * devices, so avoid printing it twice.
      */
-    private fun deviceName(): String {
-        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
-        val model = Build.MODEL.orEmpty().trim()
-        val name = when {
-            model.isEmpty() -> manufacturer
-            manufacturer.isEmpty() -> model
-            model.startsWith(manufacturer, ignoreCase = true) -> model
-            else -> "$manufacturer $model"
-        }
-        return name.replaceFirstChar { it.uppercase() }.ifEmpty { "Android" }
-    }
 }

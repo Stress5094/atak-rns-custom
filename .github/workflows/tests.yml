@@ -20,6 +20,11 @@ on:
   # it that drifts. A tag that cannot pass the suite does not get published.
   workflow_call:
 
+# Read-only: nothing here writes to the repository. The release workflow calls
+# this one, and must not hand a write token to the test jobs.
+permissions:
+  contents: read
+
 concurrency:
   # The name is written out rather than taken from github.workflow, which in a
   # CALLED workflow resolves to the caller. That put this workflow in the
@@ -34,7 +39,9 @@ jobs:
     name: Desktop test suite (Python 3.9, as on the phone)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # uv, rather than actions/setup-python, because the version that matters
       # is the one Chaquopy ships on the phone -- 3.9 -- and uv provides it as
@@ -44,7 +51,13 @@ jobs:
       # on a modern interpreter passes and the phone still fails. 3.9 is also
       # the floor for `meshtastic`, which test_mt_port imports for real.
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A fixed uv, installed by an action pinned to a commit -- not
+          # `curl ... | sh` of whatever the installer URL serves today, which
+          # in the release job ran beside the signing secrets.
+          version: "0.13.9"
+          enable-cache: false
 
       - name: Install the Python the phone runs
         run: uv python install 3.9
@@ -75,29 +88,38 @@ jobs:
     name: Build the APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # The launcher JVM only. gradle/gradle-daemon-jvm.properties asks for a
       # JetBrains 21 for the daemon itself and Gradle fetches one if the
       # machine has none, which is exactly the portability this is here to
       # prove.
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # Chaquopy's build-time pip. app/build.gradle.kts finds one by itself,
       # but naming it keeps CI building the same way the author's machine does:
       # matching the on-device version is what lets pip precompile the bundled
       # Python to .pyc instead of leaving it to the phone's first launch.
-      - name: Install uv and the build-time Python
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          uv python install 3.9
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A fixed uv, installed by an action pinned to a commit -- not
+          # `curl ... | sh` of whatever the installer URL serves today, which
+          # in the release job ran beside the signing secrets.
+          version: "0.13.9"
+          enable-cache: false
+
+      - name: Install the build-time Python
+        run: uv python install 3.9
 
       # The phone needs its own arm64 build of codec2, or the APK builds fine
       # and FM silently cannot start. app/src/main/jniLibs/ is not committed
@@ -121,7 +143,7 @@ jobs:
       # Not a release: unsigned debug output, useful for pulling onto a phone
       # to check a change without building it yourself.
       - name: Keep the APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

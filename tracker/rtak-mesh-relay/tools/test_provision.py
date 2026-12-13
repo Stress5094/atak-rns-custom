@@ -81,8 +81,35 @@ def test_seq_match():
         dev.close()
 
 
+def test_suggested_tracker_names():
+    for _ in range(50):
+        name = provision.suggest_tracker_name()
+        word, suffix = name.rsplit("-", 1)
+        check(suffix == "trkr" and word.isalpha(), "odd name %r" % name)
+        check(len(name.encode()) <= provision.MAX_NODE_NAME_BYTES,
+              "too long for the firmware: %r" % name)
+
+
+def test_labels_longer_than_the_firmware_holds_are_refused():
+    class Dev(object):
+        def find_field(self, *a):
+            raise AssertionError("nothing should be staged for a refused label")
+    for kwargs in ({"node_name": "n" * 32}, {"callsign": "c" * 24},
+                   {"node_name": "\u20ac" * 11}):
+        try:
+            provision.provision_mesh(Dev(), "", emit=lambda m: None, **kwargs)
+        except provision.ProvisionError:
+            continue
+        raise AssertionError("accepted %r" % (kwargs,))
+    # The limits themselves are fine; only nothing-to-stage ends it early.
+    check(provision._check_label("node name", "n" * 31, 31) is None, "31 refused")
+    check(provision._check_label("callsign", "c" * 23, 23) is None, "23 refused")
+
+
 if __name__ == "__main__":
     test_get_info()
     test_interleaved_noise()
     test_seq_match()
-    print("test_provision: 3 passed")
+    test_suggested_tracker_names()
+    test_labels_longer_than_the_firmware_holds_are_refused()
+    print("test_provision: 5 passed")

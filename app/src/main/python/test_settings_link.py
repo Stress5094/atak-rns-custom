@@ -154,20 +154,23 @@ class SettingsLinkTest(_Fixture):
     # -- FM settings (Phase C) ------------------------------------------------
 
     @staticmethod
-    def _kotlin(profile, spec=None, vox=False, clear=None):
+    def _kotlin(profile, spec=None, vox=False, clear=None, pre_roll=None):
         import fm_custom
         if spec is None and profile == "custom":
             spec = fm_custom.parse_net_code(CODE500).to_json()
         fm = {"profile": profile, "custom_spec": spec or "", "vox": vox}
         if clear is not None:
             fm["clear"] = clear
+        if pre_roll is not None:
+            fm["pre_roll_ms"] = pre_roll
         return json.dumps({"coverage": {"fm_mhz": "146.000", "fm_w": "10",
                                         "tx_height_m": "1.5"},
                            "fm": fm})
 
-    def _fm_qr(self, profile, spec=None, clear=None):
+    def _fm_qr(self, profile, spec=None, clear=None, pre_roll=None):
         qr = self._j(sl.share_qr(json.dumps({"fm": True}),
-                                 self._kotlin(profile, spec, clear=clear)))
+                                 self._kotlin(profile, spec, clear=clear,
+                                              pre_roll=pre_roll)))
         sl._fm.clear()
         return qr
 
@@ -226,6 +229,49 @@ class SettingsLinkTest(_Fixture):
         _, b = sl._get_host().bundles({"fm_clear": "yes"}, switch_in_s=None)
         self.assertIn("not understood", json.loads(
             sl.receive(b["qr"], "qr", self._kotlin("fast", clear=False)))["error"])
+
+    # -- the silent pre-roll travels with the FM group ---------------------------
+
+    def test_fm_pre_roll_is_shared_and_handed_back(self):
+        self._j(sl.set_pin(PIN))
+        qr = self._fm_qr("fast", pre_roll=500)
+        self.assertIn("fm_pre_roll_ms", [i["key"] for i in qr["items"]])
+        here = self._kotlin("fast", pre_roll=0)
+        offer = self._j(sl.receive(qr["text"], "qr", here))
+        self.assertEqual({c["key"]: c["new"] for c in offer["changes"]},
+                         {"fm_pre_roll_ms": 500})
+        self.assertTrue(all(c["network"] for c in offer["changes"]))
+        out = self._j(sl.approve(offer["host"], PIN, False, here))
+        self.assertEqual(out["outcome"], "applied")
+        self.assertEqual(out["fm"]["pre_roll_ms"], 500)   # Kotlin saves it
+        back = self._j(sl.undo(self._kotlin("fast", pre_roll=500)))
+        self.assertEqual(back["problems"], [])
+        self.assertEqual(back["fm"]["pre_roll_ms"], 0)
+
+    def test_the_same_pre_roll_is_no_change(self):
+        self._j(sl.set_pin(PIN))
+        qr = self._fm_qr("fast", pre_roll=1000)
+        offer = self._j(sl.receive(qr["text"], "qr", self._kotlin("fast", pre_roll=1000)))
+        self.assertNotIn("fm_pre_roll_ms", [c["key"] for c in offer["changes"]])
+
+    def test_a_host_without_the_setting_shares_no_pre_roll(self):
+        qr = self._fm_qr("fast")
+        self.assertNotIn("fm_pre_roll_ms", [i["key"] for i in qr["items"]])
+
+    def test_a_phone_too_old_for_the_pre_roll_says_so(self):
+        self._j(sl.set_pin(PIN))
+        qr = self._fm_qr("fast", pre_roll=500)
+        here = self._kotlin("fast")          # Kotlin sends no "pre_roll_ms"
+        offer = self._j(sl.receive(qr["text"], "qr", here))
+        out = json.loads(sl.approve(offer["host"], PIN, False, here))
+        self.assertIn("too old to set the silent pre-roll", json.dumps(out))
+
+    def test_a_bad_pre_roll_is_refused(self):
+        for bad in ("500", True, -1, 2001, 0.5):
+            _, b = sl._get_host().bundles({"fm_pre_roll_ms": bad}, switch_in_s=None)
+            self.assertIn("not understood", json.loads(
+                sl.receive(b["qr"], "qr", self._kotlin("fast", pre_roll=0)))["error"],
+                bad)
 
     def test_a_custom_fm_setting_is_shared_and_applied_live(self):
         import fm_link

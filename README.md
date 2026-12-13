@@ -21,7 +21,7 @@ into, and the host tools (browser flasher and provisioner) — lives in
 ATAK <-> this app <-> radio <-> [air] <-> radio <-> this app <-> ATAK
 ```
 
-<img src="docs/images/status.png" width="260" alt="The app's Status tab">
+<img src="docs/images/status.png" width="260" alt="The app's Home tab">
 
 Everything else is in the **[User guide](docs/USER-GUIDE.md)**: every screen
 and button, and the routing and repeating rules for RNodes and Meshtastic
@@ -78,7 +78,7 @@ number in them matters, it is repeated in the comment that cites them.
    and share it: *Status → Share settings* on that phone, *Scan QR* on the
    others.
 
-4. **Check they match:** the **Network key** line on the Status tab (key,
+4. **Check they match:** the **Network key** line on the Home tab (key,
    preset and frequency) must read the same on every phone.
 
 5. **Point ATAK at the app.** In ATAK, go to *Settings → Network Preferences*
@@ -87,7 +87,7 @@ number in them matters, it is repeated in the comment that cites them.
 
 6. **Check it works.** Move a marker. It should show up on the other phone in
    about a second, and the other node should appear under *Nodes* on the
-   Status tab.
+   Home tab.
 
 If a node doesn't show up, it is nearly always a passphrase or radio setting
 that doesn't match. See [Troubleshooting](docs/USER-GUIDE.md#12-troubleshooting).

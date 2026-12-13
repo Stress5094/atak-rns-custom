@@ -93,7 +93,7 @@ FM_MAX_PAYLOAD = FM_MAX_PACKET - mesh.OVERHEAD
 # carries" against "what the position path needs" -- and their having differed is
 # the whole content of the change. If they diverge again the position path has
 # broken again, and this is where that shows.
-SA_CAPABLE_PAYLOAD = 113
+SA_CAPABLE_PAYLOAD = 112   # 113 before mesh frame format 2 added a byte
 
 
 def setUpModule():
@@ -3104,7 +3104,11 @@ class TestRangeTestFixRidesTheBeacon(unittest.TestCase):
                         src.index("_note_peer_frame("))
 
     def test_the_beacon_sender_attaches_it(self):
-        src = inspect.getsource(rns_bridge._send_one_beacon)
+        # Built in _encode_beacon_within (which trims to the FM budget), and
+        # _send_one_beacon must go through it.
+        self.assertIn("_encode_beacon_within(",
+                      inspect.getsource(rns_bridge._send_one_beacon))
+        src = inspect.getsource(rns_bridge._encode_beacon_within)
         self.assertIn("fix=_range_test_beacon_fix()", src)
 
 
@@ -4191,7 +4195,7 @@ class TestExhaustedMeshStopsTransmitting(unittest.TestCase):
         self._orig_logged = rns_bridge._tx_stopped_logged
         rns_bridge._tx_stopped_logged = None
         self.exhausted = mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1),
-                                   epoch=256)
+                                   epoch=mesh.EPOCH_SPACE)
         rns_bridge._mesh = self.exhausted
 
     def tearDown(self):
@@ -4216,7 +4220,7 @@ class TestExhaustedMeshStopsTransmitting(unittest.TestCase):
 
     def test_status_carries_the_counter_used(self):
         import json
-        self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], 256)
+        self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], mesh.EPOCH_SPACE)
         rns_bridge._mesh = mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1),
                                      epoch=241)
         self.assertEqual(json.loads(rns_bridge.get_status())["tx_counter_used"], 241)
@@ -5210,3 +5214,68 @@ class TestTheWipeTakesTheReticulumIdentity(_AutoEraseBase):
         self.write_secrets()
         rns_bridge._erase_all_settings()
         self.assertTrue(os.path.exists(os.path.join(bystander, "keep")))
+
+
+class BeaconFitsTheFmBudgetTest(unittest.TestCase):
+    """Review: with the 13 B envelope, a beacon carrying three heard-tags no
+    longer fit the small H_256_768_22 code. It now trims its extras."""
+
+    def setUp(self):
+        self._orig = rns_bridge._max_payload_fm
+
+    def tearDown(self):
+        rns_bridge._max_payload_fm = self._orig
+
+    def test_extras_are_dropped_until_it_fits(self):
+        tags = [cot_codec.heard_tag("abcdef12", i) for i in range(3)]
+        rns_bridge._max_payload_fm = 10_000
+        full = rns_bridge._encode_beacon_within(rns_bridge.LINK_FM, 1, 0, None,
+                                                tags, None)
+        rns_bridge._max_payload_fm = len(full) - 1
+        trimmed = rns_bridge._encode_beacon_within(rns_bridge.LINK_FM, 1, 0,
+                                                   None, tags, None)
+        self.assertLessEqual(len(trimmed), len(full) - 1)
+        # The newest tag survives; the oldest went first.
+        b = cot_codec.decode_beacon(trimmed, "a1b2c3")
+        self.assertIn(tags[-1], b.heard)
+        self.assertNotIn(tags[0], b.heard)
+
+    def test_other_links_are_untouched(self):
+        rns_bridge._max_payload_fm = 1
+        tags = [cot_codec.heard_tag("abcdef12", i) for i in range(3)]
+        f = rns_bridge._encode_beacon_within("lora", 1, 0, None, tags, None)
+        self.assertEqual(len(cot_codec.decode_beacon(f, "a1b2c3").heard), 3)
+
+
+class NodeNameTest(unittest.TestCase):
+    """The name a person chooses reaches the beacon and the status cleaned
+    the same way, and the status says what teammates will see."""
+
+    def setUp(self):
+        self._name = rns_bridge._node_name
+
+    def tearDown(self):
+        rns_bridge._node_name = self._name
+
+    def test_set_node_name_cleans_and_caps_at_the_beacon_budget(self):
+        self.assertEqual(rns_bridge.set_node_name("  Alex   Pixel \n"), "Alex Pixel")
+        self.assertLessEqual(
+            len(rns_bridge.set_node_name("x" * 60).encode("utf-8")),
+            rns_bridge._BEACON_NAME_MAX_B)
+
+    def test_what_the_phone_shows_is_what_the_beacon_carries(self):
+        name = rns_bridge.set_node_name("A very long phone name indeed")
+        self.assertEqual(rns_bridge._beacon_safe_str(name, rns_bridge._BEACON_NAME_MAX_B), name)
+
+    def test_the_status_label_is_name_then_id(self):
+        import json
+        rns_bridge.set_node_name("Alex")
+        st = json.loads(rns_bridge.get_status())
+        self.assertEqual(st["name"], "Alex")
+        self.assertEqual(st["label"], "Alex \u00b7 " + st["node_id"])
+
+    def test_a_cleared_name_falls_back_to_the_id(self):
+        import json
+        rns_bridge.set_node_name("")
+        st = json.loads(rns_bridge.get_status())
+        self.assertEqual(st["label"], st["node_id"])

@@ -36,6 +36,7 @@ void TxPolicy::reset() {
     // The tracked-receiver default. A duty-cycled node raises it through
     // set_min_distance_m(), which must therefore be called AFTER any reset().
     min_distance_m_ = TX_MIN_DISTANCE_M;
+    distance_counts_ = true;
     max_move_m_ = 0.0;
 }
 
@@ -57,7 +58,8 @@ TxReason TxPolicy::decide(int32_t lat_e7, int32_t lon_e7, double now_s,
     // Either signal will do. Speed says "I am moving now", with nothing to
     // accumulate first; distance says "I have ended up somewhere else", which
     // still catches a creep too slow to break the speed threshold.
-    const bool moved_far = d >= min_distance_m_ && d < TX_IMPLAUSIBLE_MOVE_M;
+    const bool moved_far = distance_counts_ && d >= min_distance_m_ &&
+                           d < TX_IMPLAUSIBLE_MOVE_M;
     const bool moved = fix_mature && (moved_far || speed_moving);
 
     if (moved && !moving_) return TX_ONSET;        // never rate-limited
@@ -79,7 +81,8 @@ void TxPolicy::commit(int32_t lat_e7, int32_t lon_e7, double now_s,
         // is to show what the threshold is being asked to reject.
         if (d < TX_IMPLAUSIBLE_MOVE_M && d > max_move_m_) max_move_m_ = d;
         moving_ = speed_moving ||
-                  (d >= min_distance_m_ && d < TX_IMPLAUSIBLE_MOVE_M);
+                  (distance_counts_ && d >= min_distance_m_ &&
+                   d < TX_IMPLAUSIBLE_MOVE_M);
     }
     have_last_ = true;
     last_lat_e7_ = lat_e7;

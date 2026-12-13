@@ -40,6 +40,8 @@ IMPORTANT: the on-device interpreter is CPython 3.9 (Chaquopy). Keep this module
 3.8-compatible anyway, like its siblings.
 """
 
+import node_names
+
 # The node list's values, so the two views agree; see the module docstring for
 # where they come from. TestKotlinAgrees holds them equal to MainActivity's.
 SNR_WARN_DB = 0.0
@@ -124,7 +126,7 @@ def build(me, peers, connected_s, beacon_interval_s, probable=None):
         lines.extend(peer_lines)
         nodes.append({
             "node_id": node_id,
-            "label": peer.get("name") or node_id,
+            "label": node_names.with_id(peer.get("name"), node_id),
             "callsign": peer.get("callsign") or "",
             "age_s": peer.get("age_s"),
             # Inner ring for a node heard first-hand on ANY radio within the
@@ -151,7 +153,7 @@ def build(me, peers, connected_s, beacon_interval_s, probable=None):
     return {
         "me": {
             "node_id": me_id,
-            "label": me.get("name") or me_id or "",
+            "label": node_names.with_id(me.get("name"), me_id),
             "callsign": me.get("callsign") or "",
             "radios": list(me.get("radios") or []),
         },

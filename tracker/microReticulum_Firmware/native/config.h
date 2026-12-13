@@ -109,6 +109,10 @@ struct Config {
     // share a host. The old default, 8080, collided with OpenTAKServer's
     // web UI and older FreeTAKServer's HTTP API.
     uint16_t kiss_ws_port    = 47814;
+    // Extra browser origins allowed to open the WebSocket console, comma-
+    // separated. Loopback origins are always allowed; "null" (a console.html
+    // opened from disk) only if listed here.
+    std::string kiss_ws_allowed_origins;
 };
 
 extern Config g_config;

@@ -20,6 +20,8 @@ down in tests: stretching is what makes derivation slow, and slowness is the
 point in production and pure cost here.
 """
 
+import json
+import os
 import random
 import unittest
 
@@ -28,6 +30,7 @@ import mesh
 
 ME = "aa11bb"
 PEER = "cc22dd"
+THIRD = "ee33ff"
 
 # A stand-in for whatever cot_codec produced. The mesh layer is deliberately
 # indifferent to the inner frame's type, so most tests do not need a real one.
@@ -215,15 +218,16 @@ class TestAuthentication(unittest.TestCase):
         outsider = node(PEER, passphrase="not the squad passphrase")
         self.assertIsNone(outsider.unwrap(self.packet))
 
-    def test_hops_is_rewritable_by_design(self):
-        # Excluded from the AAD so a relay can decrement it, exactly like an IP
-        # TTL. The cost is that anyone can rewrite it, which is why it is
-        # clamped rather than trusted.
-        bad = bytearray(self.packet)
-        bad[7] = 200
-        got = self.rx.unwrap(bytes(bad))
-        self.assertIsNotNone(got)
-        self.assertEqual(got.hops, mesh.MAX_HOPS)
+    def test_a_rewritten_hop_count_is_rejected(self):
+        # Frame format 2: hops is authenticated (relays re-seal), so an
+        # outsider can no longer make a relayed copy look direct or buy extra
+        # hops. Format 1 accepted this and only clamped it.
+        for forged in (200, mesh.MAX_HOPS, 0):
+            bad = bytearray(self.packet)
+            if bad[mesh.HEADER_LEN - 1] == forged:
+                continue
+            bad[mesh.HEADER_LEN - 1] = forged
+            self.assertIsNone(self.rx.unwrap(bytes(bad)), forged)
 
     def test_truncated_packets_are_rejected_not_raised(self):
         for n in range(0, mesh.HEADER_LEN + mesh.TAG_LEN + 1):
@@ -409,7 +413,7 @@ class TestLoadEpoch(unittest.TestCase):
 
     def test_exhaustion_is_per_key(self):
         with open(self.path, "w") as f:
-            f.write('{"counters": {"aaaa": 255, "bbbb": 3}}')
+            f.write('{"counters": {"aaaa": 65535, "bbbb": 3}}')
         self.assertEqual(mesh.load_epoch(self.path, "aaaa").exhausted,
                          mesh.EXHAUSTED_SPACE)
         c = mesh.load_epoch(self.path, "bbbb")
@@ -417,7 +421,7 @@ class TestLoadEpoch(unittest.TestCase):
         # Returning to the exhausted key still refuses; nothing was reset.
         again = mesh.load_epoch(self.path, "aaaa")
         self.assertEqual(again.exhausted, mesh.EXHAUSTED_SPACE)
-        self.assertEqual(self._stored()["counters"]["aaaa"], 255)
+        self.assertEqual(self._stored()["counters"]["aaaa"], 65535)
 
     def test_a_malformed_map_counts_as_a_lost_file(self):
         for junk in ('{"counters": []}', '{"counters": {"a": -1}}',
@@ -449,22 +453,29 @@ class TestLoadEpoch(unittest.TestCase):
 
     def test_the_counter_is_never_masked(self):
         with open(self.path, "w") as f:
-            f.write('{"counters": {"%s": 254}}' % self.FP)
-        self.assertEqual(mesh.load_epoch(self.path, self.FP).counter, 255)
+            f.write('{"counters": {"%s": 65534}}' % self.FP)
+        self.assertEqual(mesh.load_epoch(self.path, self.FP).counter, 65535)
         c = mesh.load_epoch(self.path, self.FP)
-        self.assertEqual((c.counter, c.exhausted), (256, mesh.EXHAUSTED_SPACE))
-        # Exhaustion does not advance the stored counter: it still says 255.
-        self.assertEqual(self._stored()["counters"][self.FP], 255)
+        self.assertEqual((c.counter, c.exhausted), (65536, mesh.EXHAUSTED_SPACE))
+        # Exhaustion does not advance the stored counter: it still says 65535.
+        self.assertEqual(self._stored()["counters"][self.FP], 65535)
 
-    def test_a_legacy_255_is_exhausted_under_the_current_key(self):
+    def test_a_legacy_255_is_no_longer_exhausted(self):
+        # Format 1 stopped at 256; format 2 carries on from it.
         with open(self.path, "w") as f:
             f.write("255")
+        c = mesh.load_epoch(self.path, self.FP)
+        self.assertEqual((c.counter, c.exhausted), (256, None))
+
+    def test_a_legacy_65535_is_exhausted_under_the_current_key(self):
+        with open(self.path, "w") as f:
+            f.write("65535")
         self.assertEqual(mesh.load_epoch(self.path, self.FP).exhausted,
                          mesh.EXHAUSTED_SPACE)
 
     def test_rekeying_at_exhaustion_clears_it(self):
         with open(self.path, "w") as f:
-            f.write('{"counters": {"%s": 255}}' % self.FP)
+            f.write('{"counters": {"%s": 65535}}' % self.FP)
         self.assertEqual(mesh.load_epoch(self.path, self.FP).exhausted,
                          mesh.EXHAUSTED_SPACE)
         c = mesh.load_epoch(self.path, "9999")
@@ -489,33 +500,38 @@ class TestCounterWarning(unittest.TestCase):
     def _mesh(self, counter):
         return mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1), epoch=counter)
 
-    def test_239_has_no_warning(self):
-        m = self._mesh(239)
-        self.assertNotIn("COUNTER LOW", m.summary_line())
-        self.assertEqual(m.stats()["nonce_counter"], 239)
+    def test_the_space_is_sixteen_bits(self):
+        self.assertEqual(mesh.EPOCH_SPACE, 65536)
+        self.assertEqual(mesh.COUNTER_WARN_AT, 65536 - 1024)
 
-    def test_240_warns_with_the_count(self):
+    def test_below_the_threshold_has_no_warning(self):
+        m = self._mesh(mesh.COUNTER_WARN_AT - 1)
+        self.assertNotIn("COUNTER LOW", m.summary_line())
+        self.assertEqual(m.stats()["nonce_counter"], mesh.COUNTER_WARN_AT - 1)
+
+    def test_the_threshold_warns_with_the_count(self):
         m = self._mesh(mesh.COUNTER_WARN_AT)
-        self.assertEqual(mesh.COUNTER_WARN_AT, 240)
-        self.assertIn("COUNTER LOW: 240 of 256 used", m.summary_line())
+        self.assertIn("COUNTER LOW: 64512 of 65536 used", m.summary_line())
         self.assertIn("change the passphrase soon", m.summary_line())
 
-    def test_255_still_warns(self):
-        self.assertIn("COUNTER LOW: 255 of 256 used", self._mesh(255).summary_line())
+    def test_the_last_value_still_warns(self):
+        self.assertIn("COUNTER LOW: 65535 of 65536 used",
+                      self._mesh(65535).summary_line())
 
-    def test_256_shows_the_stop_not_the_warning(self):
-        line = self._mesh(256).summary_line()
+    def test_the_end_shows_the_stop_not_the_warning(self):
+        line = self._mesh(65536).summary_line()
         self.assertIn("TRANSMIT STOPPED", line)
         self.assertNotIn("COUNTER LOW", line)
 
 
 @skip_without_backend
 class TestEpochExhaustion(unittest.TestCase):
-    def test_counter_255_still_transmits_256_does_not(self):
-        m = node(epoch=255)
-        self.assertEqual(m.next_frame_id(), (255, 0))
+    def test_counter_65535_still_transmits_65536_does_not(self):
+        m = node(epoch=65535)
+        self.assertEqual(m.next_frame_id(), (65535, 0))
         self.assertIsNone(m.tx_stopped())
-        w = node(epoch=256)
+        self.assertIsNone(node(epoch=256).tx_stopped())
+        w = node(epoch=65536)
         with self.assertRaises(mesh.MeshError) as cm:
             w.wrap(INNER)
         self.assertIn("nonce space exhausted", str(cm.exception))
@@ -523,21 +539,23 @@ class TestEpochExhaustion(unittest.TestCase):
 
     def test_unwrap_still_works_when_exhausted(self):
         sender = node(PEER, epoch=3)
-        receiver = node(ME, epoch=256)
+        receiver = node(ME, epoch=65536)
         got = receiver.unwrap(sender.wrap(INNER))
         self.assertEqual(got.frame, INNER)
 
-    def test_a_seq_wrap_into_256_stops_the_mesh_after_that_frame(self):
-        m = node(epoch=255)
+    def test_a_seq_wrap_into_65536_stops_the_mesh_after_that_frame(self):
+        m = node(epoch=65535)
         m._seq = 0xFFFF
-        self.assertEqual(m.next_frame_id(), (255, 0xFFFF))
+        self.assertEqual(m.next_frame_id(), (65535, 0xFFFF))
         with self.assertRaises(mesh.MeshError):
             m.next_frame_id()
         self.assertIn("TRANSMIT STOPPED", m.summary_line())
 
-    def test_the_wire_epoch_is_the_low_byte(self):
-        m = node(epoch=200)
-        self.assertEqual(m.next_frame_id()[0], 200)
+    def test_the_wire_epoch_is_two_bytes(self):
+        m = node(epoch=0x1234)
+        self.assertEqual(m.next_frame_id()[0], 0x1234)
+        packet = m.wrap(INNER)
+        self.assertEqual(packet[4:6], b"\x12\x34")
 
     def test_a_failed_save_on_wrap_stops_transmit(self):
         m = node(epoch=5, on_epoch_change=lambda c: False)
@@ -553,7 +571,7 @@ class TestEpochExhaustion(unittest.TestCase):
         self.assertNotIn("COUNTER FILE WAS LOST", m.summary_line())
 
     def test_stats_carry_the_stop(self):
-        self.assertIn("tx_stopped", node(epoch=256).stats())
+        self.assertIn("tx_stopped", node(epoch=65536).stats())
         self.assertNotIn("tx_stopped", node(epoch=1).stats())
 
 
@@ -649,14 +667,24 @@ class TestReplay(unittest.TestCase):
         clock.advance(301.0)
         self.assertTrue(rx.unwrap(packet).duplicate)
 
-    def test_rewriting_hops_does_not_evade_duplicate_detection(self):
-        # hops is unauthenticated, so it is the obvious thing to change when
-        # trying to get a recorded frame accepted twice. It is not in the id.
+    def test_rewriting_hops_does_not_get_a_recording_accepted_twice(self):
+        # The obvious thing to change when replaying: in format 1 it was
+        # unauthenticated. Now the tag fails outright.
         rx = node(PEER)
-        packet = bytearray(node(ME).wrap(INNER))
+        packet = bytearray(node(ME).wrap(INNER, hops=3))
         rx.unwrap(bytes(packet))
-        packet[7] = 4
-        self.assertTrue(rx.unwrap(bytes(packet)).duplicate)
+        packet[mesh.HEADER_LEN - 1] = 2
+        self.assertIsNone(rx.unwrap(bytes(packet)))
+
+    def test_a_genuinely_relayed_copy_is_a_duplicate(self):
+        # A re-sealed copy has the same (origin, epoch, seq), so it is caught
+        # as a duplicate even though every byte after the header differs.
+        rx = node(PEER)
+        packet = node(ME).wrap(INNER, hops=3)
+        relayed = node(THIRD).forward(packet)
+        self.assertNotEqual(packet[mesh.HEADER_LEN:], relayed[mesh.HEADER_LEN:])
+        self.assertFalse(rx.unwrap(packet).duplicate)
+        self.assertTrue(rx.unwrap(relayed).duplicate)
 
     def test_a_node_hears_its_own_traffic_as_fresh_then_duplicate(self):
         m = node(ME)
@@ -979,13 +1007,17 @@ class TestReplayWindow(unittest.TestCase):
         self.assertEqual(self.rx.stats()["replayed_unknown_epoch"], 1)
         self.assertIn("replayed=1", self.rx.summary_line())
 
-    def test_serial_comparison_across_the_byte_boundary(self):
-        self.rx.unwrap(node(ME, epoch=254).wrap(INNER))
-        # Counter 256+ can't transmit, but a PEER'S wire epoch 255 -> 1 (d=2)
-        # is "newer" in serial arithmetic and must not be mistaken for old.
+    def test_the_sixteen_bit_epoch_is_compared_in_full(self):
+        # Format 1 had one byte and serial arithmetic; format 2's epoch never
+        # wraps, so 255 -> 256 is newer and 300 -> 44 is older.
         rx = mesh.Mesh(PEER, key())
         rx.unwrap(node(ME, epoch=255).wrap(INNER))
-        self.assertFalse(rx.unwrap(node(ME, epoch=1).wrap(INNER)).duplicate)
+        got = rx.unwrap(node(ME, epoch=256).wrap(INNER))
+        self.assertIsNotNone(got)
+        self.assertEqual(got.epoch, 256)
+        self.assertFalse(got.duplicate)
+        rx.unwrap(node(ME, epoch=300).wrap(INNER))
+        self.assertIsNone(rx.unwrap(node(ME, epoch=44).wrap(INNER)))
 
     def test_unauthenticated_frames_never_touch_the_window(self):
         packet = bytearray(self._frames(1)[0])
@@ -1058,8 +1090,9 @@ if __name__ == "__main__":
 
 @skip_without_backend
 class TestForward(unittest.TestCase):
-    """Relaying passes the original packet through untouched apart from the hop
-    count, which is the entire reason that byte sits outside the AAD."""
+    """Relaying keeps the sender's identity (origin, epoch, seq) and spends one
+    hop. Since frame format 2 the relay re-seals, so the hop count is
+    authenticated like the rest of the header."""
 
     def setUp(self):
         self.key = mesh.derive_key("forward test", rounds=1)
@@ -1187,3 +1220,163 @@ class TestForward(unittest.TestCase):
         relayed = self.hop.forward(packet)
         self.assertFalse(self.far.unwrap(relayed).duplicate)
         self.assertTrue(self.far.unwrap(relayed).duplicate)
+
+
+@skip_without_backend
+class TestFrameFormat2(unittest.TestCase):
+    """The envelope introduced 2026-12: a two-byte epoch, the hop count in the
+    nonce and the AAD, and a relay that re-seals."""
+
+    def setUp(self):
+        self.k = key()
+        self.sender = mesh.Mesh(ME, self.k, epoch=0x0102)
+        self.hop = mesh.Mesh(THIRD, self.k)
+        self.rx = mesh.Mesh(PEER, self.k)
+
+    def test_the_header_layout(self):
+        p = self.sender.wrap(INNER, hops=3)
+        self.assertEqual(mesh.HEADER_LEN, 9)
+        self.assertEqual(mesh.OVERHEAD, 13)
+        self.assertEqual(p[0], codec.CTRL_MESH)
+        self.assertEqual(codec.CTRL_MESH, 0xFE)
+        self.assertEqual(codec.CTRL_CLEAR, 0xFF)
+        self.assertEqual(p[1:4], bytes.fromhex(ME))
+        self.assertEqual(p[4:6], b"\x01\x02")
+        self.assertEqual(p[6:8], b"\x00\x00")
+        self.assertEqual(p[8], 3)
+        self.assertEqual(len(p), len(INNER) + mesh.OVERHEAD)
+
+    def test_the_nonce_is_the_header_then_the_format(self):
+        header = bytes.fromhex("fe" "aa11bb" "0102" "0304" "05")
+        self.assertEqual(mesh._nonce(header),
+                         bytes.fromhex("aa11bb" "0102" "0304" "05" "000000" "02"))
+
+    def test_a_format_2_nonce_never_equals_a_format_1_nonce(self):
+        # Format 1's nonce ended in six zero bytes; format 2's always ends in 02.
+        for _ in range(200):
+            header = bytes([0xFE]) + bytes(random.getrandbits(8) for _ in range(8))
+            self.assertEqual(mesh._nonce(header)[-1], 2)
+
+    def test_a_relayed_copy_is_re_sealed_not_passed_through(self):
+        p = self.sender.wrap(INNER, hops=3)
+        f = self.hop.forward(p)
+        self.assertEqual(f[:8], p[:8])
+        self.assertEqual(f[8], 2)
+        self.assertNotEqual(f[mesh.HEADER_LEN:], p[mesh.HEADER_LEN:])
+        got = self.rx.unwrap(f)
+        self.assertEqual((got.frame, got.hops), (INNER, 2))
+
+    def test_two_relays_produce_the_same_bytes(self):
+        # Deterministic re-seal: same key, nonce, AAD and plaintext. Nothing
+        # about the keystream is revealed by two relays repeating each other.
+        p = self.sender.wrap(INNER, hops=3)
+        other = mesh.Mesh("123456", self.k)
+        self.assertEqual(self.hop.forward(p), other.forward(p))
+
+    def test_a_relay_cannot_forward_what_it_cannot_verify(self):
+        p = self.sender.wrap(INNER, hops=3)
+        outsider = mesh.Mesh("123456", key("another net"))
+        self.assertIsNone(outsider.forward(p))
+        bad = bytearray(p)
+        bad[-1] ^= 1
+        self.assertIsNone(self.hop.forward(bytes(bad)))
+
+    def test_an_outsider_cannot_make_a_relayed_copy_look_direct(self):
+        # The neighbour-table attack format 1 allowed: put the sender's
+        # original hop count back on a relayed copy.
+        f = bytearray(self.hop.forward(self.sender.wrap(INNER, hops=3)))
+        f[mesh.HEADER_LEN - 1] = 3
+        self.assertIsNone(self.rx.unwrap(bytes(f)))
+
+    def test_a_format_1_frame_is_reported_not_called_noise(self):
+        old = bytearray(self.sender.wrap(INNER))
+        old[0] = (codec.PROTOCOL_VERSION << 4) | codec.LEGACY_T_MESH
+        self.assertIsNone(self.rx.unwrap(bytes(old)))
+        st = self.rx.stats()
+        self.assertEqual(st["wrong_version"], 1)
+        self.assertEqual(st["peer_frame_format"], 1)
+        self.assertEqual(st["frame_format"], 2)
+        self.assertIn("FRAME FORMAT 1 WHILE ON 2", self.rx.summary_line())
+
+    def test_a_format_1_clear_frame_is_reported_too(self):
+        old = bytes([(codec.PROTOCOL_VERSION << 4) | codec.LEGACY_T_CLEAR]) + b"x" * 20
+        self.rx.accept_clear = True
+        self.assertIsNone(self.rx.unwrap(old))
+        self.assertEqual(self.rx.stats()["peer_frame_format"], 1)
+
+
+class TestPeerEpochFloors(unittest.TestCase):
+    """The replay window's memory across a restart of the RECEIVER."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "floors")
+        self.o = b"\xaa\x11\xbb"
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def window(self, fp="abcd"):
+        return mesh.ReplayWindow(floors=mesh.PeerEpochStore(fp, self.path))
+
+    def test_an_older_epoch_is_refused_after_a_restart(self):
+        w = self.window()
+        self.assertEqual(w.check(self.o, 7, 3), mesh.REPLAY_ACCEPT)
+        w2 = self.window()                      # this node restarted
+        self.assertEqual(w2.check(self.o, 6, 900), mesh.REPLAY_REJECT)
+        self.assertEqual(w2.check(self.o, 7, 4), mesh.REPLAY_ACCEPT)
+
+    def test_without_floors_the_old_behaviour_is_kept(self):
+        mesh.ReplayWindow().check(self.o, 7, 3)
+        self.assertEqual(mesh.ReplayWindow().check(self.o, 6, 1),
+                         mesh.REPLAY_ACCEPT)
+
+    def test_an_advance_is_saved_and_a_floor_never_drops(self):
+        w = self.window()
+        w.check(self.o, 7, 3)
+        w.check(self.o, 9, 0)
+        self.assertEqual(self.window().floors.get(self.o), 9)
+        st = mesh.PeerEpochStore("abcd", self.path)
+        st.record(self.o, 2)
+        self.assertEqual(st.get(self.o), 9)
+
+    def test_floors_are_per_key(self):
+        self.window("abcd").check(self.o, 50, 0)
+        self.assertEqual(self.window("ffff").check(self.o, 0, 0),
+                         mesh.REPLAY_ACCEPT)
+        self.assertEqual(self.window("abcd").check(self.o, 49, 0),
+                         mesh.REPLAY_REJECT)
+
+    def test_only_a_handful_of_keys_are_kept(self):
+        for i in range(mesh.MAX_PEER_FLOOR_KEYS + 2):
+            self.window("k%d" % i).check(self.o, 5, 0)
+        with open(self.path) as f:
+            kept = json.load(f)["floors"]
+        self.assertEqual(len(kept), mesh.MAX_PEER_FLOOR_KEYS)
+        self.assertNotIn("k0", kept)
+
+    def test_writes_happen_only_when_an_epoch_advances(self):
+        w = self.window()
+        w.check(self.o, 7, 0)
+        before = os.stat(self.path).st_mtime_ns
+        os.utime(self.path, ns=(0, 0))
+        for seq in range(1, 50):
+            w.check(self.o, 7, seq)
+        self.assertEqual(os.stat(self.path).st_mtime_ns, 0)
+        self.assertNotEqual(before, 0)
+
+    def test_a_corrupt_or_missing_file_means_no_floors(self):
+        for junk in ("", "nonsense", "[]", '{"floors": []}',
+                     '{"floors": {"abcd": {"aa11bb": "7"}}}',
+                     '{"floors": {"abcd": {"zz": 7}}}'):
+            with open(self.path, "w") as f:
+                f.write(junk)
+            self.assertIsNone(mesh.PeerEpochStore("abcd", self.path).get(self.o), junk)
+        self.assertIsNone(mesh.PeerEpochStore("abcd", self.dir + "/none").get(self.o))
+
+    def test_an_unwritable_path_keeps_the_floor_in_memory(self):
+        st = mesh.PeerEpochStore("abcd", self.dir + "/no/such/dir/f")
+        self.assertFalse(st.record(self.o, 4))
+        self.assertEqual(st.get(self.o), 4)

@@ -105,14 +105,14 @@ class ConsoleTest(unittest.TestCase):
             self.assertIn(key, env)
         self.assertIn("busy", env["state"])
         self.assertEqual(self.req("/api/rnode/flash",
-                                  {"port_index": 999}, token="wrong")[0], 403)
+                                  {"port": "/dev/ttyNOPE"}, token="wrong")[0], 403)
         self.assertEqual(self.req("/api/rnode/flash",
-                                  {"port_index": 999})[0], 400)
+                                  {"port": "/dev/ttyNOPE"})[0], 400)
         self.assertEqual(self.req("/api/rnode/install",
-                                  {"port_index": 999, "board": "heltec-v4",
+                                  {"port": "/dev/ttyNOPE", "board": "heltec-v4",
                                    "band": 2}, token="wrong")[0], 403)
         self.assertEqual(self.req("/api/rnode/install",
-                                  {"port_index": 999, "board": "heltec-v4",
+                                  {"port": "/dev/ttyNOPE", "board": "heltec-v4",
                                    "band": 2})[0], 400)
 
     def test_board_catalogue_matches_rnodeconf(self):
@@ -235,12 +235,15 @@ class ConsoleTest(unittest.TestCase):
 
     def test_flash_and_provision_guards(self):
         self.assertEqual(self.req("/api/flash",
-                                  {"port_index": 0, "image_index": 0},
+                                  {"port": "/dev/ttyNOPE", "image": "x.bin"},
                                   token="wrong")[0], 403)
         self.assertEqual(self.req("/api/flash",
-                                  {"port_index": 999, "image_index": 0})[0], 400)
+                                  {"port": "/dev/ttyNOPE", "image": "x.bin"})[0], 400)
+        # The old index form is refused, never guessed at (review finding 8).
+        self.assertEqual(self.req("/api/flash",
+                                  {"port_index": 0, "image_index": 0})[0], 400)
         self.assertEqual(self.req("/api/provision",
-                                  {"port_index": 0, "passphrase": "x"},
+                                  {"port": "/dev/ttyNOPE", "passphrase": "x"},
                                   token=None)[0], 403)
         self.assertEqual(self.req("/api/provision", {})[0], 400)
         # None of those started a flash: the board state stays idle.
@@ -248,11 +251,33 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(st["busy"])
 
+    def test_the_console_suggests_a_tracker_name(self):
+        self.assertEqual(self.req("/api/suggest-name", token=None)[0], 403)
+        if rtak_console.flash_web is None:
+            self.assertEqual(self.req("/api/suggest-name")[0], 500)
+            return
+        seen = set()
+        for _ in range(10):
+            code, out = self.req("/api/suggest-name")
+            self.assertEqual(code, 200)
+            word, suffix = out["name"].rsplit("-", 1)
+            self.assertEqual(suffix, "trkr")
+            self.assertTrue(word.isalpha())
+            seen.add(out["name"])
+        self.assertGreater(len(seen), 1)
+
+    def test_the_page_has_the_name_boxes_and_the_suggest_button(self):
+        code, page = self.req("/", token=False)
+        self.assertEqual(code, 200)
+        for needle in ('id="nodename"', 'id="callsign"', 'id="suggest"',
+                       "/api/suggest-name"):
+            self.assertIn(needle, page)
+
     def test_node_endpoint_guards(self):
-        self.assertEqual(self.req("/api/node", {"port_index": 0},
+        self.assertEqual(self.req("/api/node", {"port": "/dev/ttyNOPE"},
                                   token="wrong")[0], 403)
-        # An out-of-range index is refused before any port is opened.
-        self.assertEqual(self.req("/api/node", {"port_index": 999})[0], 400)
+        # A port not in the current scan is refused before anything opens.
+        self.assertEqual(self.req("/api/node", {"port": "/dev/ttyNOPE"})[0], 400)
 
     def test_phones_fall_through_to_the_admin_socket(self):
         # No settings server runs against this state, so status says so rather
@@ -260,6 +285,150 @@ class ConsoleTest(unittest.TestCase):
         code, out = self.req("/api/status")
         self.assertIn(code, (200, 500))
         self.assertIsInstance(out, dict)
+
+
+class _FakeUplink(object):
+    """Stands in for TakUplink: no child process."""
+
+    def __init__(self):
+        self.running = False
+        self.starts = 0
+
+    def start(self, config):
+        if self.running:
+            return False, "already running"
+        self.starts += 1
+        self.running = True
+        return True, ""
+
+    def stop(self):
+        was, self.running = self.running, False
+        return (True, "") if was else (False, "not running")
+
+    def status(self):
+        return {"running": self.running, "log": []}
+
+
+class PortOwnershipTest(unittest.TestCase):
+    """Review finding 13: one job per serial port across the whole console."""
+
+    PORT = "/dev/ttyFAKE0"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.console = rtak_console.Console(self._tmp.name, port=0,
+                                            log=lambda m: None)
+        self.console.uplink = _FakeUplink()
+        self._ports = rtak_console._rnode_ports
+        rtak_console._rnode_ports = lambda: [self.PORT]
+
+    def tearDown(self):
+        rtak_console._rnode_ports = self._ports
+        self._tmp.cleanup()
+
+    def test_an_rnode_update_cannot_take_the_gateways_port(self):
+        code, _ = self.console.api("POST", "/api/uplink/start",
+                                   {"rnode_port": self.PORT})
+        self.assertEqual(code, 200)
+        code, out = self.console.api("POST", "/api/rnode/flash",
+                                     {"port": self.PORT})
+        self.assertEqual(code, 409)
+        self.assertIn("TAK gateway", out["error"])
+
+    def test_a_second_start_does_not_launch_a_second_gateway(self):
+        self.assertEqual(self.console.api("POST", "/api/uplink/start",
+                                          {"rnode_port": self.PORT})[0], 200)
+        self.assertEqual(self.console.api("POST", "/api/uplink/start",
+                                          {"rnode_port": self.PORT})[0], 409)
+        self.assertEqual(self.console.uplink.starts, 1)
+
+    def test_stopping_frees_the_port(self):
+        self.console.api("POST", "/api/uplink/start", {"rnode_port": self.PORT})
+        self.console.api("POST", "/api/uplink/stop", {})
+        self.assertIsNone(self.console.ports.holder(self.PORT))
+
+    def test_a_gateway_that_died_frees_its_port(self):
+        self.console.api("POST", "/api/uplink/start", {"rnode_port": self.PORT})
+        self.console.uplink.running = False          # the child exited
+        self.assertIsNone(self.console.ports.holder(self.PORT))
+
+    def test_the_console_stopping_stops_the_gateway(self):
+        self.console.start()
+        self.console.api("POST", "/api/uplink/start", {"rnode_port": self.PORT})
+        self.console.stop()
+        self.assertFalse(self.console.uplink.running)
+
+    def test_a_second_rnode_job_does_not_strand_the_first_jobs_port(self):
+        # Review: the refused second request used to overwrite and then clear
+        # the running job's on_finish, so its port stayed locked for good.
+        rtak_console._rnode_ports = lambda: [self.PORT, "/dev/ttyFAKE1"]
+        self.console.ports.claim(self.PORT, self.console.RNODE_OWNER)
+        released = []
+        self.console.rnode.state.busy = True
+        self.console.rnode.state.on_finish = lambda: released.append(1)
+        code, _ = self.console.api("POST", "/api/rnode/flash",
+                                   {"port": "/dev/ttyFAKE1"})
+        self.assertEqual(code, 409)
+        self.assertIsNone(self.console.ports.holder("/dev/ttyFAKE1"))
+        self.console.rnode.state.finish(True)
+        self.assertEqual(released, [1])
+
+    def test_a_failed_rnode_start_releases_the_port(self):
+        rtak_console._rnodeconf_path_orig = rtak_console._rnodeconf_path
+        rtak_console._rnodeconf_path = lambda: None
+        try:
+            code, _ = self.console.api("POST", "/api/rnode/flash",
+                                       {"port": self.PORT})
+        finally:
+            rtak_console._rnodeconf_path = rtak_console._rnodeconf_path_orig
+        self.assertEqual(code, 400)
+        self.assertIsNone(self.console.ports.holder(self.PORT))
+
+
+class MeshViewStalenessTest(unittest.TestCase):
+    """Review finding 14: a dead gateway's picture is never shown as live."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.console = rtak_console.Console(self._tmp.name, port=0,
+                                            log=lambda m: None)
+        self.console.uplink = _FakeUplink()
+        self.path = os.path.join(self._tmp.name, "mesh_status.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, **view):
+        with open(self.path, "w") as f:
+            json.dump(dict({"ok": True, "nodes": [{"node_id": "aa"}],
+                            "lines": []}, **view), f)
+
+    def test_not_running_is_stale_even_with_a_file(self):
+        self.write(updated=1000.0)
+        v = self.console._mesh_view(now=1001.0)
+        self.assertTrue(v["stale"])
+        self.assertEqual(v["nodes"], [])
+
+    def test_fresh_while_running(self):
+        self.console.uplink.running = True
+        self.write(updated=1000.0, server_connected=True)
+        v = self.console._mesh_view(now=1003.0)
+        self.assertFalse(v["stale"])
+        self.assertTrue(v["server_connected"])
+
+    def test_a_file_that_is_not_an_object_reads_as_stale(self):
+        self.console.uplink.running = True
+        for junk in ("[]", "null", "3"):
+            with open(self.path, "w") as f:
+                f.write(junk)
+            self.assertTrue(self.console._mesh_view(now=1000.0)["stale"], junk)
+
+    def test_old_or_unstamped_reads_as_stale(self):
+        self.console.uplink.running = True
+        self.write(updated=1000.0)
+        self.assertTrue(self.console._mesh_view(now=1000.0 + 60)["stale"])
+        self.write()
+        self.assertTrue(self.console._mesh_view(now=1000.0)["stale"])
 
 
 if __name__ == "__main__":

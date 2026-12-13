@@ -536,6 +536,34 @@ def new_passphrase(words=6):
     return passphrase_gen.generate(words), passphrase_gen.bits(words)
 
 
+def suggest_tracker_name():
+    """A name for a new tracker: one everyday word, then "trkr" ("maple-trkr").
+
+    Drawn from the same word list as the passphrase generator, so a name made
+    here is one the phone's own suggestion could have produced. It is only a
+    suggestion: the node name and the callsign are separate fields, and either
+    can be typed over.
+    """
+    cand = app_python()
+    if cand:
+        sys.path.insert(0, cand)
+    import node_names
+    return node_names.tracker_name()
+
+
+# What the firmware's two fields hold, NUL included (meshrelay_adapter.cpp:
+# g_node_name[32], g_callsign[24]). A longer value is cut by strncpy with no
+# word of it, so it is refused here instead.
+MAX_NODE_NAME_BYTES = 31
+MAX_CALLSIGN_BYTES = 23
+
+
+def _check_label(what, value, limit):
+    if value and len(value.encode("utf-8")) > limit:
+        raise ProvisionError("%s %r is too long: the tracker keeps at most %d "
+                             "bytes" % (what, value, limit))
+
+
 # -- subcommands ------------------------------------------------------------
 
 
@@ -683,6 +711,8 @@ def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None):
     provisioning subsystem, not the ROM bootloader.
     """
     say = emit or print
+    _check_label("node name", node_name, MAX_NODE_NAME_BYTES)
+    _check_label("callsign", callsign, MAX_CALLSIGN_BYTES)
     state, touched, needs_reboot = {}, [], False
 
     def stage(ns, field, value):

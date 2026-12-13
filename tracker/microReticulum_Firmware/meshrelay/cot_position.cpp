@@ -16,7 +16,8 @@ size_t put_uvarint(uint64_t v, uint8_t *out, size_t cap) {
 
 size_t put_svarint(int64_t v, uint8_t *out, size_t cap) {
     // zigzag: small magnitudes stay short whichever sign they have
-    const uint64_t z = (uint64_t)((v << 1) ^ (v >> 63));
+    // Shift as unsigned: left-shifting a negative int64_t is undefined.
+    const uint64_t z = ((uint64_t)v << 1) ^ (uint64_t)(v >> 63);
     return put_uvarint(z, out, cap);
 }
 

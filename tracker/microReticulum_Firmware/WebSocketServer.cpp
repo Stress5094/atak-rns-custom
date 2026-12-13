@@ -1,6 +1,7 @@
 #if defined(ENABLE_WEBSOCKETS) && __has_include(<WiFi.h>)
 
 #include "WebSocketServer.h"
+#include "WsOrigin.h"
 #include "native/ws_shims/base64.h"
 #include "native/ws_shims/sha1.h"
 
@@ -201,6 +202,25 @@ void WebSocketServer::drive_handshake() {
 }
 
 bool WebSocketServer::finish_handshake() {
+#if defined(PORTDUINO)
+    // Any web page can ask a browser to open a WebSocket to 127.0.0.1, and
+    // this one can reprovision the node; refuse origins that are not ours.
+    size_t origin_len = 0;
+    const uint8_t* origin = find_header(req_buf_, req_len_, "Origin",
+                                        &origin_len);
+    if (!ws_origin::allowed(origin, origin_len, allowed_origins_)) {
+        const char* resp =
+            "HTTP/1.1 403 Forbidden\r\n"
+            "Content-Length: 0\r\n\r\n";
+        client_.write(reinterpret_cast<const uint8_t*>(resp),
+                      std::strlen(resp));
+        std::fprintf(stderr, "[ws] refused a browser connection from origin "
+                     "%.*s (add it to kiss_ws_allowed_origins to allow it)\n",
+                     static_cast<int>(origin_len > 100 ? 100 : origin_len),
+                     reinterpret_cast<const char*>(origin));
+        return false;
+    }
+#endif
     size_t key_len = 0;
     const uint8_t* key = find_header(req_buf_, req_len_,
                                      "Sec-WebSocket-Key", &key_len);

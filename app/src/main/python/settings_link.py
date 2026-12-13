@@ -20,10 +20,15 @@ WHERE EACH SETTING LIVES
         from the service at a scheduled switch with ATAK in front, where
         Android refuses the restart trampoline, and live is what lets every
         phone change at the same moment. Only the NET settings travel (the
-        net code); this phone's keying, lead-in, filter and copies stay.
+        net code); this phone's keying, filter and copies stay.
   fm_clear                                    KOTLIN's RadioLink.fmClear,
         passed in as "fm" "clear" and handed back the same way. Applied live
         through rns_bridge.set_fm_clear; travels with the FM group.
+  fm_pre_roll_ms                              KOTLIN's
+        RadioLink.fmSilentLeadInMs, passed in as "fm" "pre_roll_ms" and
+        handed back the same way. Nothing to switch here: the FM service
+        reads it per burst, so saving it is applying it. Travels with the FM
+        group, because a radio that needs it loses its first frame without.
 
 Every entry point takes and returns JSON strings and never raises: the
 screens show {"error": ...} instead.
@@ -114,6 +119,9 @@ def _fm_current():
     # "clear", and then the setting is neither shared from nor applied to it.
     if "clear" in _fm:
         out["fm_clear"] = bool(_fm["clear"])
+    # The same rule for the pre-roll: only once Kotlin says what it is.
+    if "pre_roll_ms" in _fm:
+        out["fm_pre_roll_ms"] = int(_fm["pre_roll_ms"])
     return out
 
 
@@ -191,6 +199,21 @@ def _apply_fm_clear(settings):
     return None
 
 
+def _apply_fm_pre_roll(settings):
+    """One problem string, or None. Nothing runs in Python to switch: the
+    value goes back in _fm_out and Kotlin's save is what the next burst
+    reads."""
+    global _fm_out
+    if "pre_roll_ms" not in _fm:
+        return "this phone's app is too old to set the silent pre-roll"
+    want = int(settings["fm_pre_roll_ms"])
+    if want == int(_fm["pre_roll_ms"]):
+        return None
+    _fm["pre_roll_ms"] = want
+    _fm_out = dict(_fm_out or {}, pre_roll_ms=want)
+    return None
+
+
 def _apply(settings):
     """[] or the problems. Each group is applied whole or not at all."""
     global _coverage_out
@@ -223,6 +246,10 @@ def _apply(settings):
             problems.append(problem)
     if "fm_clear" in settings:
         problem = _apply_fm_clear(settings)
+        if problem:
+            problems.append("FM: " + problem)
+    if "fm_pre_roll_ms" in settings:
+        problem = _apply_fm_pre_roll(settings)
         if problem:
             problems.append("FM: " + problem)
     if "coverage" in settings:
@@ -405,6 +432,8 @@ def _fm_to_share(opts, cur):
         out["fm_custom"] = cur["fm_custom"]
     if "fm_clear" in cur:
         out["fm_clear"] = cur["fm_clear"]
+    if "fm_pre_roll_ms" in cur:
+        out["fm_pre_roll_ms"] = cur["fm_pre_roll_ms"]
     return out
 
 

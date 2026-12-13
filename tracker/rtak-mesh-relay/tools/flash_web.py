@@ -29,6 +29,7 @@ firmware), so presenting them as buttons would be a lie. They are shown,
 greyed, with the reason.
 """
 
+import hmac
 import http.server
 import json
 import os
@@ -48,8 +49,11 @@ DEFAULT_PORT = 8713
 
 # Where a freshly built image shows up, plus the image bundled in the app so a
 # checkout with no PlatformIO build still has something to flash. Listed
-# server-side and chosen by INDEX from the browser, so the page can never ask
-# for an arbitrary path. A frozen PyInstaller build looks beside the exe and in
+# server-side; the browser names one and the server refuses anything not in
+# the CURRENT list, so the page can never ask for an arbitrary path. (It used
+# to send a list INDEX, looked up in a freshly re-sorted list: plugging in a
+# second board between loading the page and pressing Flash shifted the order,
+# and the flash went to a different device.) A frozen PyInstaller build looks beside the exe and in
 # its bundled data directory too.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -134,6 +138,45 @@ class State(object):
 
 
 STATE = State()
+
+
+def claim(first_line):
+    """Mark STATE busy for a new job, atomically. False if a job is running.
+
+    One locked check-and-set: checking under the lock and setting under a
+    second acquisition let two quick clicks both pass the check."""
+    with STATE.lock:
+        if STATE.busy:
+            return False
+        STATE.busy = True
+        STATE.done = None
+        STATE.pct = 0
+        STATE.status = "starting"
+        STATE.log = [first_line]
+        return True
+
+
+def pick(listed, wanted):
+    """`wanted` if it is in `listed` right now, else None. Nothing else is
+    ever opened: not a path the page made up, and not whatever happens to sit
+    at a position in a list that has changed since the page loaded."""
+    if isinstance(wanted, str) and wanted in listed:
+        return wanted
+    return None
+
+
+def host_ok(host_header):
+    """Only a loopback Host. A page that DNS-rebinds its own name to 127.0.0.1
+    reaches this server with its own name in Host, and must not be served the
+    page (which carries the token)."""
+    host = (host_header or "").rsplit(":", 1)[0].strip("[]")
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def token_ok(given):
+    """Constant-time, so the token cannot be recovered a byte at a time."""
+    return hmac.compare_digest((given or "").encode("utf-8"),
+                               TOKEN.encode("utf-8"))
 
 
 def port_hint():
@@ -308,16 +351,18 @@ can recover a board that will not boot.</div>
 const TOKEN = "__TOKEN__";
 const $ = id => document.getElementById(id);
 
-function fill(sel, items, empty) {
+function fill(sel, items, empty, labels) {
   sel.innerHTML = "";
   if (!items.length) {
     const o = document.createElement("option");
     o.textContent = empty; o.disabled = true; sel.appendChild(o);
     return;
   }
+  // The VALUE is the port name or image path itself, never a list position:
+  // the server re-reads its lists and refuses anything no longer in them.
   items.forEach((t, i) => {
     const o = document.createElement("option");
-    o.value = i; o.textContent = t; sel.appendChild(o);
+    o.value = t; o.textContent = labels ? labels[i] : t; sel.appendChild(o);
   });
 }
 
@@ -325,8 +370,8 @@ async function boot() {
   const r = await fetch("/api/env").then(r => r.json());
   fill($("port"), r.ports,
        r.port_hint || "no board found — plug one in and reload");
-  fill($("image"), r.images.map(p => p.split(/[\\/]/).slice(-3).join("/")),
-       "no built image found");
+  fill($("image"), r.images, "no built image found",
+       r.images.map(p => p.split(/[\\/]/).slice(-3).join("/")));
   const tb = $("methods").querySelector("tbody");
   tb.innerHTML = "";
   r.methods.forEach(m => {
@@ -360,7 +405,7 @@ $("prov").onclick = async () => {
   await fetch("/api/provision", {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-    body: JSON.stringify({port_index: +$("port").value,
+    body: JSON.stringify({port: $("port").value,
                           passphrase: $("phrase").value,
                           node_name: $("nodename").value.trim(),
                           callsign: $("callsign").value.trim()})
@@ -374,8 +419,8 @@ $("go").onclick = async () => {
   await fetch("/api/flash", {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-    body: JSON.stringify({port_index: +$("port").value,
-                          image_index: +$("image").value})
+    body: JSON.stringify({port: $("port").value,
+                          image: $("image").value})
   });
 };
 
@@ -427,6 +472,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                      # the flashing log is the interesting one
 
     def do_GET(self):
+        if not host_ok(self.headers.get("Host")):
+            return self._send(403, {"error": "open this page as http://127.0.0.1:PORT/"})
         if self.path == "/":
             return self._send(200, PAGE.replace("__TOKEN__", TOKEN),
                               "text/html; charset=utf-8")
@@ -452,13 +499,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if not host_ok(self.headers.get("Host")):
+            return self._send(403, {"error": "open this page as http://127.0.0.1:PORT/"})
         if self.path == "/api/provision":
             return self._post_provision()
         if self.path != "/api/flash":
             return self._send(404, {"error": "not found"})
         # A page on another origin can POST here but cannot read the token out
         # of our page, so this is what stops a drive-by flashing a board.
-        if self.headers.get("X-Token") != TOKEN:
+        if not token_ok(self.headers.get("X-Token")):
             return self._send(403, {"error": "bad or missing token"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -466,23 +515,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             return self._send(400, {"error": "bad request: %s" % e})
 
-        with STATE.lock:
-            if STATE.busy:
-                return self._send(409, {"error": "already flashing"})
-
-        ports, imgs = esp_flash.candidate_ports(), images()
-        try:
-            port = ports[int(req["port_index"])]
-            image = imgs[int(req["image_index"])]
-        except Exception:
-            return self._send(400, {"error": "no such port or image"})
-
-        with STATE.lock:
-            STATE.busy = True
-            STATE.done = None
-            STATE.pct = 0
-            STATE.status = "starting"
-            STATE.log = ["flashing %s to %s" % (os.path.basename(image), port)]
+        port = pick(esp_flash.candidate_ports(), req.get("port"))
+        image = pick(images(), req.get("image"))
+        if port is None or image is None:
+            return self._send(400, {"error": "no such port or image (reload the page)"})
+        if not claim("flashing %s to %s" % (os.path.basename(image), port)):
+            return self._send(409, {"error": "already flashing"})
         threading.Thread(target=flash_worker, args=(port, image),
                          daemon=True).start()
         return self._send(202, {"started": True})
@@ -490,7 +528,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _post_provision(self):
         # Same origin-token guard as flashing: provisioning writes a network
         # key to whatever board is plugged in, so a drive-by must be refused.
-        if self.headers.get("X-Token") != TOKEN:
+        if not token_ok(self.headers.get("X-Token")):
             return self._send(403, {"error": "bad or missing token"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -498,15 +536,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             return self._send(400, {"error": "bad request: %s" % e})
 
-        with STATE.lock:
-            if STATE.busy:
-                return self._send(409, {"error": "already flashing or provisioning"})
-
-        ports = esp_flash.candidate_ports()
-        try:
-            port = ports[int(req["port_index"])]
-        except Exception:
-            return self._send(400, {"error": "no such port"})
+        port = pick(esp_flash.candidate_ports(), req.get("port"))
+        if port is None:
+            return self._send(400, {"error": "no such port (reload the page)"})
 
         passphrase = str(req.get("passphrase") or "")
         node_name = str(req.get("node_name") or "").strip()
@@ -515,12 +547,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(400, {
                 "error": "nothing to do: enter a passphrase and/or a node name"})
 
-        with STATE.lock:
-            STATE.busy = True
-            STATE.done = None
-            STATE.pct = 0
-            STATE.status = "starting"
-            STATE.log = ["provisioning %s" % port]
+        if not claim("provisioning %s" % port):
+            return self._send(409, {"error": "already flashing or provisioning"})
         threading.Thread(target=provision_worker,
                          args=(port, passphrase, node_name, callsign),
                          daemon=True).start()
@@ -655,30 +683,51 @@ def selftest():
 
     # The guard that matters: a page from another origin can POST here, but
     # cannot read our token, so it must be refused.
-    ok(post({"port_index": 0, "image_index": 0}, token="wrong") == 403,
+    img0 = env["images"][0] if env["images"] else ""
+    ok(post({"port": "/dev/ttyNOPE", "image": img0}, token="wrong") == 403,
        "a request without the token is refused")
-    ok(post({"port_index": 0, "image_index": 0}, token=None) == 403,
+    ok(post({"port": "/dev/ttyNOPE", "image": img0}, token=None) == 403,
        "a request with no token at all is refused")
-    # Indices are validated server-side, so no arbitrary path can be asked for.
-    ok(post({"port_index": 999, "image_index": 0}) == 400,
-       "an out-of-range port is refused")
-    ok(post({"port_index": 0, "image_index": 999}) == 400,
-       "an out-of-range image is refused")
+    ok(post({"port": "/dev/ttyNOPE", "image": img0}, token=TOKEN[:-1]) == 403,
+       "a token one character short is refused")
+    # Names are validated against the CURRENT lists, so no arbitrary path or
+    # device can be asked for, and nothing is chosen by a stale list position.
+    ok(post({"port": "/dev/ttyNOPE", "image": img0}) == 400,
+       "a port not in the current list is refused")
+    ok(post({"port": "/dev/ttyNOPE", "image": "/etc/passwd"}) == 400,
+       "an image not in the current list is refused")
+    ok(post({"port_index": 0, "image_index": 0}) == 400,
+       "the old index form is refused, not guessed at")
     ok(post({}) == 400, "a request naming nothing is refused")
+
+    # DNS rebinding: a hostile page whose name now resolves to 127.0.0.1 sends
+    # its own name in Host. It must not get the page (which holds the token).
+    def get_status(path, host):
+        req = urllib.request.Request(base + path, headers={"Host": host})
+        try:
+            return urllib.request.urlopen(req).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    ok(get_status("/", "evil.example:%d" % srv.server_address[1]) == 403,
+       "a rebound Host does not get the page")
+    ok(get_status("/api/env", "evil.example") == 403,
+       "nor the API")
+    ok(get_status("/", "localhost:%d" % srv.server_address[1]) == 200,
+       "localhost still works")
     ok(json.loads(urllib.request.urlopen(base + "/api/state").read())["busy"]
        is False, "none of those started a flash")
 
     # Provision carries the same origin-token guard and index validation: it
     # writes a network key, so a drive-by must be refused exactly as a flash.
-    ok(post({"port_index": 0, "passphrase": "x"},
+    ok(post({"port": "/dev/ttyNOPE", "passphrase": "x"},
             token="wrong", path="/api/provision") == 403,
        "provision without the token is refused")
-    ok(post({"port_index": 0, "passphrase": "x"},
+    ok(post({"port": "/dev/ttyNOPE", "passphrase": "x"},
             token=None, path="/api/provision") == 403,
        "provision with no token at all is refused")
-    ok(post({"port_index": 999, "passphrase": "x"},
+    ok(post({"port": "/dev/ttyNOPE", "passphrase": "x"},
             path="/api/provision") == 400,
-       "an out-of-range port is refused for provision")
+       "a port not in the current list is refused for provision")
     ok(post({}, path="/api/provision") == 400,
        "a provision request naming nothing is refused")
     ok(json.loads(urllib.request.urlopen(base + "/api/state").read())["busy"]
@@ -695,6 +744,24 @@ def selftest():
        "provision" in st["status"], "a failed provision is surfaced, not stuck")
     STATE.status = "idle"
     STATE.log = []
+
+    # Two claims at once: exactly one wins (the check-then-set race).
+    import threading as _t
+    wins = []
+    barrier = _t.Barrier(8)
+    def racer():
+        barrier.wait()
+        wins.append(claim("race"))
+    ts = [_t.Thread(target=racer) for _ in range(8)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    ok(wins.count(True) == 1, "exactly one of eight simultaneous claims wins")
+    with STATE.lock:
+        STATE.busy = False
+        STATE.status = "idle"
+        STATE.log = []
+    ok(pick(["a", "b"], "b") == "b" and pick(["a"], "b") is None
+       and pick(["a"], 0) is None, "pick only returns a listed name")
 
     ok(urllib.request.urlopen(base + "/api/state").headers
        .get("X-Frame-Options") == "DENY", "the UI refuses to be framed")

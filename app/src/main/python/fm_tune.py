@@ -61,6 +61,13 @@ LADDER_HZ = tuple(range(300, 3501, 100))
 BLOCK = FS // 50                 # 20 ms
 SEG_BLOCKS = 12                  # 0.24 s per tone
 SEG_S = SEG_BLOCKS * BLOCK / float(FS)
+# The probe is the pre-roll measurement: a short tone at the very first
+# audio after PTT, before the long lead. The 2 s lead gives the level time
+# to settle and cannot show a short-burst attack (measured 2026-12-06: the
+# Baofeng's lead arrived intact while a 0.10 s codec2 lead-in did not).
+PROBE_S = 1.0
+PROBE_GAP_S = 0.1
+PROBE_HZ = 1000
 LEAD_S = 2.0
 LEAD_HZ = 1000
 AMP = 0.5
@@ -80,7 +87,7 @@ _rng = random.Random(1025)
 ORDER = list(range(len(LADDER_HZ)))
 _rng.shuffle(ORDER)
 
-SWEEP_S = LEAD_S + len(ORDER) * SEG_S
+SWEEP_S = PROBE_S + PROBE_GAP_S + LEAD_S + len(ORDER) * SEG_S
 
 # The bar for a usable tone: within this of the best one, and arriving as
 # its own frequency rather than as energy somewhere else (a weak fundamental
@@ -95,6 +102,13 @@ FOUND_SCORE = 0.20
 # Tone spread for a placement: ~5 dB delivered 7 of 9, 13-21 dB delivered
 # nothing (2026-09-30). 6 dB is the bar a recommendation must clear.
 SPREAD_DB = 6.0
+# Within the bar, tones this close are "even" and rank ahead of any that are
+# not, whatever the burst time. A JUDGMENT, not a measurement: ~5 dB already
+# lost 2 of 9, and on the Baofeng pair (2026-12-06) a 2.7 dB plan held 20/20
+# to 4 dB in the model where the 9.2 dB default reached only 13-14/20 at 20 dB.
+# Weak-link margin is what the four-tone modem is paid for; airtime breaks
+# ties within a class.
+EVEN_DB = 3.0
 
 
 class TuneError(Exception):
@@ -104,14 +118,25 @@ class TuneError(Exception):
 # -- the sweep ----------------------------------------------------------------
 
 def sweep_samples(fs=FS, gain=None):
-    """Float samples peaking at AMP: the lead tone, then the shuffled ladder,
-    each slot its test tone plus REF_HZ (the REF_HZ slot carries the
-    reference alone). Phase-continuous per tone, so no change clicks.
+    """Float samples peaking at AMP: the pre-roll probe, a short gap, the
+    lead tone, then the shuffled ladder, each slot its test tone plus REF_HZ
+    (the REF_HZ slot carries the reference alone). Phase-continuous per tone,
+    so no change clicks.
+
+    The probe starts at the first audio after PTT, so how much of it arrives
+    measures the radio's key-up/mic-path attack -- the number the sender's
+    silent pre-roll has to cover. The lead that follows is for level and
+    passband; it cannot measure that attack because it is 2 s long.
 
     `gain(hz)` scales each tone -- for tests, to build what a radio path of
     known shape would deliver."""
     g = gain or (lambda hz: 1.0)
     out = []
+    probe = int(round(PROBE_S * fs))
+    probe_step = 2.0 * math.pi * PROBE_HZ / fs
+    probe_a = AMP * g(PROBE_HZ)
+    out.extend(probe_a * math.sin(probe_step * i) for i in range(probe))
+    out.extend([0.0] * int(round(PROBE_GAP_S * fs)))
     lead = int(round(LEAD_S * fs))
     step = 2.0 * math.pi * LEAD_HZ / fs
     a = AMP * g(LEAD_HZ)
@@ -150,6 +175,18 @@ LEAD_SHARE = 0.7
 # switching on late still leaves a lead to find; longer than any single
 # ladder segment (0.24 s), one of which is also at 1000 Hz.
 LEAD_MIN_BLOCKS = 25
+
+# Key-up / mic-path settling read from the lead tone. A block counts as
+# settled when it is within SETTLE_DB of the lead's tail level for
+# SETTLE_HOLD_BLOCKS in a row (100 ms). The recommendation adds a margin and
+# is rounded up to a profile step. The pre-roll belongs to the SENDER: this
+# analysis runs on the receiver, so the result is advice for the other end
+# (or a value both ends share).
+SETTLE_DB = 3.0
+SETTLE_HOLD_BLOCKS = 5
+PRE_ROLL_MARGIN_S = 0.10
+PRE_ROLL_STEP_MS = 500
+PRE_ROLL_MAX_MS = 1500
 
 _TABLES = {}
 
@@ -203,6 +240,87 @@ def _lead_ends(blocks, energies):
     return ends
 
 
+def _settle_seconds(powers, reference=None):
+    """How long into a run before its level is stable (within SETTLE_DB for
+    SETTLE_HOLD_BLOCKS). With no reference, the run's own tail median is the
+    level. If it never reaches the reference, the whole run is unsettled --
+    that is the probe that arrived 20 dB quiet, not a quick settle.
+    """
+    if not powers:
+        return 0.0
+    if reference is None:
+        tail = powers[-min(len(powers), 25):]
+        reference = sorted(tail)[len(tail) // 2]
+    floor = reference * (10.0 ** (-SETTLE_DB / 10.0))
+    run = 0
+    for i, p in enumerate(powers):
+        if p >= floor:
+            run += 1
+            if run >= SETTLE_HOLD_BLOCKS:
+                return (i - SETTLE_HOLD_BLOCKS + 1) * BLOCK / float(FS)
+        else:
+            run = 0
+    return len(powers) * BLOCK / float(FS)
+
+
+def _lead_timing(blocks, energies, end):
+    """(start block, received seconds, settling seconds) for the lead run
+    ending at `end`.
+
+    The received time is the contiguous run of LEAD_HZ blocks ending at the
+    ladder; a VOX or mic path that ate the front of the lead shortens it.
+    The settling time is measured from the run's start to when its level is
+    stable. Both are needed: the front can be present but quiet (settling),
+    or missing entirely (lost)."""
+    start = end
+    while start > 0:
+        _, share = _purity(blocks[start - 1], LEAD_HZ, energies[start - 1])
+        if share < LEAD_SHARE:
+            break
+        start -= 1
+    powers = []
+    for b in range(start, end):
+        p, _ = _purity(blocks[b], LEAD_HZ, energies[b])
+        powers.append(p)
+    return (start, len(powers) * BLOCK / float(FS), _settle_seconds(powers))
+
+
+def _probe_timing(blocks, energies, lead_start, lead_end):
+    """(received seconds, settling seconds) for the short probe before the
+    lead. The settling is against the LEAD's tail level: the probe and the
+    lead are the same tone and amplitude, so a probe that arrives 20 dB
+    quiet has not settled even if its own level is steady. Returns (0, 0)
+    when no probe run is found -- an older sweep, or a radio that lost the
+    whole probe."""
+    b = lead_start - 1
+    while b >= 0:                       # cross the gap before the lead
+        _, share = _purity(blocks[b], PROBE_HZ, energies[b])
+        if share >= LEAD_SHARE:
+            break
+        b -= 1
+    if b < 0:
+        return 0.0, 0.0
+    end = b + 1
+    while b >= 0:                       # walk to the probe's start
+        _, share = _purity(blocks[b], PROBE_HZ, energies[b])
+        if share < LEAD_SHARE:
+            break
+        b -= 1
+    start = b + 1
+    if end - start < 5:                 # shorter than any real probe: noise
+        return 0.0, 0.0
+    powers = [_purity(blocks[x], PROBE_HZ, energies[x])[0]
+              for x in range(start, end)]
+    lead_powers = [_purity(blocks[x], LEAD_HZ, energies[x])[0]
+                   for x in range(lead_start, lead_end)]
+    lead_ref = None
+    if lead_powers:
+        tail = lead_powers[-min(len(lead_powers), 25):]
+        lead_ref = sorted(tail)[len(tail) // 2]
+    return (len(powers) * BLOCK / float(FS),
+            _settle_seconds(powers, reference=lead_ref))
+
+
 def analyse(pcm):
     """A recording (PCM16 bytes at FS, or float samples) -> the measurement.
 
@@ -246,7 +364,7 @@ def analyse(pcm):
             cache[key] = (p_t, p_ref, pu)
         return cache[key]
 
-    best, best_o = -1.0, None
+    best, best_o, best_end = -1.0, None, None
     for end in _lead_ends(blocks, energies):
         for o in range(end - SEARCH_BLOCKS, end + SEARCH_BLOCKS + 1):
             if o < 0 or o + need > nb:
@@ -254,7 +372,7 @@ def analyse(pcm):
             sc = sum(at(o + i * SEG_BLOCKS + m, k)[2]
                      for i, k in enumerate(ORDER) if k != ref_k for m in mids)
             if sc > best:
-                best, best_o = sc, o
+                best, best_o, best_end = sc, o, end
 
     if best_o is None:
         if peak < 0.01:
@@ -273,6 +391,26 @@ def analyse(pcm):
             "(clean %.0f%% where a good sweep scores 60-100%%). The audio "
             "path may be very narrow, or something else was on the channel."
             % (100 * score))
+
+    lead_start, lead_received, lead_settle = _lead_timing(
+        blocks, energies, best_end if best_end is not None else best_o)
+    lead_lost = max(0.0, LEAD_S - lead_received)
+    probe_received, probe_settle = _probe_timing(
+        blocks, energies, lead_start,
+        best_end if best_end is not None else best_o)
+    # No probe run means either an older sweep or a radio that lost the whole
+    # probe; the dangerous reading is the second, so recommend for it and say
+    # which it is in the note.
+    probe_lost = PROBE_S if probe_received < 0.05 else max(
+        0.0, PROBE_S - probe_received)
+    if probe_lost < 0.15 and probe_settle < 0.15:
+        pre_roll_ms = 0
+    else:
+        need_s = probe_lost + probe_settle + PRE_ROLL_MARGIN_S
+        pre_roll_ms = min(
+            PRE_ROLL_MAX_MS,
+            int(math.floor(need_s / (PRE_ROLL_STEP_MS / 1000.0) + 0.5))
+            * PRE_ROLL_STEP_MS)
 
     # Level = test power over reference power, summed over the slot's
     # middle blocks: the ratio is what cancels a gain moving under the sweep.
@@ -294,9 +432,30 @@ def analyse(pcm):
     band = _band(points)
     out = {"found": True, "offset_s": round(best_o * BLOCK / float(FS), 2),
            "score": round(score, 2), "points": points, "band_hz": band,
-           "tilt_db_per_khz": _tilt(points, band), "notes": []}
+           "tilt_db_per_khz": _tilt(points, band), "notes": [],
+           "lead_received_s": round(lead_received, 2),
+           "lead_lost_s": round(lead_lost, 2),
+           "lead_settle_s": round(lead_settle, 2),
+           "probe_received_s": round(probe_received, 2),
+           "probe_lost_s": round(probe_lost, 2),
+           "probe_settle_s": round(probe_settle, 2),
+           "pre_roll_ms": pre_roll_ms}
     if band is None:
         out["notes"].append("No stretch of tones arrived evenly enough to use.")
+    if pre_roll_ms:
+        out["notes"].append(
+            "The pre-roll is the SENDER's: about %.1f s of silent carrier "
+            "after key-up (probe lost %.1f s, settled %.1f s). Use the same "
+            "value on both ends." % (
+                pre_roll_ms / 1000.0, probe_lost, probe_settle))
+    else:
+        out["notes"].append(
+            "No sender pre-roll was needed: the probe arrived at its full "
+            "level quickly.")
+    if probe_received < 0.05:
+        out["notes"].append(
+            "No probe was found: this may be an older sweep, or the radio "
+            "lost the whole 1 s probe. The recommendation assumes the latter.")
     out["notes"].append(
         "This is the SHAPE of the audio path at this volume setting, not an "
         "absolute level: the radios' own level control evens out real "
@@ -359,13 +518,14 @@ def _spread(points, tones_hz):
 
 
 def recommend(measured, keying=fm_config.KEYING_CM108, limit=3):
-    """Candidate settings for a measured path, best first, plus the closest
-    preset as a control. Each is a dict with a buildable fm_custom spec.
+    """Candidate settings for a measured path, plus the closest preset as a
+    control. Each is a dict with a buildable fm_custom spec, its "roles"
+    (Best balance / Most reliable / Fastest / Also fits -- see _pick_roles),
+    "label" (the roles joined), "rank" (1 = the recommendation) and "why".
 
-    Shortest burst first among placements whose tones arrive within
-    SPREAD_DB of each other; a rate above what any cable has been measured
-    to follow is marked unproven rather than left out -- the verification
-    run is what says whether it holds.
+    Only placements whose tones arrive within SPREAD_DB are offered, at most
+    one at an unproven rate (and never first), and never a setting with a
+    measured result AGAINST it.
     """
     points = measured["points"]
     band = measured.get("band_hz")
@@ -402,30 +562,135 @@ def recommend(measured, keying=fm_config.KEYING_CM108, limit=3):
             except fm_config.ProfileError:
                 continue
             found.append(_candidate(spec, cfg, sp, keying))
+    # A setting measured worse on the air is not a choice, however well its
+    # tones fit.
+    found = [c for c in found if not c["against"]]
     even = [c for c in found if c["spread_db"] <= SPREAD_DB]
-    # Within what has been MEASURED first, shortest burst first. Then at most
-    # one faster option that has not -- offered, labelled, never on top: the
-    # fastest candidates are exactly the ones with the least behind them.
-    proven = sorted((c for c in even if not c["unproven"]),
-                    key=lambda c: (c["burst_s"], c["spread_db"]))
-    unproven = sorted((c for c in even if c["unproven"]),
-                      key=lambda c: (c["burst_s"], c["spread_db"]))
-    picks = proven[:limit]
-    if unproven and (not picks or unproven[0]["burst_s"] < picks[0]["burst_s"]):
-        picks = picks[:limit - 1] + unproven[:1]
-    if not picks:
+    proven = sorted((c for c in even if not c["unproven"]), key=_rank_key)
+    if proven or any(c["unproven"] for c in even):
+        picks = _pick_roles(even, proven, limit)
+    else:
         # Nothing clears the bar: say so, and offer the evenest anyway.
         picks = sorted(found, key=lambda c: c["spread_db"])[:limit]
         for c in picks:
+            c["roles"] = [ROLE_CLOSEST]
             c["notes"].insert(0, "Tones arrive %.1f dB apart -- above the "
                               "~5 dB that has delivered before." % c["spread_db"])
+    _explain(picks)
     control = _closest_preset(points, keying)
     return {"candidates": picks, "control": control,
             "deemphasis_hint": _deemphasis_hint(measured)}
 
 
+# What each offered setting is FOR. One setting can hold several roles.
+ROLE_BALANCE = "Best balance"
+ROLE_RELIABLE = "Most reliable"
+ROLE_FASTEST = "Fastest"
+ROLE_ALSO = "Also fits"
+ROLE_CLOSEST = "Closest fit"
+# "Most reliable" compares spreads in steps of this much: a 0.2 dB evener
+# placement is noise in one sweep, and is no reason to take a much longer
+# burst.
+RELIABLE_STEP_DB = 0.5
+
+
+def _rank_key(c):
+    return (c["spread_db"] > EVEN_DB, c["burst_s"], c["spread_db"])
+
+
+def _slowest_preset_burst_s():
+    return max(fm_config.link_config(n).burst_duration_s()
+               for n in fm_config.PROFILES)
+
+
+def _pick_roles(even, proven, limit):
+    """Up to `limit` settings, each tagged with the roles it wins:
+
+      Best balance  -- evidenced rate, even tones (EVEN_DB), shortest burst.
+                       Always first: it is the recommendation.
+      Most reliable -- evidenced rate, FOUR tones, evenest tones (in
+                       RELIABLE_STEP_DB steps), shorter burst on a tie;
+                       nothing slower than the slowest preset. Four only:
+                       two tones always "arrive even" (there are two), and
+                       the only two-tone run on the air lost (20/42 vs 39/42,
+                       2026-10-12) -- evenness is no evidence for them.
+      Fastest       -- shortest burst within SPREAD_DB, evidenced or not:
+                       the one place an unproven rate may appear, labelled.
+      Also fits     -- the rest by the balance order, to fill the list.
+    """
+    picks = []
+
+    def take(c, role):
+        if c is None:
+            return
+        for p in picks:
+            if p is c:
+                p["roles"].append(role)
+                return
+        c["roles"] = [role]
+        picks.append(c)
+
+    take(proven[0] if proven else None, ROLE_BALANCE)
+    cap = _slowest_preset_burst_s() + 0.005
+    steady = [c for c in proven
+              if c["burst_s"] <= cap and c["spec"]["tones"] == 4]
+    if steady:
+        take(min(steady, key=lambda c: (
+            round(c["spread_db"] / RELIABLE_STEP_DB), c["burst_s"])), ROLE_RELIABLE)
+    if even:
+        take(min(even, key=lambda c: (c["burst_s"], c["unproven"],
+                                       c["spread_db"])), ROLE_FASTEST)
+    for c in proven:
+        if len(picks) >= limit:
+            break
+        if not any(p is c for p in picks):
+            take(c, ROLE_ALSO)
+    return picks[:max(limit, 1)]
+
+
+def _explain(picks):
+    """Number the picks and say, in one line, what each is for and what it
+    costs against the best balance -- which is what the operator compares."""
+    if not picks:
+        return
+    best = picks[0]
+    for i, c in enumerate(picks):
+        c["rank"] = i + 1
+        roles = c.get("roles") or [ROLE_ALSO]
+        c["label"] = " · ".join(roles)
+        main = roles[0]
+        if main == ROLE_BALANCE:
+            extra = [r.lower() for r in roles[1:]]
+            c["why"] = ("Recommended: tones within %.1f dB, %.2f s per burst -- "
+                        "the shortest burst whose tones arrive evenly.%s"
+                        % (c["spread_db"], c["burst_s"],
+                           (" Also the %s offered." % " and ".join(extra)) if extra else ""))
+        elif main == ROLE_RELIABLE:
+            c["why"] = ("Evenest tones (%.1f dB vs %.1f dB), so the most margin "
+                        "on a weak link; %.2f s per burst vs %.2f s. Predicted "
+                        "from this sweep, not yet tested on the air."
+                        % (c["spread_db"], best["spread_db"], c["burst_s"],
+                           best["burst_s"]))
+        elif main == ROLE_FASTEST:
+            why = ("Shortest burst: %.2f s vs %.2f s, tones %.1f dB apart."
+                   % (c["burst_s"], best["burst_s"], c["spread_db"]))
+            if c["unproven"]:
+                why += (" This rate is untested on any cable -- try it only "
+                        "against the best balance.")
+            elif c["spread_db"] > EVEN_DB:
+                why += " Less even than the best balance, so less margin on a weak link."
+            c["why"] = why
+        elif main == ROLE_CLOSEST:
+            c["why"] = ("Nothing fits well; these tones arrive %.1f dB apart."
+                        % c["spread_db"])
+        else:
+            c["why"] = ("Also fits: tones %.1f dB apart, %.2f s per burst."
+                        % (c["spread_db"], c["burst_s"]))
+
+
 def _candidate(spec, cfg, spread, keying):
     notes = []
+    against = False
     rate = spec.symbol_rate_bd
     unproven = False
     if rate > fm_config.DIGIRIG_RX_CEILING_BD:
@@ -436,10 +701,11 @@ def _candidate(spec, cfg, spread, keying):
         unproven = True
         notes.append("Unproven on a K1 PRO-class cable (measured to 250 Bd).")
     if spec.tones == 2 and rate == 1000:
+        against = True
         notes.append("Measured AGAINST: 2 tones at 1000 Bd delivered 20/42 "
                      "where Fast delivered 39/42, on two phones (2026-10-12).")
     return {"net_code": fm_custom.net_code(cfg), "spec": spec.to_dict(),
-            "unproven": unproven,
+            "unproven": unproven, "against": against,
             "tones_hz": cfg.profile.tone_list(), "spread_db": spread,
             "burst_s": round(cfg.burst_duration_s(), 2),
             "content_bytes": cfg.capacity_bytes() - fm_custom.MESH_ENVELOPE_B,

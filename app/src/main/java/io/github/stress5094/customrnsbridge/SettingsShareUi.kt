@@ -121,7 +121,10 @@ class SettingsShareUi(
                     .put("vox", RadioLink.fmVoxCable(c))
                     // "Send FM unencrypted": shared with the FM group, since a
                     // phone with it off ignores what a phone with it on sends.
-                    .put("clear", RadioLink.fmClear(c)))
+                    .put("clear", RadioLink.fmClear(c))
+                    // The silent pre-roll: shared with the FM group, since a
+                    // radio that needs it loses its first frame without it.
+                    .put("pre_roll_ms", RadioLink.fmSilentLeadInMs(c)))
                 .toString()
 
         /** Save the FM settings a result hands back, if any. Python has
@@ -132,7 +135,10 @@ class SettingsShareUi(
             RadioLink.setFmToneProfile(c, fm.optString("profile", RadioLink.fmToneProfile(c)))
             if (fm.has("custom_spec")) RadioLink.setFmCustomSpec(c, fm.optString("custom_spec"))
             if (fm.has("clear")) RadioLink.setFmClear(c, fm.optBoolean("clear"))
+            // Read per burst by FmAudioBridgeService: saving it applies it.
+            if (fm.has("pre_roll_ms")) RadioLink.setFmSilentLeadInMs(c, fm.optInt("pre_roll_ms"))
             RadioLink.markFmActive(c)
+            RadioLink.syncActiveFmRadioProfile(c)
             Log.i(TAG, "FM settings from a share saved: ${fm.optString("profile")}")
         }
 
@@ -237,12 +243,15 @@ class SettingsShareUi(
         val profile = RadioLink.fmToneProfile(activity)
         val tones = if (profile == RadioLink.PROFILE_CUSTOM) "FM settings: Custom (net code)"
                     else "FM settings: ${profile.replaceFirstChar { it.uppercase() }} preset"
-        text = tones + if (RadioLink.fmClear(activity)) ", sent unencrypted" else ", encrypted"
+        val preRoll = RadioLink.fmSilentLeadInMs(activity)
+        text = tones + (if (RadioLink.fmClear(activity)) ", sent unencrypted" else ", encrypted") +
+            (if (preRoll > 0) ", %.1f s pre-roll".format(preRoll / 1000.0) else ", no pre-roll")
     }
 
     private fun fmNote() = text("FM sends only what every radio must share (tones, rate, " +
-        "code, and whether FM is sent unencrypted); each phone keeps its own keying and " +
-        "lead-in. Phones switch FM without restarting.", 12f, Ui.onSurfaceVariant(activity))
+        "code, whether FM is sent unencrypted, and the silent pre-roll after key-up); each " +
+        "phone keeps its own keying. Phones switch FM without restarting.", 12f,
+        Ui.onSurfaceVariant(activity))
 
     private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
 
@@ -317,16 +326,16 @@ class SettingsShareUi(
         // Sharing by QR code in person is not repeated here: its two buttons,
         // Share settings and Scan QR, are on the Status tab.
 
-        box.addView(heading("This phone as a host"))
-        pageHostButton = button("Host settings for phones on this WiFi", Ui::tonal) { showHost() }
+        box.addView(heading("Send settings to nearby phones"))
+        pageHostButton = button("Send settings to phones on this WiFi", Ui::tonal) { showHost() }
             .also { box.addView(it) }
-        box.addView(note("Phones on the same WiFi that approve this phone can then be sent " +
-            "its settings. Each still needs its own PIN unless it trusts this phone."))
+        box.addView(note("Phones on the same WiFi can receive this phone's settings once they accept " +
+            "it. Each asks for its own PIN unless it already trusts this phone."))
 
-        box.addView(heading("Receiving"))
+        box.addView(heading("Receive settings"))
         // A switch: an on/off setting that takes effect at once.
         pageListen = com.google.android.material.materialswitch.MaterialSwitch(activity).apply {
-            text = "Listen for hosts on this WiFi"
+            text = "Accept settings from nearby phones"
             minHeight = dp(48)
             setOnCheckedChangeListener { _, on ->
                 if (pageListenSetting) return@setOnCheckedChangeListener
@@ -338,7 +347,7 @@ class SettingsShareUi(
                 }
             }
         }.also { box.addView(it) }
-        pageServersButton = button("Servers and hosts") { showServers() }.also { box.addView(it) }
+        pageServersButton = button("Settings servers and phones") { showServers() }.also { box.addView(it) }
         pageUndoButton = button("Undo the last shared change") { confirmUndo() }.apply {
             visibility = View.GONE
         }.also { box.addView(it) }
@@ -378,9 +387,9 @@ class SettingsShareUi(
         val trusted = st.optJSONArray("trusted")?.length() ?: 0
         pageSummary?.text = listOf(
             if (st.optBoolean("has_pin")) "PIN set" else "No PIN yet (asked for with the first change)",
-            "listening on WiFi: " + if (st.optBoolean("listening")) "on" else "off",
-            "hosting: " + if (st.optBoolean("hosting")) "on" else "off",
-            "servers and hosts: " + if (total == 0) "none" else "$connected of $total connected",
+            "accepting from nearby phones: " + if (st.optBoolean("listening")) "on" else "off",
+            "sending to nearby phones: " + if (st.optBoolean("hosting")) "on" else "off",
+            "servers and phones: " + if (total == 0) "none" else "$connected of $total connected",
             "trusted: " + if (trusted == 0) "none" else "$trusted",
         ).joinToString(" · ")
 
@@ -404,14 +413,14 @@ class SettingsShareUi(
         }
 
         pageHostButton?.text = if (st.optBoolean("hosting")) "Hosting on this WiFi: phones and pushes"
-                               else "Host settings for phones on this WiFi"
+                               else "Send settings to phones on this WiFi"
         pageListen?.let {
             pageListenSetting = true
             it.isChecked = st.optBoolean("listening")
             pageListenSetting = false
         }
-        pageServersButton?.text = if (total == 0) "Servers and hosts: none yet"
-                                  else "Servers and hosts: $connected of $total connected"
+        pageServersButton?.text = if (total == 0) "Settings servers and phones: none yet"
+                                  else "Settings servers and phones: $connected of $total connected"
         val undo = st.optJSONObject("undo")
         pageUndoButton?.apply {
             visibility = if (undo == null) View.GONE else View.VISIBLE
@@ -698,7 +707,7 @@ class SettingsShareUi(
             val wifi = st.optJSONArray("wifi_hosts") ?: JSONArray()
             val ignored = st.optJSONArray("ignored") ?: JSONArray()
             val b = MaterialAlertDialogBuilder(activity)
-                .setTitle("Servers and hosts")
+                .setTitle("Settings servers and phones")
                 .setMessage(serversText(st))
                 .setPositiveButton("Scan a server code") { _, _ -> startScan() }
                 .setNegativeButton("Type an address") { _, _ -> showTypeServer() }
@@ -825,7 +834,7 @@ class SettingsShareUi(
             .setNegativeButton("Ignore") { _, _ ->
                 py("host_ignore", f.optString("host")) { r ->
                     toast(r.optString("error").ifEmpty {
-                        "Ignored: $name is not asked about again. Undo: Share → Servers and hosts → Remove…"
+                        "Ignored: $name is not asked about again. Undo: Share → Settings servers and phones → Remove…"
                     })
                 }
             }

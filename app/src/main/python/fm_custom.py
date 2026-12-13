@@ -54,10 +54,10 @@ import fm_config
 # through it.
 CUSTOM_NAME = "custom"
 
-# The mesh envelope every FM frame carries (mesh.OVERHEAD: 8 B header + 4 B
+# The mesh envelope every FM frame carries (mesh.OVERHEAD: 9 B header + 4 B
 # tag). Restated rather than imported because mesh pulls in the AEAD backend,
 # which this module must not need; test_fm_custom asserts the two agree.
-MESH_ENVELOPE_B = 12
+MESH_ENVELOPE_B = 13
 
 # What a position report needs from the codec, measured 2026-10-02 when the
 # 32 B code was found unable to carry one (see fm_config.OPERATING_POINT):

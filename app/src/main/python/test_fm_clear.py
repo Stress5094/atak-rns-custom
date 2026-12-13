@@ -79,7 +79,7 @@ class TestClearEnvelope(unittest.TestCase):
         a = mesh.Mesh(A, key())
         clear = a.to_clear(a.wrap(INNER, hops=2))
         fwd = mesh.Mesh(B, key()).forward(clear)
-        self.assertEqual(fwd[7], 1)
+        self.assertEqual(fwd[mesh.HEADER_LEN - 1], 1)
         self.assertEqual(fwd[mesh.HEADER_LEN:], INNER)
         self.assertTrue(mesh.is_clear(fwd))
 
@@ -154,7 +154,8 @@ class TestClearAndSealedCachesAreSeparate(unittest.TestCase):
         clear = self.sender.to_clear(sealed)
         self.rx.unwrap(sealed)
         self.rx.unwrap(clear)
-        self.rx.seen.forget((A, sealed[4], int.from_bytes(sealed[5:7], "big")))
+        self.rx.seen.forget((A, int.from_bytes(sealed[4:6], "big"),
+                             int.from_bytes(sealed[6:8], "big")))
         self.assertEqual(len(self.rx.seen), 0)
         self.assertEqual(len(self.rx.seen_clear), 1)
 

@@ -49,6 +49,7 @@ import collections
 import threading
 import time
 
+import node_names
 import relay
 
 # A jump larger than this is read as a peer that restarted rather than as lost
@@ -417,11 +418,12 @@ class PeerTable(object):
 
     def label(self, node_id):
         """Name a peer the way the log, the status line and the UI all do: the
-        device's own name, falling back to its id. Printing raw hex in one
-        place and a name in another makes the same node look like two."""
+        name followed by its id (node_names.with_id), or the id alone when it
+        has not told us a name. Printing raw hex in one place and a name in
+        another makes the same node look like two."""
         with self._lock:
             peer = self._peers.get(node_id) or {}
-        return peer.get("name") or node_id
+        return node_names.with_id(peer.get("name"), node_id)
 
     def labels(self, node_ids):
         return ", ".join(self.label(n) for n in node_ids) or "nobody"
@@ -452,6 +454,8 @@ class PeerTable(object):
                 out.append({
                     "node_id": node_id,
                     "name": peer.get("name") or "",
+                    # What every screen calls this node: name, then id.
+                    "label": node_names.with_id(peer.get("name"), node_id),
                     "callsign": peer.get("callsign") or "",
                     "age_s": round(age, 1),
                     # `connected` means reachable, which is what the operator

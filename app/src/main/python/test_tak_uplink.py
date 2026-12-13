@@ -57,6 +57,42 @@ class TakUplinkTest(unittest.TestCase):
         self.assertIn("--node-id", args)
         self.assertNotIn("passphrase", args)   # env-only
 
+    def test_starting_and_stopping_clear_an_old_mesh_picture(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        status = os.path.join(d, "mesh_status.json")
+        with open(status, "w") as f:
+            f.write("{}")
+        up = tak_uplink.TakUplink(python=sys.executable,
+                                  script=self._fake_gateway(),
+                                  mesh_status_path=status)
+        ok, err = up.start({"host": "h", "node_id": "abc123"})
+        self.assertTrue(ok, err)
+        self.assertFalse(os.path.exists(status), "start left the old picture")
+        with open(status, "w") as f:
+            f.write("{}")
+        up.stop()
+        self.assertFalse(os.path.exists(status), "stop left the picture behind")
+
+    def test_concurrent_starts_launch_one_child(self):
+        import threading
+        up = tak_uplink.TakUplink(python=sys.executable,
+                                  script=self._fake_gateway())
+        self.addCleanup(up.stop)
+        results = []
+        barrier = threading.Barrier(5)
+
+        def go():
+            barrier.wait()
+            results.append(up.start({"host": "h", "node_id": "abc123"})[0])
+
+        ts = [threading.Thread(target=go) for _ in range(5)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(results.count(True), 1)
+
     def test_stop_when_not_running(self):
         up = tak_uplink.TakUplink(python=sys.executable)
         self.assertFalse(up.stop()[0])

@@ -207,6 +207,23 @@ static void test_tx_policy() {
     ok(r.decide(LAT + 20000000, LON, 3005.0) == TX_SUPPRESSED,
        "an implausible jump is not an onset");
 
+    // A receiver that reports ground speed is the authority: scatter in the
+    // position must not make a parked tracker move (bench, 2026-12-10: 20-45 m
+    // of drift a minute at HDOP ~1.3 with the speed reading 0.00).
+    TxPolicy w;
+    w.set_distance_counts(false);
+    w.commit(LAT, LON, 4000.0, true, false);
+    ok(w.decide(LAT_50M, LON, 4060.0, true, false) == TX_SUPPRESSED,
+       "50 m of scatter with speed 0 is not movement");
+    w.commit(LAT_50M, LON, 4060.0, true, false);
+    ok(!w.moving(), "and does not latch the moving flag");
+    ok(w.decide(LAT_50M, LON, 4065.0, true, true) == TX_ONSET,
+       "real speed still starts movement at once");
+    TxPolicy x;                       // a receiver with no speed keeps the old test
+    x.commit(LAT, LON, 5000.0);
+    ok(x.decide(LAT_25M, LON, 5005.0) == TX_ONSET,
+       "without speed, distance still counts");
+
     // The stale time must outlast the slowest report we make.
     ok((double)TxPolicy::stale_s() > TX_HEARTBEAT_S,
        "stale time covers the heartbeat", std::to_string(TxPolicy::stale_s()));
@@ -287,7 +304,65 @@ static void test_invalidate_clears_speed() {
     ok(p.sentences() == sentences, "sentence count survives invalidate_fix");
 }
 
+// "$" body "*XX\r\n" with the right checksum, so a malformed FIELD is what
+// is being tested, not a malformed sentence.
+static std::string nmea(const std::string &body) {
+    unsigned char c = 0;
+    for (char ch : body) c ^= (unsigned char)ch;
+    char tail[8];
+    snprintf(tail, sizeof(tail), "*%02X\r\n", c);
+    return "$" + body + tail;
+}
+
+static void test_garbage_is_refused() {
+    printf("malformed GPS input is refused, never converted (finding 24)\n");
+    int32_t v = 0;
+    ok(nmea_coord_to_e7_checked("5128.3900", 'N', false, &v) && v == 514731667,
+       "a good latitude");
+    const char *bad_lat[] = {"51x8.39", "5161.0", "9100.0", "5128..39",
+                             "51281e999", "5", "", "5128.39-", "5128.1234567890123"};
+    for (const char *f : bad_lat)
+        ok(!nmea_coord_to_e7_checked(f, 'N', false, &v), "bad latitude", f);
+    ok(!nmea_coord_to_e7_checked("18100.0000", 'E', true, &v), "longitude past 180");
+    ok(!nmea_coord_to_e7_checked("5128.3900", 'X', false, &v), "unknown hemisphere");
+    ok(!nmea_coord_to_e7_checked("5128.3900", 'E', false, &v), "E on a latitude");
+    ok(nmea_coord_to_e7("51281e999", 'N', false) == 0, "unchecked form gives 0");
+
+    // A garbled latitude voids the fix instead of putting it on the equator.
+    NmeaParser p;
+    feed(p, nmea("GNRMC,004625.000,A,5128.3900,N,00008.7000,W,0.0,0.0,231126,,,A,V").c_str());
+    feed(p, nmea("GNGGA,004625.000,51z8.3900,N,00008.7000,W,1,10,1.2,350.3,M,-30.1,M,,").c_str());
+    ok(!p.fix().valid, "garbled latitude: no fix");
+    ok(p.fix().lat_e7 == 0 && p.fix().lon_e7 == 0, "and nothing half-written");
+
+    // A nonsense date is ignored, not run through the calendar arithmetic.
+    NmeaParser q;
+    feed(q, nmea("GNRMC,004625.000,A,5128.3900,N,00008.7000,W,0.0,0.0,991399,,,A,V").c_str());
+    ok(!q.fix().have_date, "month 13 day 99 is not a date");
+    NmeaParser r;
+    feed(r, nmea("GNRMC,004625.000,A,5128.3900,N,00008.7000,W,0.0,0.0,2311x6,,,A,V").c_str());
+    ok(!r.fix().have_date, "a non-digit date is not a date");
+
+    // A time of day past 23:59:60 is ignored.
+    NmeaParser t;
+    feed(t, nmea("GNRMC,256199.000,A,5128.3900,N,00008.7000,W,0.0,0.0,231126,,,A,V").c_str());
+    feed(t, nmea("GNGGA,256199.000,5128.3900,N,00008.7000,W,1,10,1.2,350.3,M,-30.1,M,,").c_str());
+    ok(!t.fix().valid, "hour 25 gives no epoch, so no valid fix");
+
+    // The good sentences built the same way still work.
+    NmeaParser g;
+    feed(g, nmea("GNRMC,004625.000,A,5128.3900,N,00008.7000,W,0.0,0.0,231126,,,A,V").c_str());
+    feed(g, nmea("GNGGA,004625.000,5128.3900,N,00008.7000,W,1,10,1.2,350.3,M,-30.1,M,,").c_str());
+    ok(g.fix().valid && g.fix().epoch == 1795394785u, "control case still valid");
+
+    // The zigzag encoder on the most negative values (was a negative shift).
+    uint8_t buf[16];
+    ok(put_svarint(INT64_MIN, buf, sizeof(buf)) == 10, "INT64_MIN encodes");
+    ok(put_svarint(-1, buf, sizeof(buf)) == 1 && buf[0] == 1, "-1 is zigzag 1");
+}
+
 int main() {
+    test_garbage_is_refused();
     test_rmc_speed_parsed();
     test_gga_satellites_are_not_speed();
     test_invalidate_clears_speed();

@@ -99,6 +99,11 @@ class NmeaParser {
 // ddmm.mmmm -> 1e-7 degrees. The classic bug is treating the whole field as
 // degrees; the first two (or three, for longitude) digits are degrees and the
 // rest is minutes.
-int32_t nmea_coord_to_e7(const char *field, char hemi, bool is_lon);
+// The same, but false for anything that is not a coordinate: a wrong
+// hemisphere letter, non-digits, minutes outside 0-60, or a value past 90/180
+// degrees. The parser uses this one, so a garbled sentence voids the fix.
+bool nmea_coord_to_e7_checked(const char *field, char hemi, bool is_lon,
+                              int32_t *out);
+int32_t nmea_coord_to_e7(const char *field, char hemi, bool is_lon);  // 0 when invalid
 
 }  // namespace meshrelay

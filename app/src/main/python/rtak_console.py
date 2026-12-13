@@ -32,6 +32,7 @@ import urllib.request
 
 import settings_web
 
+import port_locks
 import tak_uplink
 import tracker_status
 
@@ -237,6 +238,9 @@ class RNodeState(object):
             self.busy = False
             self.done = bool(ok)
             self.status = "done" if ok else "failed"
+            hook, self.on_finish = getattr(self, "on_finish", None), None
+        if hook is not None:
+            hook()
 
     def snapshot(self):
         with self.lock:
@@ -391,6 +395,18 @@ class Console(settings_web.WebAdmin):
         self.uplink = tak_uplink.TakUplink(
             mesh_status_path=os.path.join(state_dir, "mesh_status.json"))
         self.rnode = RNodeUpdater(log=log)
+        # One owner per serial port across every job below (review finding
+        # 13): an RNode update must not start on the port the gateway holds.
+        self.ports = port_locks.PortLocks()
+        self._uplink_lock = threading.Lock()
+
+    def stop(self):
+        """Stop the gateway with the console: it holds a radio and a server
+        connection, and nothing else would ever stop it."""
+        try:
+            self._uplink_stop()
+        finally:
+            super().stop()
 
     def page(self):
         return CONSOLE_PAGE.replace("__LAN_ADDR__", settings_web.lan_ipv4())
@@ -405,6 +421,8 @@ class Console(settings_web.WebAdmin):
             return 200, self._tracker_state()
         if method == "GET" and path == "/api/generate":
             return self._tracker_generate()
+        if method == "GET" and path == "/api/suggest-name":
+            return self._tracker_suggest_name()
         if method == "GET" and path == "/api/rnode/env":
             return self._rnode_env()
         if method == "GET" and path == "/api/rnode/state":
@@ -424,25 +442,80 @@ class Console(settings_web.WebAdmin):
         if method == "GET" and path == "/api/mesh":
             return 200, self._mesh_view()
         if method == "POST" and path == "/api/uplink/start":
-            ok, err = self.uplink.start(body or {})
-            return (200, {"started": True}) if ok else (409, {"error": err})
+            return self._uplink_start(body or {})
         if method == "POST" and path == "/api/uplink/stop":
-            ok, err = self.uplink.stop()
+            ok, err = self._uplink_stop()
             return (200, {"stopped": True}) if ok else (409, {"error": err})
         return super().api(method, path, body)
 
-    def _mesh_view(self):
+    # -- TAK uplink ------------------------------------------------------------
+
+    UPLINK_OWNER = "the TAK gateway"
+
+    def _uplink_start(self, config):
+        """Start the gateway, holding its RNode port for as long as it runs.
+        Serialised, so two quick Start clicks cannot launch two gateways (the
+        first of which could then never be stopped)."""
+        port = str(config.get("rnode_port") or "/dev/ttyUSB0")
+        with self._uplink_lock:
+            if self.uplink.running:
+                return 409, {"error": "already running"}
+            try:
+                self.ports.claim(port, self.UPLINK_OWNER)
+            except port_locks.PortBusy as e:
+                return 409, {"error": str(e)}
+            try:
+                ok, err = self.uplink.start(config)
+            except Exception as e:
+                ok, err = False, "could not start: %s" % e
+            if not ok:
+                self.ports.release(port, self.UPLINK_OWNER)
+                return 409, {"error": err}
+            # Freed automatically if the child dies on its own.
+            self.ports.set_alive(port, self.UPLINK_OWNER,
+                                 lambda: self.uplink.running)
+            self._uplink_port = port
+            return 200, {"started": True}
+
+    def _uplink_stop(self):
+        with self._uplink_lock:
+            ok, err = self.uplink.stop()
+            port = getattr(self, "_uplink_port", None)
+            if port is not None:
+                self.ports.release(port, self.UPLINK_OWNER)
+                self._uplink_port = None
+            return ok, err
+
+    # The gateway rewrites its picture every 2 s; this long without a rewrite
+    # means it has stopped or hung, and the picture must not read as live.
+    MESH_STALE_S = 10.0
+
+    def _mesh_view(self, now=None):
         """The gateway's live mesh picture (mesh_view.build), read from the file
-        the gateway writes. Empty until the gateway is running and has heard
-        anything."""
+        the gateway writes. Marked `stale` when the gateway is not running or
+        the file has not been rewritten lately, so a dead gateway's last
+        picture is never shown as live (review finding 14)."""
         import json
+        empty = {"ok": False, "me": {}, "nodes": [], "lines": [],
+                 "probable": [], "kinds": []}
+        if not self.uplink.running:
+            return dict(empty, stale=True, reason="gateway not running")
         try:
             with open(os.path.join(self.dir, "mesh_status.json"),
                       encoding="utf-8") as f:
-                return json.load(f)
+                view = json.load(f)
         except (OSError, ValueError):
-            return {"ok": False, "me": {}, "nodes": [], "lines": [],
-                    "probable": [], "kinds": []}
+            return dict(empty, stale=False, reason="nothing heard yet")
+        if not isinstance(view, dict):
+            return dict(empty, stale=True, reason="the gateway's status file is unreadable")
+        now = time.time() if now is None else now
+        updated = view.get("updated")
+        if not isinstance(updated, (int, float)) or now - updated > self.MESH_STALE_S:
+            view["stale"] = True
+            view["reason"] = "the gateway has not updated this picture lately"
+        else:
+            view["stale"] = False
+        return view
 
     # -- RNode firmware --------------------------------------------------------
 
@@ -471,7 +544,10 @@ class Console(settings_web.WebAdmin):
                 raise
             except Exception:
                 pass
-        return _rnode_ports()[int((body or {})["port_index"])]
+        port = (body or {}).get("port")
+        if not isinstance(port, str) or port not in _rnode_ports():
+            raise ValueError("no such serial port")
+        return port
 
     def _rnode_flash(self, body):
         try:
@@ -480,11 +556,7 @@ class Console(settings_web.WebAdmin):
             return 400, {"error": "no such serial port"}
         except RuntimeError as e:
             return 409, {"error": str(e)}
-        try:
-            self.rnode.start(port)
-        except (ValueError, RuntimeError) as e:
-            return 400, {"error": str(e)}
-        return 202, {"started": True, "port": port}
+        return self._rnode_job(port, lambda: self.rnode.start(port))
 
     def _rnode_install(self, body):
         try:
@@ -494,10 +566,28 @@ class Console(settings_web.WebAdmin):
         except RuntimeError as e:
             return 409, {"error": str(e)}
         body = body or {}
+        return self._rnode_job(port, lambda: self.rnode.install(
+            port, body.get("board"), body.get("band"), bool(body.get("wipe"))))
+
+    RNODE_OWNER = "an RNode update"
+
+    def _rnode_job(self, port, start):
+        """Start an rnodeconf job holding `port` until it finishes."""
+        # Refuse a second job BEFORE touching on_finish: overwriting (then
+        # clearing) the running job's hook left its port locked for good.
+        if self.rnode.state.busy:
+            return 409, {"error": "an RNode update or install is already running"}
         try:
-            self.rnode.install(port, body.get("board"), body.get("band"),
-                               bool(body.get("wipe")))
+            self.ports.claim(port, self.RNODE_OWNER)
+        except port_locks.PortBusy as e:
+            return 409, {"error": str(e)}
+        self.rnode.state.on_finish = (
+            lambda: self.ports.release(port, self.RNODE_OWNER))
+        try:
+            start()
         except (ValueError, RuntimeError) as e:
+            self.rnode.state.on_finish = None
+            self.ports.release(port, self.RNODE_OWNER)
             return 400, {"error": str(e)}
         return 202, {"started": True, "port": port}
 
@@ -522,6 +612,15 @@ class Console(settings_web.WebAdmin):
                     "log": [_NO_TRACKER], "done": None}
         return flash_web.STATE.snapshot()
 
+    def _tracker_suggest_name(self):
+        """A "word-trkr" for a new tracker, for the two name boxes."""
+        if flash_web is None:
+            return 500, {"error": _NO_TRACKER}
+        try:
+            return 200, {"name": flash_web.provision.suggest_tracker_name()}
+        except Exception as e:
+            return 500, {"error": "suggest failed: %s" % e}
+
     def _tracker_generate(self):
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
@@ -531,56 +630,58 @@ class Console(settings_web.WebAdmin):
         except Exception as e:
             return 500, {"error": "generate failed: %s" % e}
 
+    TRACKER_OWNER = "a tracker flash or provision"
+
+    def _tracker_job(self, port, first_line, worker, *args):
+        """Start a flash_web worker holding `port`, releasing it when it ends.
+        Both claims are atomic: the port (against the gateway and rnodeconf)
+        and flash_web's own busy flag (against a second tracker job)."""
+        try:
+            self.ports.claim(port, self.TRACKER_OWNER)
+        except port_locks.PortBusy as e:
+            return 409, {"error": str(e)}
+        if not flash_web.claim(first_line):
+            self.ports.release(port, self.TRACKER_OWNER)
+            return 409, {"error": "already flashing or provisioning"}
+        threading.Thread(target=self.ports.run_holding,
+                         args=(port, self.TRACKER_OWNER, worker, port) + args,
+                         daemon=True).start()
+        return 202, {"started": True}
+
     def _tracker_flash(self, body):
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
         if self.rnode.state.busy:
             return 409, {"error": "an RNode update is running"}
-        ports, imgs = flash_web.esp_flash.candidate_ports(), flash_web.images()
-        try:
-            port = ports[int(body["port_index"])]
-            image = imgs[int(body["image_index"])]
-        except Exception:
-            return 400, {"error": "no such port or image"}
-        with flash_web.STATE.lock:
-            if flash_web.STATE.busy:
-                return 409, {"error": "already flashing or provisioning"}
-            flash_web.STATE.busy = True
-            flash_web.STATE.done = None
-            flash_web.STATE.pct = 0
-            flash_web.STATE.status = "starting"
-            flash_web.STATE.log = ["flashing %s to %s" % (os.path.basename(image), port)]
-        threading.Thread(target=flash_web.flash_worker, args=(port, image),
-                         daemon=True).start()
-        return 202, {"started": True}
+        body = body or {}
+        # By NAME, checked against the lists as they are now (review finding
+        # 8): a list index looked up in a freshly sorted list flashed the
+        # wrong board when a second one was plugged in or reset.
+        port = flash_web.pick(flash_web.esp_flash.candidate_ports(), body.get("port"))
+        image = flash_web.pick(flash_web.images(), body.get("image"))
+        if port is None or image is None:
+            return 400, {"error": "no such port or image (reload the page)"}
+        return self._tracker_job(
+            port, "flashing %s to %s" % (os.path.basename(image), port),
+            flash_web.flash_worker, image)
 
     def _tracker_provision(self, body):
         if flash_web is None:
             return 500, {"error": _NO_TRACKER}
         if self.rnode.state.busy:
             return 409, {"error": "an RNode update is running"}
-        ports = flash_web.esp_flash.candidate_ports()
-        try:
-            port = ports[int(body["port_index"])]
-        except Exception:
-            return 400, {"error": "no such port"}
+        body = body or {}
+        port = flash_web.pick(flash_web.esp_flash.candidate_ports(), body.get("port"))
+        if port is None:
+            return 400, {"error": "no such port (reload the page)"}
         passphrase = str(body.get("passphrase") or "")
         node_name = str(body.get("node_name") or "").strip()
         callsign = str(body.get("callsign") or "").strip()
         if not passphrase and not node_name and not callsign:
             return 400, {"error": "nothing to do: enter a passphrase and/or a node name"}
-        with flash_web.STATE.lock:
-            if flash_web.STATE.busy:
-                return 409, {"error": "already flashing or provisioning"}
-            flash_web.STATE.busy = True
-            flash_web.STATE.done = None
-            flash_web.STATE.pct = 0
-            flash_web.STATE.status = "starting"
-            flash_web.STATE.log = ["provisioning %s" % port]
-        threading.Thread(target=flash_web.provision_worker,
-                         args=(port, passphrase, node_name, callsign),
-                         daemon=True).start()
-        return 202, {"started": True}
+        return self._tracker_job(port, "provisioning %s" % port,
+                                 flash_web.provision_worker,
+                                 passphrase, node_name, callsign)
 
     def _tracker_node(self, body):
         """Read a node's live mesh status (no re-keying) and hand it back for
@@ -590,14 +691,17 @@ class Console(settings_web.WebAdmin):
             return 500, {"error": _NO_TRACKER}
         if self.rnode.state.busy:
             return 409, {"error": "an RNode update is running"}
-        ports = flash_web.esp_flash.candidate_ports()
-        try:
-            port = ports[int(body["port_index"])]
-        except Exception:
-            return 400, {"error": "no such port"}
+        port = flash_web.pick(flash_web.esp_flash.candidate_ports(),
+                              (body or {}).get("port"))
+        if port is None:
+            return 400, {"error": "no such port (reload the page)"}
         with flash_web.STATE.lock:
             if flash_web.STATE.busy:
                 return 409, {"error": "flashing or provisioning in progress"}
+        try:
+            self.ports.claim(port, "a node read")
+        except port_locks.PortBusy as e:
+            return 409, {"error": str(e)}
         try:
             metrics = tracker_status.read_metrics(
                 lambda: flash_web.esp_flash.open_port(port))
@@ -606,6 +710,8 @@ class Console(settings_web.WebAdmin):
             # Includes the ProvisionError "no response / not a provisioning
             # firmware" cases, whose wording is already operator-facing.
             return 502, {"error": "node read failed: %s" % e}
+        finally:
+            self.ports.release(port, "a node read")
 
 
 _NO_TRACKER = ("tracker tools are not bundled in this server copy; run from "
@@ -734,11 +840,15 @@ pre#log, pre#rlog, pre#uplog { background:var(--bg); border:1px solid var(--line
           <button id="gen" type="button">Generate</button>
         </div>
         <div class="grid">
-          <label>Node name<input id="nodename" type="text" placeholder="e.g. RTAK-RELAY-V4"></label>
-          <label>Callsign (optional)<input id="callsign" type="text" placeholder="optional"></label>
+          <label>Node name<input id="nodename" type="text" maxlength="31" placeholder="e.g. maple-trkr"></label>
+          <label>Callsign in ATAK<input id="callsign" type="text" maxlength="23" placeholder="follows the name"></label>
         </div>
+        <p class="muted" style="margin:6px 0 0">The node name is how phones list the tracker, with its node id after it.
+          The callsign is the label on its marker in ATAK. Clear a box to keep what the tracker has now.
+          With no passphrase, Provision only renames.</p>
         <div class="row">
           <button id="prov" class="primary">Provision</button>
+          <button id="suggest" type="button">New random name</button>
         </div>
         <div class="status" id="pstatus">idle</div>
       </section>
@@ -978,16 +1088,18 @@ async function api(path, body) {
   return out;
 }
 
-function fill(sel, items, empty) {
+function fill(sel, items, empty, labels) {
   sel.innerHTML = "";
   if (!items.length) {
     const o = document.createElement("option");
     o.textContent = empty; o.disabled = true; sel.appendChild(o);
     return;
   }
+  // The VALUE is the port name or image path itself, never a list position:
+  // the server re-reads its lists and refuses anything no longer in them.
   items.forEach((t, i) => {
     const o = document.createElement("option");
-    o.value = i; o.textContent = t; sel.appendChild(o);
+    o.value = t; o.textContent = labels ? labels[i] : t; sel.appendChild(o);
   });
 }
 
@@ -1128,16 +1240,25 @@ async function meshStatus() {
   });
   $("meshrows").innerHTML = rows.length ? rows.join("") :
     "<tr><td colspan='7' class='muted'>No nodes heard yet.</td></tr>";
-  $("meshnote").textContent = (!rows.length && v.ok === false)
-    ? "Gateway not running, or it has not heard anything yet." : "";
+  // A stale picture is greyed and labelled, never shown as live (review
+  // finding 14); the TAK server state rides along from the gateway.
+  $("meshrows").style.opacity = v.stale ? "0.45" : "";
+  $("meshsgv").style.opacity = v.stale ? "0.45" : "";
+  let note = "";
+  if (v.stale) note = (v.reason === "gateway not running")
+      ? "Gateway not running." : "Stale: " + (v.reason || "not updated lately") + ".";
+  else if (!rows.length) note = "The gateway has not heard anything yet.";
+  if (!v.stale && v.server_connected === false)
+    note = (note ? note + " " : "") + "TAK server disconnected; the gateway is reconnecting.";
+  $("meshnote").textContent = note;
 }
 
 // -- tracker boards --------------------------------------------------------
 async function bootBoards() {
   const r = await api("/api/env");
   fill($("port"), r.ports || [], r.port_hint || "no board found — plug one in and reload");
-  fill($("image"), (r.images || []).map(p => p.split(/[\\/]/).slice(-3).join("/")),
-       "no built image found");
+  fill($("image"), r.images || [], "no built image found",
+       (r.images || []).map(p => p.split(/[\\/]/).slice(-3).join("/")));
   $("portnote").textContent = r.port_hint || "";
   // The same pyserial list the board section uses, so a Windows COM port
   // does not have to be typed. The field stays editable and the datalist
@@ -1167,13 +1288,14 @@ async function bootBoards() {
   $("go").disabled = !((r.ports || []).length && (r.images || []).length);
   $("prov").disabled = !(r.ports || []).length;
   $("node").disabled = !(r.ports || []).length;
+  suggestName(false);        // a name for a new tracker, unless one is typed
 }
 
 $("go").onclick = async () => {
   if (!confirm("Overwrite the firmware on " + $("port").selectedOptions[0].text
                + "?\n\nDo not unplug the board until it finishes.")) return;
   $("go").disabled = true;
-  await api("/api/flash", {port_index: +$("port").value, image_index: +$("image").value});
+  await api("/api/flash", {port: $("port").value, image: $("image").value});
 };
 
 $("gen").onclick = async () => {
@@ -1185,15 +1307,40 @@ $("gen").onclick = async () => {
   } finally { $("gen").disabled = false; }
 };
 
+// A random "word-trkr" in both name boxes. The callsign follows the name until
+// one is typed into it, so two trackers do not both show as RTAK-TRACKER.
+let autoCallsign = "";
+async function suggestName(force) {
+  if (!force && $("nodename").value.trim() !== "") return;
+  const r = await api("/api/suggest-name");
+  if (!r.name) return;
+  $("nodename").value = r.name;
+  if (force || $("callsign").value.trim() === "" || $("callsign").value === autoCallsign)
+    $("callsign").value = r.name.slice(0, 23);
+  autoCallsign = r.name.slice(0, 23);
+}
+$("suggest").onclick = () => suggestName(true);
+$("nodename").addEventListener("input", () => {
+  const cs = $("callsign");
+  if (cs.value.trim() === "" || cs.value === autoCallsign) {
+    autoCallsign = $("nodename").value.trim().slice(0, 23);
+    cs.value = autoCallsign;
+  }
+});
+
 $("prov").onclick = async () => {
   const port = $("port").selectedOptions[0].text;
   const haveKey = $("phrase").value.trim() !== "";
+  const names = [$("nodename").value.trim() && ("node name '" + $("nodename").value.trim() + "'"),
+                 $("callsign").value.trim() && ("callsign '" + $("callsign").value.trim() + "'")]
+                .filter(Boolean).join(" and ");
   if (!confirm("Provision " + port + "?\n\n" +
       (haveKey ? "The passphrase will be written and verified by fingerprint."
-               : "No passphrase given; only the node name / callsign will be set.")))
+               : "No passphrase given; only the names will be set.") +
+      (names ? "\n\nSets " + names + "." : "")))
     return;
   $("prov").disabled = true;
-  await api("/api/provision", {port_index: +$("port").value,
+  await api("/api/provision", {port: $("port").value,
                                passphrase: $("phrase").value,
                                node_name: $("nodename").value.trim(),
                                callsign: $("callsign").value.trim()});
@@ -1217,7 +1364,7 @@ $("node").onclick = async () => {
   $("nstatus").textContent = "reading…";
   $("nstatus").className = "status";
   try {
-    const r = await api("/api/node", {port_index: +$("port").value});
+    const r = await api("/api/node", {port: $("port").value});
     if (r.error) {
       $("nstatus").textContent = r.error;
       $("nstatus").className = "status bad";
@@ -1311,7 +1458,7 @@ $("rgo").onclick = async () => {
   if (!confirm("Update " + port + " to the latest RNode firmware?\n\n" +
                "Do not unplug the board until it finishes.")) return;
   $("rgo").disabled = true;
-  const r = await api("/api/rnode/flash", {port_index: +$("rport").value});
+  const r = await api("/api/rnode/flash", {port: $("rport").value});
   if (r.error) {
     alert(r.error);
     setRnodeReady(RNODE_READY);
@@ -1335,7 +1482,7 @@ $("igo").onclick = async () => {
   if (!confirm(msg)) return;
   $("igo").disabled = true;
   const r = await api("/api/rnode/install", {
-    port_index: +$("rport").value,
+    port: $("rport").value,
     board: board.id,
     band: bandSel ? +bandSel.value : 0,
     wipe: wipe
