@@ -171,7 +171,6 @@ class RadioLinkDialog(
     private lateinit var callsignField: EditText
     private lateinit var callsignIntervalField: EditText
     private var fmClear = RadioLink.fmClear(activity)
-    private var fmModem = RadioLink.fmModem(activity)
 
     // The WiFi link (802.11s BLOS mesh) -- independent of transport/FM backup
     // entirely, so it lives outside the RadioGroup below rather than as a
@@ -870,34 +869,6 @@ class RadioLinkDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        // Which modem this phone SENDS on. Not a net setting: every phone
-        // decodes both, so phones on different choices still hear each other.
-        box.addView(TextView(activity).apply {
-            text = "FM modem"
-            textSize = 12f
-        })
-        val modemGroup = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
-        listOf(
-            RadioLink.FM_MODEM_AUTO to "Auto: APRS, codec2 when weak",
-            RadioLink.FM_MODEM_CODEC2 to "codec2 only",
-            RadioLink.FM_MODEM_APRS to "APRS only (testing)",
-        ).forEach { (mode, label) ->
-            modemGroup.addView(RadioButton(activity).apply {
-                id = View.generateViewId()
-                text = label
-                textSize = 12f
-                isChecked = fmModem == mode
-                setOnCheckedChangeListener { _, checked -> if (checked) fmModem = mode }
-            })
-        }
-        box.addView(modemGroup)
-        box.addView(TextView(activity).apply {
-            text = "APRS is about 2-4x faster but needs a stronger signal. " +
-                "Resends always use codec2. Phones on different choices still " +
-                "hear each other."
-            textSize = 12f
-        })
-        box.addView(View(activity).apply { minimumHeight = dp(8) })
         box.addView(TextView(activity).apply {
             text = "FM station ID"
             textSize = 12f
@@ -1631,12 +1602,6 @@ class RadioLinkDialog(
         RadioLink.setFmTxOff(activity, txOff)
         RadioLink.setFmCallsign(activity, callsign)
         RadioLink.setFmClear(activity, fmClear)
-        if (fmModem != RadioLink.fmModem(activity)) {
-            RadioLink.setFmModem(activity, fmModem)
-            // Live: the next burst uses it, no restart (fm_modem_select).
-            val mode = fmModem
-            Thread { PythonRnsService.call("set_fm_modem", mode) }.start()
-        }
         RadioLink.setFmCallsignIntervalMin(activity, idMinutes)
         dialog?.dismiss()
         // Changing the wire under a running bridge means two services fighting

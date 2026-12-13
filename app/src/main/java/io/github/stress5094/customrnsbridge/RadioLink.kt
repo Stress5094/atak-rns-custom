@@ -114,7 +114,6 @@ object RadioLink {
     private const val KEY_FM_TX_GAIN = "fm_tx_gain"
     private const val KEY_FM_CALLSIGN = "fm_callsign"
     private const val KEY_FM_CLEAR = "fm_clear"
-    private const val KEY_FM_MODEM = "fm_modem"
     private const val KEY_FM_CALLSIGN_INTERVAL_MIN = "fm_callsign_interval_min"
     // The operator's own settings (fm_custom JSON), used when the profile is
     // PROFILE_CUSTOM. Kept even while a preset is selected, so switching to a
@@ -510,26 +509,6 @@ object RadioLink {
 
     fun setFmClear(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FM_CLEAR, enabled).apply()
-    }
-
-    const val FM_MODEM_AUTO = "auto"
-    const val FM_MODEM_CODEC2 = "codec2"
-    const val FM_MODEM_APRS = "aprs"
-    val FM_MODEMS = listOf(FM_MODEM_AUTO, FM_MODEM_CODEC2, FM_MODEM_APRS)
-
-    /** Which modem this node TRANSMITS FM on (fm_modem_select): "auto" sends
-     * APRS while it is getting through and falls back to codec2, "codec2"
-     * and "aprs" pin one. Receiving always decodes both, so unlike the tone
-     * plan this does not have to match across the net. Applied live through
-     * set_fm_modem, no restart. */
-    fun fmModem(context: Context): String =
-        prefs(context).getString(KEY_FM_MODEM, FM_MODEM_AUTO)
-            ?.takeIf { it in FM_MODEMS } ?: FM_MODEM_AUTO
-
-    fun setFmModem(context: Context, mode: String) {
-        prefs(context).edit()
-            .putString(KEY_FM_MODEM, if (mode in FM_MODEMS) mode else FM_MODEM_AUTO)
-            .apply()
     }
 
     /** Minutes between station IDs. Default 10, the US amateur (Part 97)

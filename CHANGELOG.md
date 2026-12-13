@@ -41,7 +41,7 @@ list.
   mistaken for a wrong passphrase.
   - The transmit counter is two bytes instead of one, so a passphrase allows
     65,536 app starts instead of 256. Costs one byte per frame (about 1% of
-    airtime on LoRa and APRS, none on codec2).
+    airtime on LoRa, none on codec2).
   - The hop count is now authenticated. A relay re-encrypts the frame with one
     hop spent, so nobody without the passphrase can make a relayed frame look
     like it came straight from its sender and plant a false neighbour.
@@ -108,21 +108,6 @@ list.
   stay where they were. See the Status section of the user guide for what each
   verdict means.
 
-- **APRS as the fast FM modem, with codec2 as the fallback.** FM bursts can
-  now go out as APRS (Bell 202 AFSK, AX.25 UI frames to `RTAK`, no digipeater
-  path) carrying the same encrypted mesh frames codec2 carries. A full 125 B
-  frame is 1.3 s on air against codec2's 2.95 s; a position report is about
-  4x faster. Every phone decodes both modems at once, so the new **FM modem**
-  setting (Auto / codec2 only / APRS only) is per phone, not per net. In Auto,
-  first copies go out on APRS and resends on codec2; a phone that hears APRS
-  preambles from its peers whose frames do not decode (two, and at least half
-  of the APRS it heard in 10 minutes) switches to codec2, and tries APRS again
-  after 10 minutes without a failure or after three clean APRS frames. The
-  receiver is RadioFoundry's twist-tolerant decoder (MIT), made streaming.
-  The FM capture now runs at 48 kHz (UNPROCESSED source, MIC as fallback) and
-  is split in software for the two modems. Adds numpy 1.26.2 to the app.
-  **Not yet measured on the air:** codec2 through the 48 kHz capture, APRS
-  sent at 8 kHz, and where the fallback trips on real radios.
 - **Radio profiles.** The FM settings can save the modem plan (tone placement,
   custom tones/rate, and VOX keying) under a radio name, and the “Radio
   profile” picker loads it again when swapping radios. The USB audio interface
