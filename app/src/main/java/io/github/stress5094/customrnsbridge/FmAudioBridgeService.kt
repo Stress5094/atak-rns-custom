@@ -150,6 +150,30 @@ class FmAudioBridgeService : RadioBridgeService() {
          * diagnosis nobody reaches from the symptom. See keyIfConfigured().
          */
         @Volatile var keylessReason: String? = null
+
+        /**
+         * THE LIVE RECEIVE LEVEL, for RxLevelMeter: every chunk's RMS and
+         * peak (0..1 of full scale), published straight from the receive
+         * loop the moment AudioRecord hands the chunk over.
+         *
+         * Not routed through Python's get_status() on purpose. That path is
+         * fm_health's burst-held reading: the last burst's level, kept for up
+         * to two minutes and redrawn every 2 s. It is a fair record of what
+         * arrived, but it is useless while turning a volume knob, because the
+         * knob's effect does not show until the next burst, and then only after
+         * a delay. This is the raw level of every chunk, ~5 a second, and the
+         * meter draws it as it comes.
+         *
+         * Same reason as keylessReason for living here: a fact about the audio
+         * hardware, read by the UI, with no business in the Python layer.
+         */
+        @Volatile var liveRms = 0f
+        @Volatile var livePeak = 0f
+        /** elapsedRealtime of the last chunk published; 0 = none yet. */
+        @Volatile var liveAtMs = 0L
+        /** True while this phone keys up: the level then is our own
+         *  leaked-back burst, not the channel, so the meter says so. */
+        @Volatile var liveTransmitting = false
     }
 
     override val tag = TAG
@@ -243,6 +267,11 @@ class FmAudioBridgeService : RadioBridgeService() {
     // CHANNEL_BUSY_MAX_AGE_CHUNKS); read by waitForChannelClear() on
     // whichever thread is about to key up.
     @Volatile private var lastChannelBusy = false
+    // The squelch-open half of that reading (see SquelchGate): catches a
+    // peer from its squelch click, ~1 s before its tones reach fm_carrier.
+    // Built per receive loop, at the loop's chunk length.
+    @Volatile private var squelch: SquelchGate? = null
+    private var loggedSquelchBusy = false
     @Volatile private var lastRxSampledAtMs = 0L
     private var rxChunks = 0L
     private var loggedBusy = false
@@ -630,16 +659,35 @@ class FmAudioBridgeService : RadioBridgeService() {
      * the test, so every listen-before-transmit decision records the numbers
      * it was made on. Never throws: a log helper must not cost a transmission.
      */
-    private fun carrierDetail(): String = try {
+    private fun carrierDetail(): String = (try {
         Python.getInstance().getModule("fm_link")
             .callAttr("carrier_detail", applicationInfo.nativeLibraryDir).toString()
     } catch (e: Exception) {
         "level=? floor=? thr=?"
+    }) + " " + squelchDetail()
+
+    /** SquelchGate's state as a log fragment: sq=busy|idle|off (off = idle
+     *  audio too loud for a loudness check, or not enough audio yet), the
+     *  last chunk's rms, and the tracked floor and threshold. */
+    private fun squelchDetail(): String {
+        val g = squelch ?: return "sq=off"
+        val state = when {
+            !g.active -> "off"
+            g.busy() -> "busy"
+            else -> "idle"
+        }
+        return "sq=%s rms=%.4f sqfloor=%.4f sqthr=%.4f".format(
+            state, liveRms, g.floor, g.threshold)
     }
 
-    /** What the detector read at the instant we decided to key without waiting. */
-    private fun noteClearKeyUp() {
-        Log.i(TAG, "LBT key-up: channel clear, never deferred (${carrierDetail()})")
+    /** What the detector read at the instant we keyed. [afterDeferring]:
+     *  this wait saw the channel busy first. Until 2026-12-13 this line said
+     *  "never deferred" in both cases, which hid every deferral from the
+     *  bench scorer. */
+    private fun noteClearKeyUp(afterDeferring: Boolean) {
+        Log.i(TAG, "LBT key-up: channel clear, %s (%s)".format(
+            if (afterDeferring) "after deferring" else "never deferred",
+            carrierDetail()))
     }
 
     private fun waitForChannelClear(p: AudioPlan) {
@@ -650,6 +698,7 @@ class FmAudioBridgeService : RadioBridgeService() {
         // LISTENS AGAIN before keying -- see fm_link.BACKOFF_MAX_S. A node that
         // never saw it busy transmits at once, exactly as before.
         var deferred = false
+        var everDeferred = false
         while (System.currentTimeMillis() < deadline) {
             val age = System.currentTimeMillis() - lastRxSampledAtMs
             if (age > p.channelBusyMaxAgeMs) {
@@ -661,10 +710,11 @@ class FmAudioBridgeService : RadioBridgeService() {
                 // CHANNEL_BUSY_POLL_MS and each detail read is a Python call.
                 if (!deferred) Log.i(TAG, "LBT defer: channel busy (${carrierDetail()})")
                 deferred = true
+                everDeferred = true
                 Thread.sleep(CHANNEL_BUSY_POLL_MS)
                 continue
             }
-            if (!deferred) return noteClearKeyUp()
+            if (!deferred) return noteClearKeyUp(everDeferred)
             // Idle, after having been busy. Wait out a random slice and look
             // again: whoever drew a shorter wait is on the air by then, and the
             // carrier detector hears it within ~0.3 s.
@@ -1090,11 +1140,31 @@ class FmAudioBridgeService : RadioBridgeService() {
         }
     }
 
+    /** One pass over the chunk for RxLevelMeter: RMS and peak as a fraction
+     *  of full scale, the same two numbers fm_health.levels_of() takes, so
+     *  the meter and the status line grade the same quantity. */
+    private fun publishLiveLevel(chunk: ShortArray, n: Int) {
+        var sumSq = 0.0
+        var peak = 0
+        for (i in 0 until n) {
+            val s = chunk[i].toInt()
+            sumSq += (s * s).toDouble()
+            val a = if (s < 0) -s else s
+            if (a > peak) peak = a
+        }
+        liveRms = (Math.sqrt(sumSq / n) / 32768.0).toFloat()
+        livePeak = peak / 32768f
+        liveTransmitting = false
+        liveAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     /** Radio (air) -> here -> socket -> Python, continuously. */
     private fun startRxLoop() {
         val p = plan ?: return
         val t = Thread({
             val chunk = ShortArray(p.chunkSamples)
+            val gate = SquelchGate(p.chunkSamples.toDouble() / p.sampleRateHz)
+            squelch = gate
             // DIAGNOSTIC, off unless an empty marker file exists: everything
             // handed to the decoder is also written raw (PCM16LE, mono, at the
             // plan's sample rate) so a capture can be pulled with `adb run-as`
@@ -1152,7 +1222,14 @@ class FmAudioBridgeService : RadioBridgeService() {
                 // listen-before-transmit's occupancy reading below only
                 // updates in this branch: reading it during our own TX would
                 // be reading our own leaked-back audio, not the channel.
-                if (isTransmitting.get()) continue
+                if (isTransmitting.get()) {
+                    liveTransmitting = true
+                    liveAtMs = android.os.SystemClock.elapsedRealtime()
+                    continue
+                }
+                publishLiveLevel(chunk, n)
+                gate.feed(liveRms.toDouble(),
+                    android.os.SystemClock.elapsedRealtime() / 1000.0)
 
                 val pcm = ByteArray(n * 2)
                 for (i in 0 until n) {
@@ -1186,7 +1263,11 @@ class FmAudioBridgeService : RadioBridgeService() {
                     val busyNow = fmLink.callAttr(
                         "channel_busy", applicationInfo.nativeLibraryDir
                     ).toJava(Boolean::class.java)
-                    lastChannelBusy = busyNow
+                    // Either detector is enough: the tones (fm_carrier) or an
+                    // open squelch (SquelchGate), which sees a peer ~1 s
+                    // before its tones start.
+                    val squelchBusy = gate.busy()
+                    lastChannelBusy = busyNow || squelchBusy
                     lastRxSampledAtMs = System.currentTimeMillis()
 
                     // The detector's level, logged on every transition and every
@@ -1195,7 +1276,8 @@ class FmAudioBridgeService : RadioBridgeService() {
                     // +/- 0.016, worst 0.632; burst 0.97+). Idle readings near
                     // 0.70 would mean a false "busy" the beacon pays for.
                     rxChunks++
-                    if (busyNow != loggedBusy || rxChunks % CARRIER_LOG_EVERY_CHUNKS == 0L) {
+                    if (busyNow != loggedBusy || squelchBusy != loggedSquelchBusy ||
+                        rxChunks % CARRIER_LOG_EVERY_CHUNKS == 0L) {
                         // floor= and thr= are what the detector decided with,
                         // and mono= is elapsedRealtime: logcat's wall clock can
                         // be stepped by the network during a test, and an
@@ -1206,8 +1288,13 @@ class FmAudioBridgeService : RadioBridgeService() {
                         Log.i(TAG, "carrier %s busy=%b %s mono=%d%s".format(
                             d.substringBefore(' '), busyNow, d.substringAfter(' '),
                             android.os.SystemClock.elapsedRealtime(),
-                            if (busyNow != loggedBusy) " (changed)" else ""))
+                            when {
+                                busyNow != loggedBusy -> " (changed)"
+                                squelchBusy != loggedSquelchBusy -> " (squelch changed)"
+                                else -> ""
+                            }))
                         loggedBusy = busyNow
+                        loggedSquelchBusy = squelchBusy
                     }
                 } catch (e: Exception) {
                     // A decode-path exception is not a radio failure -- the

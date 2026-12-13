@@ -228,6 +228,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rangeButton: Button
     private lateinit var advancedBox: LinearLayout
     private lateinit var audioBench: LinearLayout
+    private lateinit var rxMeter: RxLevelMeter
     private lateinit var overrideNote: TextView
     private val overrideButtons = mutableListOf<Triple<String, String, Button>>()
     private lateinit var statusPage: View
@@ -582,6 +583,14 @@ class MainActivity : AppCompatActivity() {
         // goes here instead, which is the thing you actually check first.
         localBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         statusRoot.addView(localBox)
+
+        // The live receive-level bar. Built once, outside localBox, which the
+        // 2 s refresh tears down: the meter redraws itself every frame from
+        // the receive loop's own numbers (see RxLevelMeter).
+        rxMeter = RxLevelMeter(this).apply {
+            visibility = if (RadioLink.fmInUse(this@MainActivity)) View.VISIBLE else View.GONE
+        }
+        statusRoot.addView(rxMeter)
 
         statusRoot.addView(buildKeySection())
 
@@ -3161,6 +3170,8 @@ class MainActivity : AppCompatActivity() {
         // most useful on a screen that is otherwise reporting nothing.
         renderLog()
         if (::audioBench.isInitialized) audioBench.visibility =
+            if (RadioLink.fmInUse(this)) View.VISIBLE else View.GONE
+        if (::rxMeter.isInitialized) rxMeter.visibility =
             if (RadioLink.fmInUse(this)) View.VISIBLE else View.GONE
 
         if (json == null) {
