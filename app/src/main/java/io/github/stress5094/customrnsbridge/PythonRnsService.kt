@@ -80,6 +80,9 @@ object PythonRnsService {
                         )
                         "beacons" -> call("fm_test_beacons", intent.getStringExtra("on") ?: "1")
                         "rangetest" -> call("fm_test_rangetest", intent.getStringExtra("on") ?: "1")
+                        // Raw LoRa frames on/off, live: lets a bench run
+                        // alternate formats without the UI (--es on 1|0).
+                        "lora_raw" -> call("set_lora_raw_tx", intent.getStringExtra("on") ?: "1")
                         else -> Log.w(TAG, "unknown FM_TEST cmd $cmd")
                     }
                 }.start()
