@@ -350,11 +350,10 @@ def serve(host, port, tls, passphrase, node_id, rnode_port, frequency_hz,
 
     def _on_peer(inbound, rssi, snr):
         node_hex = mesh.node_id_hex(inbound.origin)
-        budget = _hops_for(inbound.frame)
         peer_table.note_frame(
             node_hex, rssi=rssi, snr=snr, seq=inbound.seq,
-            direct=inbound.hops >= budget,
-            hops_away=max(1, budget - inbound.hops + 1),
+            direct=inbound.travelled == 0,
+            hops_away=inbound.travelled + 1,
             epoch=inbound.epoch, link="lora", radio="rnode")
         if inbound.frame and (inbound.frame[0] & 0x0F) == cot_codec.T_BEACON:
             _note_beacon(peer_table, node_hex, inbound.frame)

@@ -75,9 +75,15 @@ import time
 # value chosen when sending, because a hop count is attacker-controlled.
 HOPS_BEACON = 0
 
-# A dropped position is replaced within the minute, so it gets the smaller cap
-# and is the first thing the token bucket sacrifices.
-HOPS_POSITION = 2
+# M3 stage 1 (mesh frame format 3) lifts both caps to 12: enough for a 10-hop
+# path plus two hops of detour, which the mesh10 simulation found irregular
+# layouts need (TTL 10 delivered 94% where 12 delivered 99.3%). Reaching that
+# far was never the cap's job to prevent -- the coverage test decides who
+# relays and the token bucket bounds what it costs.
+#
+# A dropped position is replaced within the minute, so it is the first thing
+# the token bucket sacrifices, and it is never hop-acknowledged (see hopack).
+HOPS_POSITION = 12
 
 # Chat, markers, drawings and routes are one-shot: there is no later event to
 # supersede a dropped one, which is the same reasoning that motivated
@@ -91,7 +97,7 @@ HOPS_POSITION = 2
 # with the retries spending the airtime this whole module exists to protect.
 # Only one-shot traffic is ever acknowledged, so this is exactly enough to
 # retrace any path the message could have taken and never more.
-HOPS_ONESHOT = 3
+HOPS_ONESHOT = 12
 
 # ---------------------------------------------------------------------------
 
@@ -150,6 +156,73 @@ DIGEST_BYTES = 8
 DIGEST_HASHES = 2
 
 Decision = collections.namedtuple("Decision", "relay delay_s reason")
+
+# ---------------------------------------------------------------------------
+# M3 stage 1: coverage against the TRANSMITTER, over USABLE links
+#
+# Format 2 asked "does the ORIGIN already reach everyone I do?". A node two
+# hops from the origin never had the origin's digest (beacons are not relayed),
+# read "no digest" as "covers everything", and stayed silent: relaying stopped
+# after one relay whatever the hop cap. Asking about the node that transmitted
+# THIS copy -- named in the format 3 header -- is the fix.
+#
+# The second half is WHICH neighbours count. A neighbour heard once in three
+# minutes over a marginal link is not coverage anyone can rely on, but format
+# 2 counted it, and the mesh10 simulation of format 2 with only the first fix
+# confirmed 8% over a 10-hop chain: a relay stayed silent because the node
+# before it "covered" the node after it over a link that rarely delivered.
+# Only USABLE neighbours (estimated delivery >= USABLE_PDR, see peers) are
+# advertised in digests and counted here.
+# ---------------------------------------------------------------------------
+
+# Below this estimated delivery ratio a neighbour is heard but not relied on.
+USABLE_PDR = 0.5
+
+
+def link_cost(pdr):
+    """A link's cost for the header's cost byte: ETX x 2, rounded, so a
+    perfect link costs 2 and a 50% link 4. Weak links cost at least 20."""
+    try:
+        pdr = float(pdr)
+    except (TypeError, ValueError):
+        return 255
+    return int(min(255, max(1, round(2.0 / max(pdr, 0.1)))))
+
+
+def uncovered(mine, theirs, transmitter, origin):
+    """The neighbours a relay of ours would reach that `transmitter` did not.
+
+    `mine` is our usable neighbour set, `theirs` the transmitter's (from its
+    digest; empty if it has none on file). Empty means do not relay. The
+    transmitter and the origin are excluded: both evidently have the frame."""
+    return set(mine) - set(theirs) - {transmitter, origin}
+
+
+def expected_relayers(me, targets, nbrs_of, origin):
+    """Which of `targets` will relay a copy `me` transmits: those with a usable
+    neighbour outside me's own coverage. Hearing any one of them relay -- or
+    any copy that has travelled further -- is the hop acknowledgement."""
+    mine = set(nbrs_of(me))
+    return {e for e in targets if set(nbrs_of(e)) - mine - {me, origin}}
+
+
+def dependent_leaves(transmitter, candidates, nbrs_of, origin):
+    """Neighbours only `transmitter`'s own copy can serve: they will not relay
+    (nothing outside its coverage) and no relaying neighbour of the
+    transmitter reaches them either. They answer with a link ack, because
+    nothing else would tell the transmitter they have it. Both ends compute
+    this from the same digests, so they agree on who must answer without
+    signalling it."""
+    nt = set(nbrs_of(transmitter)) | {transmitter, origin}
+    out = set()
+    for e in candidates:
+        ne = set(nbrs_of(e))
+        if ne - nt:
+            continue
+        if any(set(nbrs_of(y)) - nt for y in (ne & nt) - {transmitter, origin}):
+            continue
+        out.add(e)
+    return out
 
 _NO = lambda reason: Decision(False, 0.0, reason)  # noqa: E731
 

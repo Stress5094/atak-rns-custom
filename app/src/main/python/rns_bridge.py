@@ -49,6 +49,7 @@ import fm_custom
 import fm_link
 import fm_resend
 import gateway as gateway_mod
+import hopack
 import lora_health
 import mesh
 import mesh_view
@@ -1413,6 +1414,13 @@ def set_mesh_passphrase(passphrase):
     # onto the one it just joined.
     with _relay_lock:
         _relay_pending.clear()
+        _relay_uncovered.clear()
+        _flood_seen.clear()
+        _relay_decided.clear()
+        _hop_track_on_send.clear()
+    for frame_id in list(_hopack._waits.keys()):
+        _hopack.cancel(frame_id)
+    _lack_pending.clear()
     RNS.log(f"[cot-bridge] mesh passphrase changed, key {fingerprint}; peer list cleared",
             RNS.LOG_NOTICE)
     return fingerprint
@@ -1675,6 +1683,33 @@ _relay_policy = _relay_policies[LINK_LORA]
 _relay_pending = collections.OrderedDict()
 _relay_lock = threading.Lock()
 _MAX_RELAY_PENDING = 32
+
+# --- M3 stage 1 (mesh frame format 3) --------------------------------------
+# For each pending relay, the usable neighbours it would reach that nobody has
+# covered yet. Overheard copies remove their transmitter's coverage; when the
+# set is empty the relay is cancelled. Replaces format 2's "any duplicate
+# cancels", which let a weak copy silence the one relay that mattered.
+_relay_uncovered = {}
+# Every flood copy heard, by flood id: {transmitter: hops travelled}. What
+# tells a RETRANSMISSION (a second copy from the same transmitter) from a
+# fresh relay, and what credits a hop-ack for a copy heard before ours went out.
+_flood_seen = collections.OrderedDict()
+_MAX_FLOOD_SEEN = 256
+# Flood ids whose relay question has been answered from a usable transmitter.
+# A copy from an unknown or unusable transmitter does not answer it, so a
+# later, better copy still gets asked -- even though the mesh layer marks it a
+# duplicate.
+_relay_decided = collections.OrderedDict()
+# Our own hop of every reliable frame we transmit. See hopack.
+_hopack = hopack.HopAck()
+# Relays waiting to be hop-tracked once actually transmitted, by packet bytes.
+_hop_track_on_send = {}
+# Link acks waiting to go out: (send_after, frame).
+_lack_pending = collections.deque(maxlen=32)
+_retransmit_backlog = collections.deque(maxlen=32)
+_lack_sent = collections.Counter()
+_MAX_LACKS_PER_FLOOD = 3
+_LACK_JITTER_MAX_S = 0.3
 
 # The neighbour digest this node last advertised. Kept so the beacon can fire
 # when it CHANGES rather than only on a timer -- a node that just came into
@@ -3014,6 +3049,16 @@ def _on_rns_packet_received(data, packet):
     # bench has put out of range must leave no trace of having been heard.
     if _out_of_range(active, inbound):
         return
+    _hopack.busy(_airtime_s(len(data)))
+    frame_id = (inbound.origin, inbound.epoch, inbound.seq)
+    transmitter = _transmitter_of(inbound)
+    retransmission = _note_flood_copy(frame_id, transmitter, inbound.travelled)
+    if transmitter is not None and link == LINK_LORA:
+        covers = (_nbrs_of(transmitter) if _peers.is_usable(transmitter)
+                  else ())
+        if _hopack.heard(frame_id, transmitter, inbound.travelled, covers):
+            RNS.log("[cot-bridge] hop-ack for frame %d: %s carried it on"
+                    % (inbound.seq, _peer_label(transmitter)), RNS.LOG_DEBUG)
     if inbound.origin == active.origin:
         # Our own transmission, heard back. Nothing to do with it, and
         # delivering it would put a marker for this device on its own map.
@@ -3025,12 +3070,25 @@ def _on_rns_packet_received(data, packet):
                       "our own frame came back relayed")
         return
     if inbound.duplicate:
-        # Heard twice means it is already circulating -- either somebody
-        # relayed it or the sender repeated itself -- so a relay of ours would
-        # add nothing. Cancelled before the return below, which is the whole
-        # of mechanism 3.
-        _relay_cancel((inbound.origin, inbound.epoch, inbound.seq),
-                      "heard again from someone else")
+        # Format 2 cancelled our pending relay on ANY second copy. M3 cancels
+        # only once the copies overheard cover everyone ours would reach: a
+        # copy from a node that cannot reach our far neighbours does not make
+        # our relay redundant.
+        _relay_overheard(frame_id, transmitter, inbound.origin)
+        if link == LINK_LORA and inbound.frame:
+            # A copy from a usable transmitter can answer the relay question
+            # an earlier, unusable copy could not.
+            if frame_id not in _relay_decided:
+                _consider_relay(data, inbound, snr, link,
+                                transmitter=transmitter)
+            # The transmitter sent this copy before: it is retrying because it
+            # did not hear what it was waiting for. If our forward is not
+            # coming (refused, or already sent and missed), say we have it.
+            elif retransmission and transmitter is not None:
+                with _relay_lock:
+                    relay_coming = frame_id in _relay_pending
+                if not relay_coming and _hop_acked(inbound.frame):
+                    _queue_link_ack(frame_id, transmitter, "retransmission")
         # This is the replay defence, and it does not fight milestone 4's rule
         # that a duplicate must still be acknowledged: an ARQ retry is wrapped
         # afresh on its way out and therefore carries a NEW sequence number, so
@@ -3064,7 +3122,17 @@ def _on_rns_packet_received(data, packet):
     # Before reassembly and before delivery, on the RAW packet: a relay
     # forwards fragments blind, without holding the whole message, and it
     # forwards the bytes exactly as they arrived apart from the hop count.
-    _consider_relay(data, inbound, snr, link)
+    _consider_relay(data, inbound, snr, link, transmitter=transmitter)
+    if (link == LINK_LORA and transmitter is not None
+            and _hop_acked(inbound.frame)):
+        with _relay_lock:
+            relay_coming = frame_id in _relay_pending
+        me = _my_node()
+        if (not relay_coming and me is not None and relay.dependent_leaves(
+                transmitter, {me}, _nbrs_of, sender)):
+            # Only this transmitter's copy serves us, and we will not relay,
+            # so nothing it could overhear says we have it.
+            _queue_link_ack(frame_id, transmitter, "dependent leaf")
 
     data = inbound.frame
 
@@ -3335,6 +3403,9 @@ def _handle_frame(frame, rssi, snr, sender, link=LINK_LORA):
     try:
         if cot_codec.is_beacon(frame):
             _handle_beacon(frame, rssi, snr, sender, link)
+            return
+        if cot_codec.is_link_ack(frame):
+            _handle_link_ack(frame, sender)
             return
         if cot_codec.is_ack(frame):
             _handle_ack(frame, sender)
@@ -3668,7 +3739,7 @@ def _ack_destination(frame):
     return None
 
 
-def _coverage_for(frame, sender):
+def _coverage_for(frame, sender, transmitter=None, origin_hex=None):
     """The coverage answer that decides whether this frame is worth relaying.
 
     A broadcast asks "do I reach anyone the sender does not?". An ack asks the
@@ -3681,11 +3752,24 @@ def _coverage_for(frame, sender):
     Falls back to the broadcast test when the targeted one has no opinion,
     which is what keeps a three-hop ack moving: the node in the middle has
     never heard of either end.
+
+    Since M3 stage 1 both questions are asked about the TRANSMITTER of this
+    copy (`transmitter`, named in the format 3 header), not the origin, and the
+    broadcast one over usable links only. Returns (covered, uncovered set);
+    `sender` is accepted for the targeted test's old callers.
     """
-    targeted = _peers.covers_target(sender, _ack_destination(frame))
+    if transmitter is None:
+        # Unknown transmitter: this copy cannot decide anything. A later
+        # copy from somebody we know may.
+        return True, set()
+    targeted = _peers.covers_target(transmitter, _ack_destination(frame))
     if targeted is not None:
-        return targeted
-    return _sender_covers_our_neighbours(sender)
+        return targeted, (set() if targeted else {_ack_destination(frame)})
+    me = _my_node()
+    mine = set(_peers.usable()) - {me}
+    uncovered = relay.uncovered(mine, _nbrs_of(transmitter), transmitter,
+                                origin_hex or sender)
+    return not uncovered, uncovered
 
 
 def _relay_message_shape(frame):
@@ -3703,7 +3787,7 @@ def _relay_message_shape(frame):
     return None, 1
 
 
-def _consider_relay(packet, inbound, snr, link_name=LINK_LORA):
+def _consider_relay(packet, inbound, snr, link_name=LINK_LORA, transmitter=None):
     """Should this authenticated frame be forwarded, and when?
 
     `link_name` is the radio it arrived on. A parameter rather than a global
@@ -3716,12 +3800,20 @@ def _consider_relay(packet, inbound, snr, link_name=LINK_LORA):
         return
     frame_id = (inbound.origin, inbound.epoch, inbound.seq)
     sender = mesh.node_id_hex(inbound.origin)
+    usable = transmitter is not None and _peers.is_usable(transmitter)
+    covered, uncovered = _coverage_for(inbound.frame, sender,
+                                       transmitter if usable else None, sender)
+    if usable:
+        with _relay_lock:
+            _relay_decided[frame_id] = True
+            while len(_relay_decided) > _MAX_FLOOD_SEEN:
+                _relay_decided.popitem(last=False)
     decision = policy.decide(
         hops=inbound.hops,
         kind=inbound.frame[0] & 0x0F,
         packet_len=len(packet),
         snr=snr,
-        covered=_coverage_for(inbound.frame, sender),
+        covered=covered,
         msg_id=_relay_message_shape(inbound.frame)[0],
         fragments=_relay_message_shape(inbound.frame)[1],
     )
@@ -3730,10 +3822,21 @@ def _consider_relay(packet, inbound, snr, link_name=LINK_LORA):
                 % (inbound.seq, _peer_label(sender), inbound.hops,
                    link_name, decision.reason), RNS.LOG_NOTICE)
         return
-    forwarded = _mesh.forward(packet) if _mesh is not None else None
+    cost = inbound.cost
+    if transmitter is not None and cost != mesh.COST_UNKNOWN:
+        cost = min(mesh.COST_UNKNOWN - 1, cost + _peers.link_cost(transmitter))
+    else:
+        cost = mesh.COST_UNKNOWN
+    forwarded = _mesh.forward(packet, cost=cost) if _mesh is not None else None
     if forwarded is None:
         return
     with _relay_lock:
+        _relay_uncovered[frame_id] = set(uncovered)
+        if link_name == LINK_LORA and _hop_acked(inbound.frame):
+            _hop_track_on_send[bytes(forwarded)] = (
+                frame_id, inbound.travelled + 1, set(uncovered), sender)
+            while len(_hop_track_on_send) > _MAX_RELAY_PENDING:
+                _hop_track_on_send.pop(next(iter(_hop_track_on_send)))
         # link_name travels with the pending relay, not just the packet --
         # see _relay_due()'s own docstring for why a relay must go back out
         # on the link it was heard on, not whichever one is hardcoded or
@@ -3753,11 +3856,174 @@ def _relay_cancel(frame_id, why):
     radio cell from relaying the same frame once per node."""
     with _relay_lock:
         dropped = _relay_pending.pop(frame_id, None)
+        _relay_uncovered.pop(frame_id, None)
+        if dropped is not None:
+            _hop_track_on_send.pop(bytes(dropped[1]), None)
     if dropped is not None and _relay_policy is not None:
         _relay_policy.stats["cancelled"] += 1
         RNS.log("[cot-bridge] relay of frame %d from %s cancelled: %s"
                 % (frame_id[2], _peer_label(mesh.node_id_hex(frame_id[0])), why),
                 RNS.LOG_NOTICE)
+
+
+def _relay_overheard(frame_id, transmitter, origin):
+    """Another copy of a frame we are waiting to relay was heard. Its
+    transmitter's coverage is no longer ours to add; once nothing is left,
+    our relay is cancelled. A copy from an unknown or unusable transmitter
+    changes nothing -- we cannot rely on what it reached."""
+    if transmitter is None or not _peers.is_usable(transmitter):
+        return
+    with _relay_lock:
+        remaining = _relay_uncovered.get(frame_id)
+        if remaining is None:
+            return
+        remaining -= _nbrs_of(transmitter) | {transmitter}
+        empty = not remaining
+    if empty:
+        _relay_cancel(frame_id, "%s covered everyone ours would reach"
+                      % _peer_label(transmitter))
+
+
+def _my_node():
+    active = _mesh
+    return mesh.node_id_hex(active.origin) if active is not None else None
+
+
+def _nbrs_of(node):
+    """A node's usable neighbours: our own measured ones for ourselves, its
+    advertised digest read against every node we know for anyone else."""
+    me = _my_node()
+    if node == me:
+        return set(_peers.usable()) - {me}
+    return _peers.neighbours_of(node, me=me)
+
+
+def _transmitter_of(inbound):
+    """The node that put THIS copy on the air, or None if it cannot be named.
+
+    First-hand copies are the origin. A relayed copy names its relayer by the
+    low byte of its node id; resolved among our current neighbours, and
+    refused if that byte is ambiguous (two neighbours share it) -- treating
+    the wrong node as the transmitter would mis-credit coverage."""
+    if inbound.travelled == 0:
+        return mesh.node_id_hex(inbound.origin)
+    if inbound.relayer is None:
+        return None
+    found = _peers.resolve_short(inbound.relayer)
+    return found[0] if len(found) == 1 else None
+
+
+def _note_flood_copy(frame_id, transmitter, travelled):
+    """Remember this copy. True if the same transmitter already sent one: a
+    retransmission, which is how a hop-ack's absence shows up."""
+    if transmitter is None:
+        return False
+    with _relay_lock:
+        seen = _flood_seen.get(frame_id)
+        if seen is None:
+            seen = _flood_seen[frame_id] = {}
+            while len(_flood_seen) > _MAX_FLOOD_SEEN:
+                _flood_seen.popitem(last=False)
+        again = transmitter in seen
+        seen[transmitter] = travelled
+    return again
+
+
+def _hop_acked(frame):
+    """Is this inner frame reliable traffic, tracked hop by hop? One-shot
+    traffic and end-to-end acks are. Positions (a lost one is replaced within
+    the minute), beacons and link acks are not."""
+    if not frame:
+        return False
+    kind = frame[0] & 0x0F
+    if kind == cot_codec.T_BEACON or cot_codec.is_link_ack(frame):
+        return False
+    if kind == cot_codec.T_BUNDLE:
+        try:
+            return any(_hop_acked(f) for f in cot_codec.unbundle(frame))
+        except cot_codec.CotDecodeError:
+            return False
+    if kind in cot_codec.COMPACT_KINDS:
+        return False
+    return True
+
+
+def _queue_link_ack(frame_id, transmitter, why):
+    """Answer `transmitter`'s copy of `frame_id` with a 9-byte link ack, after
+    a short random delay so two answering neighbours rarely collide.
+    Bounded per flood: a recording replayed at us cannot buy unlimited
+    transmissions."""
+    if _lack_sent[frame_id] >= _MAX_LACKS_PER_FLOOD:
+        return
+    _lack_sent[frame_id] += 1
+    if len(_lack_sent) > _MAX_FLOOD_SEEN:
+        _lack_sent.clear()
+    try:
+        short = int(transmitter[-2:], 16)
+        frame = cot_codec.encode_link_ack(frame_id[0], frame_id[1],
+                                          frame_id[2], short)
+    except (ValueError, TypeError, cot_codec.CotEncodeError) as e:
+        RNS.log("[cot-bridge] could not build link ack: %s" % e, RNS.LOG_WARNING)
+        return
+    _lack_pending.append(
+        (time.monotonic() + random.uniform(0, _LACK_JITTER_MAX_S), frame))
+    RNS.log("[cot-bridge] link ack for frame %d to %s queued (%s)"
+            % (frame_id[2], _peer_label(transmitter), why), RNS.LOG_DEBUG)
+
+
+def _handle_link_ack(frame, sender):
+    try:
+        lack = cot_codec.decode_link_ack(frame)
+    except cot_codec.CotDecodeError:
+        return
+    active = _mesh
+    if active is None or lack.target != mesh.short_id(active.origin):
+        return
+    if _hopack.link_ack((lack.origin, lack.epoch, lack.seq), sender):
+        RNS.log("[cot-bridge] hop-ack for frame %d: %s answered"
+                % (lack.seq, _peer_label(sender)), RNS.LOG_DEBUG)
+
+
+def _hop_track(frame_id, packet, travelled, targets, origin_hex, link):
+    """Start waiting on our hop of a reliable frame we just transmitted."""
+    me = _my_node()
+    if me is None:
+        return
+    relayers = relay.expected_relayers(me, targets, _nbrs_of, origin_hex)
+    leaves = relay.dependent_leaves(me, targets, _nbrs_of, origin_hex)
+    with _relay_lock:
+        heard = dict(_flood_seen.get(frame_id) or {})
+    heard = {n: (t, _nbrs_of(n) if _peers.is_usable(n) else ())
+             for n, t in heard.items() if n != me}
+    timeout = hopack.ack_timeout_s(_airtime_s(len(packet)),
+                                   relay.DEFAULT_WINDOW_S, _link_latency_s())
+    _hopack.track(frame_id, packet, link, travelled, relayers, leaves,
+                  timeout, heard=heard)
+
+
+def _hop_track_sent(frame, sealed, link):
+    """Called for every frame put on the air. Own reliable frames and
+    scheduled relays start a hop wait; retransmissions do not."""
+    if link != LINK_LORA or sealed is None or len(sealed) < mesh.HEADER_LEN:
+        return
+    try:
+        if frame is not None:
+            if not _hop_acked(frame):
+                return
+            me = _my_node()
+            frame_id = (bytes(sealed[1:4]),) + struct.unpack(">HH", bytes(sealed[4:8]))
+            _hop_track(frame_id, bytes(sealed), 0,
+                       set(_peers.usable()) - {me}, me, link)
+            return
+        with _relay_lock:
+            pending = _hop_track_on_send.pop(bytes(sealed), None)
+        if pending is not None:
+            frame_id, travelled, targets, origin_hex = pending
+            _hop_track(frame_id, bytes(sealed), travelled, targets,
+                       origin_hex, link)
+    except Exception as e:
+        # Never worth losing a transmission over.
+        RNS.log("[cot-bridge] hop-ack tracking failed: %s" % e, RNS.LOG_WARNING)
 
 
 def _relay_due():
@@ -5471,6 +5737,9 @@ def _hops_for(frame, _depth=0):
             return 0
     if kind == cot_codec.T_BEACON:
         return relay.HOPS_BEACON
+    if cot_codec.is_link_ack(frame):
+        # One hop by definition: it answers the node it was heard from.
+        return relay.HOPS_BEACON
     if kind in (cot_codec.T_ACK, cot_codec.T_PARTIAL):
         # As far as the message it answers, and for the same reason. This was
         # HOPS_BEACON -- zero -- on the reasoning that an ack goes to "a node
@@ -5486,16 +5755,12 @@ def _hops_for(frame, _depth=0):
         # enough to get back along any path the message itself could have
         # taken, and never more.
         #
-        # The precise distance would be cheaper still: the message arrived with
-        # `inbound.hops` left of this same cap, so the sender is exactly
-        # `HOPS_ONESHOT - inbound.hops` hops away. It is deliberately NOT used.
-        # Every receiver infers "did somebody forward this?" by comparing the
-        # hop count against the fixed cap the frame's class always gets (see
-        # _heard_directly), and that inference is what keeps a two-hop node out
-        # of the neighbour digest. A per-frame cap would make it unknowable and
-        # reintroduce exactly the bug the same bench found. The cost of the
-        # fixed cap is bounded by the coverage test and the token bucket like
-        # everything else: in a single cell no ack is relayed at all.
+        # The precise distance would be cheaper still: since mesh frame format
+        # 3 a frame carries how many hops it travelled, so the sender's
+        # distance is known exactly. It is not used YET: the fixed cap is
+        # bounded by the coverage test and the token bucket like everything
+        # else (in a single cell no ack is relayed at all), and routed acks
+        # (M3 stage 2) replace this whole question.
         return relay.HOPS_ONESHOT
     if kind in cot_codec.COMPACT_KINDS:
         # Positions self-heal within the minute, so they get the small cap and
@@ -5512,33 +5777,30 @@ def _heard_directly(inbound):
 
     `origin` cannot answer: a relay does not re-wrap, so it names the node that
     ORIGINATED the frame at every hop -- which is deliberate, and is what keeps
-    a frame's flood identity stable. The hop count can. The sender stamps the
-    cap _hops_for() chose and every relay spends exactly one, so a frame still
-    carrying its full cap has been through nobody.
+    a frame's flood identity stable. Since mesh frame format 3 the header says
+    how many times the frame has been transmitted before this copy, and every
+    relay counts one, authenticated; zero means first-hand. (Format 2 had to
+    infer it by comparing the remaining hops against the fixed cap each frame
+    class was given, which is why those caps could never vary per frame.)
 
     The pair of them is load-bearing: this is what separates "I can reach that
     radio" from "somebody is reaching it for me", which the neighbour digest
     depends on being told apart. See _note_peer_frame.
     """
-    return inbound.hops >= _hops_for(inbound.frame)
+    return inbound.travelled == 0
 
 
 def _hops_travelled(inbound):
     """How many transmissions this frame took to arrive: 1 if it came straight
-    from its sender, 2 if one relay carried it, and so on.
-
-    The same arithmetic as _heard_directly, read for its magnitude rather than
-    just its sign. Every relay spends exactly one hop, so the difference
-    between the cap the sender stamped and what is left is the number of relays
-    that touched it.
+    from its sender, 2 if one relay carried it, and so on. Read straight from
+    the header's hops-travelled count (mesh frame format 3).
 
     This is what tells the ARQ how long to wait: a relay does not forward on
     arrival, it waits out its cancellation window first, so a peer two hops off
     is not merely further away but slower by a fixed amount per relayed leg.
     See reliable.ReliableTx._relay_allowance.
     """
-    spent = _hops_for(inbound.frame) - inbound.hops
-    return max(1, spent + 1)
+    return max(1, inbound.travelled + 1)
 
 
 def _enqueue_delayed(packets, window, link=None):
@@ -8007,7 +8269,9 @@ def _rns_tx_loop():
                 # re-wrapped, so it carries a fresh sequence number and is
                 # relayed rather than suppressed as a duplicate, while its
                 # msg_id (inside the envelope) stays the same message.
+                plain = None
                 if not out.sealed:
+                    plain = frame
                     try:
                         frame = _mesh.wrap(frame, _hops_for(frame))
                     except mesh.MeshError as e:
@@ -8028,6 +8292,8 @@ def _rns_tx_loop():
                 try:
                     txb_before = getattr(_iface_for(target_link), "txb", 0)
                     result = _transmit_sealed(frame, link=out.link)
+                    if result is not False:
+                        _hop_track_sent(plain, frame, target_link)
                     if result is False:
                         # Packet.send() returns False when Transport.outbound()
                         # found no interface willing to carry it -- RNS logs
@@ -8118,6 +8384,17 @@ def _next_outbound():
     # tag through untouched -- so they must NOT go back through wrap(). Placed
     # after the lanes above and before the main queue because a relay is
     # somebody else's traffic: this node's own events come first.
+    now = time.monotonic()
+    if _lack_pending and _lack_pending[0][0] <= now:
+        return Outbound([_lack_pending.popleft()[1]], False, LINK_LORA)
+    for r in _hopack.due():
+        RNS.log("[cot-bridge] hop-ack missing for frame %d: retransmission %d"
+                % (r.frame_id[2], r.attempt), RNS.LOG_NOTICE)
+        _retransmit_backlog.append(r)
+    if _retransmit_backlog:
+        r = _retransmit_backlog.popleft()
+        return Outbound([r.packet], True, r.link)
+
     relayed = _relay_due()
     if relayed is not None:
         # The link it goes back out on is whichever one it was HEARD on

@@ -793,7 +793,8 @@ class TestVersionMismatch(unittest.TestCase):
 
     def test_genuine_noise_is_still_just_foreign(self):
         rx = node(PEER)
-        for junk in (b"\x10whatever", b"\xff\xff\xff", codec.encode_beacon(ME, 1)):
+        # 0xF7 is version 15 with an inner-frame type, never an envelope.
+        for junk in (b"\x10whatever", b"\xf7\xff\xff", codec.encode_beacon(ME, 1)):
             rx.unwrap(junk)
         self.assertEqual(rx.stats().get("wrong_version", 0), 0)
         self.assertGreater(rx.stats()["foreign"], 0)
@@ -1223,9 +1224,10 @@ class TestForward(unittest.TestCase):
 
 
 @skip_without_backend
-class TestFrameFormat2(unittest.TestCase):
-    """The envelope introduced 2026-12: a two-byte epoch, the hop count in the
-    nonce and the AAD, and a relay that re-seals."""
+class TestFrameFormat3(unittest.TestCase):
+    """The envelope introduced 2026-12 for M3 flooding: frame format 2's
+    two-byte epoch and re-sealing relay, plus hops travelled, path cost and
+    the relayer's short id, all in the nonce and the AAD."""
 
     def setUp(self):
         self.k = key()
@@ -1235,43 +1237,77 @@ class TestFrameFormat2(unittest.TestCase):
 
     def test_the_header_layout(self):
         p = self.sender.wrap(INNER, hops=3)
-        self.assertEqual(mesh.HEADER_LEN, 9)
-        self.assertEqual(mesh.OVERHEAD, 13)
+        self.assertEqual(mesh.HEADER_LEN, 11)
+        self.assertEqual(mesh.OVERHEAD, 15)
         self.assertEqual(p[0], codec.CTRL_MESH)
-        self.assertEqual(codec.CTRL_MESH, 0xFE)
-        self.assertEqual(codec.CTRL_CLEAR, 0xFF)
+        self.assertEqual(codec.CTRL_MESH, 0xF6)
+        self.assertEqual(codec.CTRL_CLEAR, 0xFD)
         self.assertEqual(p[1:4], bytes.fromhex(ME))
         self.assertEqual(p[4:6], b"\x01\x02")
         self.assertEqual(p[6:8], b"\x00\x00")
-        self.assertEqual(p[8], 3)
+        self.assertEqual(p[8], 0x30)               # 3 allowed, 0 travelled
+        self.assertEqual(p[9], 0)                  # the origin's cost to itself
+        self.assertEqual(p[10], bytes.fromhex(ME)[-1])
         self.assertEqual(len(p), len(INNER) + mesh.OVERHEAD)
 
+    def test_the_hops_byte_splits_and_saturates(self):
+        self.assertEqual(mesh.split_hops(0xC3), (12, 3))
+        self.assertEqual(mesh.join_hops(12, 3), 0xC3)
+        self.assertEqual(mesh.join_hops(99, 99), 0xFF)
+        self.assertEqual(mesh.join_hops(-1, -1), 0x00)
+
     def test_the_nonce_is_the_header_then_the_format(self):
-        header = bytes.fromhex("fe" "aa11bb" "0102" "0304" "05")
+        header = bytes.fromhex("f6" "aa11bb" "0102" "0304" "c3" "07" "bb")
         self.assertEqual(mesh._nonce(header),
-                         bytes.fromhex("aa11bb" "0102" "0304" "05" "000000" "02"))
+                         bytes.fromhex("aa11bb" "0102" "0304" "c3" "07" "bb" "00" "03"))
+        self.assertEqual(len(mesh._nonce(header)), mesh.NONCE_LEN)
 
-    def test_a_format_2_nonce_never_equals_a_format_1_nonce(self):
-        # Format 1's nonce ended in six zero bytes; format 2's always ends in 02.
+    def test_a_format_3_nonce_always_ends_in_its_format(self):
         for _ in range(200):
-            header = bytes([0xFE]) + bytes(random.getrandbits(8) for _ in range(8))
-            self.assertEqual(mesh._nonce(header)[-1], 2)
+            header = bytes([0xF6]) + bytes(random.getrandbits(8) for _ in range(10))
+            self.assertEqual(mesh._nonce(header)[-2:], b"\x00\x03")
 
-    def test_a_relayed_copy_is_re_sealed_not_passed_through(self):
+    def test_a_relayed_copy_is_re_sealed_with_the_relay_stamped(self):
         p = self.sender.wrap(INNER, hops=3)
-        f = self.hop.forward(p)
+        f = self.hop.forward(p, cost=7)
         self.assertEqual(f[:8], p[:8])
-        self.assertEqual(f[8], 2)
+        self.assertEqual(f[8], 0x21)               # one fewer allowed, one travelled
+        self.assertEqual(f[9], 7)
+        self.assertEqual(f[10], bytes.fromhex(THIRD)[-1])
         self.assertNotEqual(f[mesh.HEADER_LEN:], p[mesh.HEADER_LEN:])
         got = self.rx.unwrap(f)
-        self.assertEqual((got.frame, got.hops), (INNER, 2))
+        self.assertEqual((got.frame, got.hops, got.travelled, got.cost, got.relayer),
+                         (INNER, 2, 1, 7, bytes.fromhex(THIRD)[-1]))
 
-    def test_two_relays_produce_the_same_bytes(self):
+    def test_a_first_hand_copy_says_so(self):
+        got = self.rx.unwrap(self.sender.wrap(INNER, hops=3))
+        self.assertEqual((got.hops, got.travelled, got.cost, got.relayer),
+                         (3, 0, 0, bytes.fromhex(ME)[-1]))
+
+    def test_forward_defaults_to_an_unknown_cost(self):
+        f = self.hop.forward(self.sender.wrap(INNER, hops=3))
+        self.assertEqual(f[9], mesh.COST_UNKNOWN)
+
+    def test_travelled_saturates_instead_of_wrapping(self):
+        p = bytearray(self.sender.wrap(INNER, hops=15))
+        for _ in range(15):
+            p = bytearray(self.hop.forward(bytes(p)))
+        self.assertEqual(mesh.split_hops(p[8]), (0, 15))
+        self.assertIsNone(self.hop.forward(bytes(p)))
+
+    def test_two_relays_with_the_same_short_id_produce_the_same_bytes(self):
         # Deterministic re-seal: same key, nonce, AAD and plaintext. Nothing
         # about the keystream is revealed by two relays repeating each other.
         p = self.sender.wrap(INNER, hops=3)
+        twin = mesh.Mesh("1234" + THIRD[-2:], self.k)
+        self.assertEqual(self.hop.forward(p), twin.forward(p))
+
+    def test_relays_with_different_short_ids_use_different_nonces(self):
+        p = self.sender.wrap(INNER, hops=3)
         other = mesh.Mesh("123456", self.k)
-        self.assertEqual(self.hop.forward(p), other.forward(p))
+        a, b = self.hop.forward(p), other.forward(p)
+        self.assertNotEqual(a[:mesh.HEADER_LEN], b[:mesh.HEADER_LEN])
+        self.assertNotEqual(a[mesh.HEADER_LEN:], b[mesh.HEADER_LEN:])
 
     def test_a_relay_cannot_forward_what_it_cannot_verify(self):
         p = self.sender.wrap(INNER, hops=3)
@@ -1282,27 +1318,34 @@ class TestFrameFormat2(unittest.TestCase):
         self.assertIsNone(self.hop.forward(bytes(bad)))
 
     def test_an_outsider_cannot_make_a_relayed_copy_look_direct(self):
-        # The neighbour-table attack format 1 allowed: put the sender's
-        # original hop count back on a relayed copy.
+        # The neighbour-table attack format 1 allowed: make a relayed copy
+        # claim it was heard first-hand.
         f = bytearray(self.hop.forward(self.sender.wrap(INNER, hops=3)))
-        f[mesh.HEADER_LEN - 1] = 3
+        f[8] = mesh.join_hops(3, 0)
         self.assertIsNone(self.rx.unwrap(bytes(f)))
 
-    def test_a_format_1_frame_is_reported_not_called_noise(self):
+    def test_an_outsider_cannot_rewrite_the_relayer_or_the_cost(self):
+        f = self.hop.forward(self.sender.wrap(INNER, hops=3), cost=4)
+        for offset in (9, 10):
+            bad = bytearray(f)
+            bad[offset] ^= 0x5A
+            self.assertIsNone(self.rx.unwrap(bytes(bad)))
+
+    def test_a_format_2_frame_is_reported_not_called_noise(self):
         old = bytearray(self.sender.wrap(INNER))
         old[0] = (codec.PROTOCOL_VERSION << 4) | codec.LEGACY_T_MESH
         self.assertIsNone(self.rx.unwrap(bytes(old)))
         st = self.rx.stats()
         self.assertEqual(st["wrong_version"], 1)
-        self.assertEqual(st["peer_frame_format"], 1)
-        self.assertEqual(st["frame_format"], 2)
-        self.assertIn("FRAME FORMAT 1 WHILE ON 2", self.rx.summary_line())
+        self.assertEqual(st["peer_frame_format"], 2)
+        self.assertEqual(st["frame_format"], 3)
+        self.assertIn("FRAME FORMAT 2 WHILE ON 3", self.rx.summary_line())
 
-    def test_a_format_1_clear_frame_is_reported_too(self):
+    def test_a_format_2_clear_frame_is_reported_too(self):
         old = bytes([(codec.PROTOCOL_VERSION << 4) | codec.LEGACY_T_CLEAR]) + b"x" * 20
         self.rx.accept_clear = True
         self.assertIsNone(self.rx.unwrap(old))
-        self.assertEqual(self.rx.stats()["peer_frame_format"], 1)
+        self.assertEqual(self.rx.stats()["peer_frame_format"], 2)
 
 
 class TestPeerEpochFloors(unittest.TestCase):

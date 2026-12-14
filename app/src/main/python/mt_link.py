@@ -98,7 +98,7 @@ def hw_mtu():
     """The most one packet carries, in bytes of OUR data.
 
     This is the whole sealed mesh frame. rns_bridge subtracts the mesh envelope
-    (mesh.OVERHEAD, 13 B) from whatever a link reports, so the budget for the
+    (mesh.OVERHEAD, 15 B) from whatever a link reports, so the budget for the
     codec is `hw_mtu() - 13`.
     """
     return PAYLOAD_MAX_B

@@ -177,13 +177,15 @@ T_ACK = 0x5
 # format and the state machine live in mesh.py; this module only reserves the
 # type, since it owns the frame vocabulary.
 #
-# 0xE since mesh frame format 2 (2026-12: two-byte epoch, authenticated hop
-# count). Format 1 used 0x6; that value is now only RECOGNISED, so a node can
-# say "a peer is on the old envelope" instead of calling it noise. Moving the
-# type rather than the version keeps the version nibble's last escape hatch
-# (see PROTOCOL_VERSION) unspent: the envelope changed, the frames inside did
-# not.
-T_MESH = 0xE
+# 0x6 since mesh frame format 3 (2026-12: the M3 flooding header -- hop budget
+# and hops travelled, path cost, and the id of the node that transmitted THIS
+# copy). Format 2 used 0xE and format 1 used 0x6 before that; 0x6 was free for
+# reuse once no format-1 node could be on the air, which the hard cut-over to
+# format 2 guaranteed. Format 2's 0xE is now only RECOGNISED, so a node can say
+# "a peer is on the old envelope" instead of calling it noise. Moving the type
+# rather than the version keeps the version nibble's last escape hatch (see
+# PROTOCOL_VERSION) unspent: the envelope changed, the frames inside did not.
+T_MESH = 0x6
 
 # A compact frame, then squeezed against COMPACT_ZDICT. Emitted only when it
 # actually comes out smaller, which is why this is a separate type rather than
@@ -257,21 +259,22 @@ BUNDLE_MAX_FRAME = 255
 T_COMPACT_X = 0xB
 T_ZCOMPACT_X = 0xC
 
-# The mesh envelope WITHOUT encryption: the same 9-byte header as T_MESH, then
+# The mesh envelope WITHOUT encryption: the same 11-byte header as T_MESH, then
 # the inner frame in plain, and no tag. For a radio service where the content
 # must be readable by anyone listening (US amateur FM, Part 97.113(a)(4)), so
 # it is only ever produced for the FM link and only with the operator's "send
 # FM unencrypted" setting on -- see mesh.Mesh.to_clear().
 #
-# 0xF since mesh frame format 2, for the same reason as T_MESH: its header
-# grew a byte. Format 1 used 0xD.
-T_CLEAR = 0xF
+# 0xD since mesh frame format 3, for the same reason as T_MESH: its header
+# grew two bytes. Format 2 used 0xF (and format 1 used 0xD).
+T_CLEAR = 0xD
 
-# The envelope types of mesh frame format 1. Never sent; recognised only to
-# report a peer that has not been updated. Free for reuse once no format-1
+# The envelope types of mesh frame format 2. Never sent; recognised only to
+# report a peer that has not been updated. Free for reuse once no format-2
 # node can be on the air.
-LEGACY_T_MESH = 0x6
-LEGACY_T_CLEAR = 0xD
+LEGACY_T_MESH = 0xE
+LEGACY_T_CLEAR = 0xF
+LEGACY_FRAME_FORMAT = 2
 
 # Every spelling of "a compact CoT frame". Whether the dictionary was applied or
 # generic elements ride along says nothing about what the frame carries, so
@@ -4593,7 +4596,9 @@ def encode_ack(origin, msg_id, acker=None):
 
 
 def is_ack(frame):
-    return bool(frame) and frame[0] == CTRL_ACK
+    """An END-TO-END ack. A link ack shares the type nibble and is excluded
+    by its length (see LINK_ACK_LEN)."""
+    return bool(frame) and frame[0] == CTRL_ACK and len(frame) != LINK_ACK_LEN
 
 
 def decode_ack(frame, acker=None):
@@ -4606,6 +4611,48 @@ def decode_ack(frame, acker=None):
         raise CotDecodeError("truncated ack msg_id")
     (msg_id,) = struct.unpack(">H", frame[off:off + 2])
     return Ack(origin, msg_id, acker)
+
+
+# ---------------------------------------------------------------------------
+# LINK ACK (M3 flooding, mesh frame format 3)
+#
+# "I have frame (origin, epoch, seq); you, `target`, can stop retransmitting
+# it." A hop-level receipt, unlike T_ACK, which is end-to-end: it answers one
+# transmitter about one mesh frame, and it is only sent when that transmitter
+# would otherwise never learn the frame arrived -- a neighbour that will not
+# relay (so its relay cannot be overheard), or a relay whose copy the
+# transmitter evidently missed. See hopack.py.
+#
+# It shares T_ACK's type nibble because the type space is full. The two are
+# told apart by LENGTH, which is fixed for both and checked strictly in both
+# decoders: an end-to-end ack is exactly ACK_LEN bytes and a link ack exactly
+# LINK_ACK_LEN, so neither can be mistaken for the other.
+# ---------------------------------------------------------------------------
+
+ACK_LEN = 6
+LINK_ACK_LEN = 9
+LinkAck = collections.namedtuple("LinkAck", "origin epoch seq target")
+
+
+def encode_link_ack(origin, epoch, seq, target):
+    """`origin` is the 3 raw bytes of the frame's originator, `target` the
+    one-byte short id of the transmitter being answered."""
+    origin = bytes(origin)
+    if len(origin) != 3:
+        raise CotDecodeError("link ack origin must be 3 bytes")
+    return (bytes([CTRL_ACK]) + origin
+            + struct.pack(">HHB", epoch & 0xFFFF, seq & 0xFFFF, target & 0xFF))
+
+
+def is_link_ack(frame):
+    return bool(frame) and frame[0] == CTRL_ACK and len(frame) == LINK_ACK_LEN
+
+
+def decode_link_ack(frame):
+    if not is_link_ack(frame):
+        raise CotDecodeError("not a link ack frame")
+    epoch, seq, target = struct.unpack(">HHB", frame[4:9])
+    return LinkAck(bytes(frame[1:4]), epoch, seq, target)
 
 
 Partial = collections.namedtuple("Partial", "origin msg_id acker count have")

@@ -99,8 +99,9 @@ class TestReachableVersusAdjacent(unittest.TestCase):
         tells the relay to stop relaying for it, which is what made it
         reachable in the first place."""
         t, _ = table()
-        t.note_frame(A, direct=True)
-        t.note_frame(B, direct=False, hops_away=2)
+        for seq in range(3):           # enough clean frames to be usable
+            t.note_frame(A, direct=True, seq=seq)
+            t.note_frame(B, direct=False, hops_away=2, seq=seq)
         d = t.neighbour_digest()
         self.assertTrue(relay.digest_contains(d, A))
         self.assertFalse(relay.digest_contains(d, B))
@@ -682,3 +683,100 @@ class TestProbablePairs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLinkQuality(unittest.TestCase):
+    """M3 stage 1: who is relied on is decided by how reliably they are heard,
+    not merely whether they were heard at all."""
+
+    def heard(self, t, node, seqs):
+        for s in seqs:
+            t.note_frame(node, direct=True, seq=s)
+
+    def test_a_clean_run_of_frames_makes_a_neighbour_usable(self):
+        t, _ = table()
+        self.heard(t, A, range(0, 3))
+        self.assertGreaterEqual(t.pdr(A), relay.USABLE_PDR)
+        self.assertEqual(t.usable(), [A])
+
+    def test_one_sighting_is_not_enough_to_be_relied_on(self):
+        t, _ = table()
+        self.heard(t, A, [0])
+        self.assertEqual(t.adjacent(), [A])
+        self.assertGreaterEqual(t.pdr(A), relay.USABLE_PDR)   # starts neutral...
+        self.heard(t, A, [4])                                   # ...three lost since
+        self.assertLess(t.pdr(A), relay.USABLE_PDR)
+        self.assertEqual(t.usable(), [])
+
+    def test_a_marginal_link_heard_one_frame_in_five_is_not_usable(self):
+        t, _ = table()
+        self.heard(t, A, range(0, 200, 5))
+        self.assertLess(t.pdr(A), 0.35)
+        self.assertEqual(t.usable(), [])
+        self.assertEqual(t.adjacent(), [A])       # still a neighbour, just not relied on
+
+    def test_the_digest_advertises_only_usable_neighbours(self):
+        t, _ = table()
+        self.heard(t, A, range(0, 10))
+        self.heard(t, B, range(0, 100, 5))
+        digest = t.neighbour_digest()
+        self.assertTrue(relay.digest_contains(digest, A))
+        self.assertFalse(relay.digest_contains(digest, B))
+
+    def test_relayed_frames_do_not_move_the_estimate(self):
+        t, _ = table()
+        self.heard(t, A, range(0, 5))
+        before = t.pdr(A)
+        t.note_frame(A, direct=False, seq=40, hops_away=2)
+        self.assertEqual(t.pdr(A), before)
+
+    def test_a_restart_starts_the_estimate_again(self):
+        t, _ = table()
+        self.heard(t, A, range(0, 20, 4))
+        t.note_frame(A, direct=True, seq=0, epoch=9)
+        t.note_frame(A, direct=True, seq=1, epoch=10)     # epoch changed: restarted
+        self.assertAlmostEqual(t.pdr(A), peers.PDR_START)
+
+    def test_the_link_cost_follows_the_estimate(self):
+        t, _ = table()
+        self.assertEqual(t.link_cost(A), 255)
+        self.heard(t, A, range(0, 30))
+        self.assertEqual(t.link_cost(A), 2)
+
+
+class TestRelayerLookup(unittest.TestCase):
+    """The format 3 header names its transmitter by the low byte of its id."""
+
+    def test_the_short_id_resolves_to_the_neighbour(self):
+        t, _ = table()
+        t.note_frame(A, direct=True)
+        t.note_frame(B, direct=True)
+        self.assertEqual(t.resolve_short(0xC3), [A])
+        self.assertEqual(t.resolve_short(0xF6), [B])
+
+    def test_a_collision_returns_both(self):
+        t, _ = table()
+        t.note_frame("0000c3", direct=True)
+        t.note_frame(A, direct=True)
+        self.assertEqual(sorted(t.resolve_short(0xC3)), sorted(["0000c3", A]))
+
+    def test_only_current_neighbours_resolve(self):
+        t, clock = table()
+        t.note_frame(A, direct=True)
+        clock.advance(CONNECTED_S + 1)
+        self.assertEqual(t.resolve_short(0xC3), [])
+
+    def test_a_neighbours_neighbours_come_out_of_its_digest(self):
+        t, _ = table()
+        for n in (A, B, C):
+            t.note_frame(n, direct=True)
+        t.note_beacon(A, digest=relay.digest_build([B, "f0f0f0"]))
+        got = t.neighbours_of(A, me="f0f0f0")
+        self.assertIn(B, got)
+        self.assertIn("f0f0f0", got)
+        self.assertNotIn(A, got)
+
+    def test_no_digest_means_no_known_neighbours(self):
+        t, _ = table()
+        t.note_frame(A, direct=True)
+        self.assertEqual(t.neighbours_of(A), set())

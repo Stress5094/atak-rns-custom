@@ -47,7 +47,7 @@ that are already there and already authenticated:
 
     nonce = origin(3) || epoch(2) || seq(2) || hops(1) || 00 00 00 || 02
 
-That is what keeps the crypto overhead at 4 bytes (plus the 9-byte header)
+That is what keeps the crypto overhead at 4 bytes (plus the 11-byte header)
 rather than 16 (plus the header). The trailing 02 is the frame format, so no
 format-2 nonce can equal a format-1 nonce (whose last byte was always 0).
 
@@ -150,21 +150,35 @@ class MeshError(Exception):
     pass
 
 
-# Header layout (frame format 2). Every byte is authenticated, so the AAD is
-# the whole header.
+# Header layout (frame format 3, the M3 flooding header). Every byte is
+# authenticated, so the AAD is the whole header.
 #
-#   0      ctrl    (PROTOCOL_VERSION << 4) | T_MESH
-#   1-3    origin  raw node id
-#   4-5    epoch   key/counter generation, big-endian
-#   6-7    seq     per-origin, big-endian
-#   8      hops    remaining; a relay re-seals with one fewer
-HEADER_LEN = 9
+#   0      ctrl     (PROTOCOL_VERSION << 4) | T_MESH
+#   1-3    origin   raw node id
+#   4-5    epoch    key/counter generation, big-endian
+#   6-7    seq      per-origin, big-endian
+#   8      hops     high nibble: transmissions still allowed (a relay re-seals
+#                   with one fewer); low nibble: transmissions so far,
+#                   saturating at 15. "So far" is what tells a receiver whether
+#                   a copy was heard FIRST-HAND (0) and, for hop
+#                   acknowledgement, whether a copy has moved further out than
+#                   the one it answers.
+#   9      cost     the TRANSMITTER's cumulative link cost back to the origin
+#                   (ETX x 2, see relay.link_cost); 0 from the origin itself,
+#                   255 unknown. Carried now so routed forwarding (M3 stage 2)
+#                   needs no further format change.
+#   10     relayer  low byte of the node id that transmitted THIS copy. The
+#                   coverage test has to be asked about the node a copy came
+#                   from, not its origin: format 2 asked about the origin, so a
+#                   node two hops out never had the digest it needed and
+#                   relaying stopped after one relay (mesh10/docs/RESULTS.md).
+HEADER_LEN = 11
 ORIGIN_LEN = 3
 AAD_LEN = HEADER_LEN
 NONCE_LEN = 12
-# The frame format, as a number: 2 since the 16-bit epoch and the authenticated
-# hop count. Also the last byte of every nonce (see _nonce).
-FRAME_FORMAT = 2
+# The frame format, as a number: 3 since the M3 flooding header (relayer, path
+# cost, hops travelled). Also the last byte of every nonce (see _nonce).
+FRAME_FORMAT = 3
 # Authentication tag. FOUR bytes, not the eight this shipped with.
 #
 # Every frame on this link pays it, and the frames that matter most are tiny --
@@ -190,21 +204,48 @@ OVERHEAD = HEADER_LEN + TAG_LEN
 CLEAR_OVERHEAD = HEADER_LEN
 
 _HOPS_OFFSET = 8
-_NONCE_PAD = b"\x00\x00\x00" + bytes([FRAME_FORMAT])
+_COST_OFFSET = 9
+_RELAYER_OFFSET = 10
+_NONCE_PAD = b"\x00" + bytes([FRAME_FORMAT])
+
+# Path cost meaning "this transmitter does not know its cost to the origin".
+COST_UNKNOWN = 255
+# The hops-travelled nibble saturates here rather than wrapping.
+MAX_TRAVELLED = 15
 
 
 def _nonce(header):
-    """Derived, never transmitted. origin || epoch || seq || hops, then the
-    pad ending in FRAME_FORMAT. Unique exactly as long as one origin never
-    reuses an (epoch, seq) pair: the hop count only ever separates re-seals of
-    the same frame, which carry the same plaintext."""
+    """Derived, never transmitted. origin || epoch || seq || hops || cost ||
+    relayer, then the pad ending in FRAME_FORMAT. Unique exactly as long as
+    one origin never reuses an (epoch, seq) pair: the per-hop fields only ever
+    separate re-seals of the same frame, which carry the same plaintext. Two
+    relayers producing byte-identical headers (same short id, same position in
+    the flood) produce the same nonce over the same plaintext, i.e. the same
+    ciphertext, which reveals nothing new."""
     return bytes(header[1:HEADER_LEN]) + _NONCE_PAD
 
 
-# Callers cap this well below the limit; it exists so a forged hop count cannot
-# ask the network for more than a bounded amount of work. Three bits' worth,
-# leaving room to grow without touching the layout.
-MAX_HOPS = 7
+def split_hops(byte):
+    """(remaining, travelled) from the header's hops byte."""
+    return (byte >> 4) & 0x0F, byte & 0x0F
+
+
+def join_hops(remaining, travelled):
+    remaining = min(max(int(remaining), 0), MAX_HOPS)
+    travelled = min(max(int(travelled), 0), MAX_TRAVELLED)
+    return (remaining << 4) | travelled
+
+
+def short_id(origin):
+    """The one-byte id a node puts in the relayer field: the low byte of its
+    3-byte node id. Ambiguous by design -- see peers.PeerTable.resolve_short."""
+    return bytes(origin)[-1]
+
+
+# The most transmissions a frame may still be allowed: the high nibble of the
+# hops byte. It exists so a forged hop count cannot ask the network for more
+# than a bounded amount of work; relay.hop_cap() picks the real value.
+MAX_HOPS = 15
 
 # `hops` is the number of FURTHER transmissions a frame may receive, so zero
 # means "deliver but do not forward" -- the reach the bridge had before step 3.
@@ -433,7 +474,11 @@ def save_epoch(counter, fp=None, path=_EPOCH_PATH, _counters=None):
     return _write_epoch_file(counters, path)
 
 
-Inbound = collections.namedtuple("Inbound", "origin epoch seq hops frame duplicate")
+Inbound = collections.namedtuple(
+    "Inbound", "origin epoch seq hops frame duplicate travelled cost relayer")
+# travelled/cost/relayer arrived with frame format 3; defaults keep the many
+# positional constructions in tests and callers working.
+Inbound.__new__.__defaults__ = (0, 0, None)
 
 
 class SeenCache(object):
@@ -848,7 +893,7 @@ class Mesh(object):
                         self._exhausted = EXHAUSTED_PERSIST
             return counter & 0xFFFF, seq
 
-    def wrap(self, frame, hops=DEFAULT_HOPS):
+    def wrap(self, frame, hops=DEFAULT_HOPS, cost=0):
         """One complete inner frame -> one mesh frame ready for the radio.
 
         The inner frame is whatever cot_codec produced -- compact, zlib'd XML, a
@@ -861,12 +906,13 @@ class Mesh(object):
         epoch, seq = self.next_frame_id()
         header = (bytes([cot_codec.CTRL_MESH]) + self.origin
                   + struct.pack(">HH", epoch, seq)
-                  + bytes([min(max(int(hops), 0), MAX_HOPS)]))
+                  + bytes([join_hops(hops, 0), min(max(int(cost), 0), 255),
+                           short_id(self.origin)]))
         sealed = self._aead.encrypt(_nonce(header), bytes(frame), header)
         self._stats["wrapped"] += 1
         return header + sealed
 
-    def forward(self, packet):
+    def forward(self, packet, cost=COST_UNKNOWN):
         """The same frame with one hop spent, ready to go out again.
 
         A relay does NOT re-wrap under its own identity. That would re-encrypt
@@ -886,6 +932,10 @@ class Mesh(object):
         A clear frame (T_CLEAR) has no tag to re-make, so only its hop count
         changes.
 
+        Format 3: the re-seal also counts the hop as travelled, stamps THIS
+        node as the relayer, and writes `cost` -- this node's own path cost back
+        to the origin -- into the cost field.
+
         Returns None if there is nothing left to spend, or if a sealed frame
         does not verify under this key (it is not ours to pass on).
         """
@@ -895,12 +945,18 @@ class Mesh(object):
                 return None
         elif not is_mesh(packet) or len(packet) < HEADER_LEN + TAG_LEN + 1:
             return None
-        hops = min(packet[_HOPS_OFFSET], MAX_HOPS)
+        hops, travelled = split_hops(packet[_HOPS_OFFSET])
         if hops <= 0:
             return None
         header = bytearray(packet[:HEADER_LEN])
+
+        def respend(h):
+            h[_HOPS_OFFSET] = join_hops(hops - 1, travelled + 1)
+            h[_COST_OFFSET] = min(max(int(cost), 0), 255)
+            h[_RELAYER_OFFSET] = short_id(self.origin)
+
         if clear:
-            header[_HOPS_OFFSET] = hops - 1
+            respend(header)
             self._stats["forwarded"] += 1
             return bytes(header) + bytes(packet[HEADER_LEN:])
         try:
@@ -909,7 +965,7 @@ class Mesh(object):
                                        bytes(packet[:HEADER_LEN]))
         except InvalidTag:
             return None
-        header[_HOPS_OFFSET] = hops - 1
+        respend(header)
         header = bytes(header)
         self._stats["forwarded"] += 1
         return header + self._aead.encrypt(_nonce(header), frame, header)
@@ -970,10 +1026,10 @@ class Mesh(object):
                 # perfectly and ignore each other. Everything else -- noise,
                 # other people's networks -- is genuinely foreign and boring.
                 if packet and packet[0] in cot_codec.LEGACY_ENVELOPE_CTRLS:
-                    # Frame format 1: same protocol version, older envelope.
+                    # An older frame format: same protocol version, older envelope.
                     self._stats["wrong_version"] += 1
                     self._peer_version = cot_codec.PROTOCOL_VERSION
-                    self._peer_format = 1
+                    self._peer_format = cot_codec.LEGACY_FRAME_FORMAT
                 elif packet and (packet[0] & 0x0F) == cot_codec.T_MESH:
                     self._stats["wrong_version"] += 1
                     self._peer_version = packet[0] >> 4
@@ -988,7 +1044,9 @@ class Mesh(object):
             header = bytes(packet[:HEADER_LEN])
             origin = header[1:1 + ORIGIN_LEN]
             epoch, seq = struct.unpack(">HH", header[4:8])
-            hops = min(header[_HOPS_OFFSET], MAX_HOPS)
+            hops, travelled = split_hops(header[_HOPS_OFFSET])
+            cost = header[_COST_OFFSET]
+            relayer = header[_RELAYER_OFFSET]
 
             try:
                 frame = self._aead.decrypt(_nonce(header), bytes(packet[HEADER_LEN:]),
@@ -1017,10 +1075,12 @@ class Mesh(object):
                 return None
             if verdict == REPLAY_DUPLICATE:
                 self._stats["duplicate"] += 1
-                return Inbound(origin, epoch, seq, hops, frame, True)
+                return Inbound(origin, epoch, seq, hops, frame, True,
+                               travelled, cost, relayer)
             fresh = self.seen.check((origin, epoch, seq))
             self._stats["unwrapped" if fresh else "duplicate"] += 1
-            return Inbound(origin, epoch, seq, hops, frame, not fresh)
+            return Inbound(origin, epoch, seq, hops, frame, not fresh,
+                           travelled, cost, relayer)
         except Exception:
             self._stats["error"] += 1
             return None
@@ -1059,13 +1119,14 @@ class Mesh(object):
         header = bytes(packet[:HEADER_LEN])
         origin = header[1:1 + ORIGIN_LEN]
         epoch, seq = struct.unpack(">HH", header[4:8])
-        hops = min(header[_HOPS_OFFSET], MAX_HOPS)
+        hops, travelled = split_hops(header[_HOPS_OFFSET])
         frame_id = (origin, epoch, seq)
         fresh = self.seen_clear.check(frame_id)
         if fresh and self.seen.contains(frame_id):
             fresh = False
         self._stats["unwrapped_clear" if fresh else "duplicate"] += 1
-        return Inbound(origin, epoch, seq, hops, bytes(packet[HEADER_LEN:]), not fresh)
+        return Inbound(origin, epoch, seq, hops, bytes(packet[HEADER_LEN:]), not fresh,
+                       travelled, header[_COST_OFFSET], header[_RELAYER_OFFSET])
 
     # -- reporting ----------------------------------------------------------
 
@@ -1146,11 +1207,17 @@ def is_raw_frame(packet):
     """Is this LoRa arrival a bare mesh frame rather than an RNS packet?
 
     Decided on the first byte alone, before anything is parsed. Every frame
-    this mesh sends starts with CTRL_MESH (0xFE) or CTRL_CLEAR (0xFF). Our own
-    frames wrapped in RNS start with the RNS flags byte instead, 0x08 (HEADER_1,
-    broadcast, PLAIN, DATA), so the two formats never collide. A foreign RNS
-    packet whose flags happen to read 0xFE/0xFF (IFAC + HEADER_2 + link
-    request/proof) is sent here and then fails the tag in unwrap(), the same
-    non-event as noise.
+    this mesh sends starts with CTRL_MESH (0xF6) or CTRL_CLEAR (0xFD) since
+    frame format 3. Our own frames wrapped in RNS start with the RNS flags byte
+    instead, 0x08 (HEADER_1, broadcast, PLAIN, DATA), so the two formats never
+    collide. A foreign RNS packet whose flags happen to read one of these
+    (IFAC + HEADER_2 + ...) is sent here and then fails the tag in unwrap(),
+    the same non-event as noise.
+
+    The previous frame format's envelope bytes (0xFE/0xFF) count as raw too.
+    Not to accept them -- unwrap() refuses them -- but so they reach unwrap()
+    at all: routed to RNS instead they would vanish, and a radio that missed
+    the hard cut-over to format 3 would never be reported as needing an update.
     """
-    return is_mesh(packet) or is_clear(packet)
+    return (is_mesh(packet) or is_clear(packet)
+            or (bool(packet) and packet[0] in cot_codec.LEGACY_ENVELOPE_CTRLS))

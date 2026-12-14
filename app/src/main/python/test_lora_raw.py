@@ -71,17 +71,23 @@ class RestoresBridgeState(unittest.TestCase):
 class TestFormatTest(unittest.TestCase):
 
     def test_the_two_ctrl_bytes_are_what_the_codec_says(self):
-        self.assertEqual(cot_codec.CTRL_MESH, 0xFE)
-        self.assertEqual(cot_codec.CTRL_CLEAR, 0xFF)
+        self.assertEqual(cot_codec.CTRL_MESH, 0xF6)
+        self.assertEqual(cot_codec.CTRL_CLEAR, 0xFD)
 
     def test_bare_mesh_and_clear_frames_are_raw(self):
+        self.assertTrue(mesh.is_raw_frame(bytes([0xF6]) + b"rest"))
+        self.assertTrue(mesh.is_raw_frame(bytes([0xFD]) + b"rest"))
+
+    def test_an_old_format_frame_is_routed_to_the_mesh_to_be_reported(self):
+        # Frame format 2's envelope bytes: refused by unwrap(), but only
+        # unwrap() can say "a peer needs updating", so they must reach it.
         self.assertTrue(mesh.is_raw_frame(bytes([0xFE]) + b"rest"))
         self.assertTrue(mesh.is_raw_frame(bytes([0xFF]) + b"rest"))
 
     def test_our_own_rns_wrapped_frame_is_not_raw(self):
         # flags, hops, 16-byte destination hash, context, then the mesh frame.
         legacy = (bytes([RNS_FLAGS_PLAIN_BROADCAST_DATA, 0]) + bytes(16)
-                  + b"\x00" + bytes([0xFE]) + b"rest")
+                  + b"\x00" + bytes([0xF6]) + b"rest")
         self.assertFalse(mesh.is_raw_frame(legacy))
 
     def test_empty_and_none_are_not_raw(self):
@@ -92,7 +98,8 @@ class TestFormatTest(unittest.TestCase):
         # Only the two envelope types ever go on the air bare.
         others = [v for k, v in vars(cot_codec).items()
                   if k.startswith("CTRL_") and isinstance(v, int)
-                  and v not in (cot_codec.CTRL_MESH, cot_codec.CTRL_CLEAR)]
+                  and v not in (cot_codec.CTRL_MESH, cot_codec.CTRL_CLEAR)
+                  and v not in cot_codec.LEGACY_ENVELOPE_CTRLS]
         self.assertTrue(others)
         for v in others:
             self.assertFalse(mesh.is_raw_frame(bytes([v, 0])), hex(v))
@@ -118,14 +125,14 @@ class TestReceiveRoute(RestoresBridgeState):
         rns_bridge._route_lora_incoming(self.iface, data, self.rns.append)
 
     def test_a_raw_frame_skips_rns_and_reaches_the_mesh_handler(self):
-        self.route(b"\xfeabc")
-        self.assertEqual(self.delivered, [(b"\xfeabc", self.iface)])
+        self.route(b"\xf6abc")
+        self.assertEqual(self.delivered, [(b"\xf6abc", self.iface)])
         self.assertEqual(self.rns, [])
         self.assertEqual(self.iface.rxb, 4)
         self.assertEqual((rns_bridge._lora_rx_raw, rns_bridge._lora_rx_rns), (1, 0))
 
     def test_an_rns_packet_still_goes_to_rns(self):
-        self.route(b"\x08\x00" + bytes(17) + b"\xfeabc")
+        self.route(b"\x08\x00" + bytes(17) + b"\xf6abc")
         self.assertEqual(self.delivered, [])
         self.assertEqual(len(self.rns), 1)
         self.assertEqual((rns_bridge._lora_rx_raw, rns_bridge._lora_rx_rns), (0, 1))
@@ -133,7 +140,7 @@ class TestReceiveRoute(RestoresBridgeState):
     def test_both_formats_are_received_whatever_this_node_sends(self):
         for raw_tx in (False, True):
             rns_bridge._lora_raw_tx = raw_tx
-            self.route(b"\xfeabc")
+            self.route(b"\xf6abc")
             self.route(b"\x08" + bytes(20))
         self.assertEqual(len(self.delivered), 2)
         self.assertEqual(len(self.rns), 2)

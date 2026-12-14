@@ -79,7 +79,7 @@ class TestClearEnvelope(unittest.TestCase):
         a = mesh.Mesh(A, key())
         clear = a.to_clear(a.wrap(INNER, hops=2))
         fwd = mesh.Mesh(B, key()).forward(clear)
-        self.assertEqual(fwd[mesh.HEADER_LEN - 1], 1)
+        self.assertEqual(mesh.split_hops(fwd[8]), (1, 1))
         self.assertEqual(fwd[mesh.HEADER_LEN:], INNER)
         self.assertTrue(mesh.is_clear(fwd))
 

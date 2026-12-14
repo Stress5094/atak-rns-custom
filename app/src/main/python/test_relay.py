@@ -353,14 +353,17 @@ class TestHopCaps(unittest.TestCase):
     def test_a_beacon_is_stamped_unrelayable(self):
         self.assertEqual(relay.hop_cap(is_position=False, is_beacon=True), 0)
 
-    def test_a_position_gets_the_smaller_cap(self):
-        """A dropped position is replaced within the minute; a dropped marker
-        is gone for good."""
-        self.assertLess(relay.hop_cap(True, False), relay.hop_cap(False, False))
+    def test_a_position_reaches_as_far_as_a_marker(self):
+        """Since M3 stage 1 a position may travel as far as a marker: the
+        owner wants PLI over 10 hops. What still separates them is that a
+        position is never hop-acknowledged and is what the token bucket drops
+        first -- a dropped position is replaced within the minute, a dropped
+        marker is gone for good."""
+        self.assertEqual(relay.hop_cap(True, False), relay.hop_cap(False, False))
 
-    def test_every_cap_fits_the_three_bits_the_header_has(self):
+    def test_every_cap_fits_the_nibble_the_header_has(self):
         for cap in (relay.HOPS_BEACON, relay.HOPS_POSITION, relay.HOPS_ONESHOT):
-            self.assertLessEqual(cap, 7)
+            self.assertLessEqual(cap, 15)
 
     def test_an_ack_can_travel_as_far_as_what_it_acknowledges(self):
         """Milestone 4 over more than one hop depends on this.
@@ -478,7 +481,7 @@ class TestThreeNodesInALine(unittest.TestCase):
     def test_a_relay_cannot_loop_forever(self):
         """Every hop spends one, and the frame keeps its identity, so the
         second copy is a duplicate everywhere it lands."""
-        packet = self.a.wrap(b"\x50a position", hops=relay.HOPS_POSITION)
+        packet = self.a.wrap(b"\x50a position", hops=2)
         self.c.unwrap(self.b.forward(packet))
         # C would relay it onward; A hears that and recognises its own frame.
         onward = self.c.forward(self.b.forward(packet))
@@ -740,3 +743,54 @@ class TestUnmeteredBudget(unittest.TestCase):
         b = relay.LinkBudgets(["lora", "fm"])
         self.assertIsInstance(b["lora"], relay.RelayBudget)
         self.assertIsInstance(b["fm"], relay.RelayBudget)
+
+
+class TestTransmitterCoverage(unittest.TestCase):
+    """M3 stage 1's coverage rules, on plain neighbour sets.
+
+    The chain below is the mesh10 failure: 0-1-2-3-4, where node 1 can also
+    just barely hear node 3. Counting that marginal link, node 2 decided
+    node 1 "covered" node 3 and stayed silent."""
+
+    CHAIN = {0: {1}, 1: {0, 2}, 2: {1, 3}, 3: {2, 4}, 4: {3}}
+
+    def nbrs(self, g):
+        return lambda n: g.get(n, set())
+
+    def test_a_relay_two_hops_out_still_relays(self):
+        # Format 2's bug: node 2 asked about the ORIGIN (0), had no digest
+        # for it, and stood down. Asked about the transmitter (1), it relays.
+        g = self.CHAIN
+        self.assertEqual(relay.uncovered(g[2], g[1], transmitter=1, origin=0), {3})
+
+    def test_nothing_new_means_no_relay(self):
+        g = self.CHAIN
+        self.assertEqual(relay.uncovered(g[4], g[3], transmitter=3, origin=0), set())
+
+    def test_an_unknown_transmitter_covers_nobody(self):
+        self.assertEqual(relay.uncovered({1, 3}, set(), transmitter=9, origin=0), {1, 3})
+
+    def test_expected_relayers_are_those_reaching_further_out(self):
+        g = self.CHAIN
+        self.assertEqual(relay.expected_relayers(1, {0, 2}, self.nbrs(g), origin=0), {2})
+
+    def test_the_end_of_the_chain_is_a_dependent_leaf(self):
+        g = self.CHAIN
+        self.assertEqual(relay.dependent_leaves(3, {2, 4}, self.nbrs(g), origin=0), {4})
+
+    def test_a_leaf_a_relayer_also_reaches_is_not_dependent(self):
+        # 2 and 4 both hear 3; 4 also hears 5 via... no: star around 3 where
+        # leaf 4 is also heard by 2, and 2 relays to 6.
+        g = {3: {2, 4}, 2: {3, 4, 6}, 4: {3, 2}, 6: {2}}
+        self.assertEqual(relay.dependent_leaves(3, {2, 4}, self.nbrs(g), origin=0), set())
+
+    def test_link_cost_is_etx_times_two(self):
+        self.assertEqual(relay.link_cost(1.0), 2)
+        self.assertEqual(relay.link_cost(0.5), 4)
+        self.assertEqual(relay.link_cost(0.05), 20)
+        self.assertEqual(relay.link_cost(None), 255)
+
+    def test_the_caps_reach_ten_hops_with_room_to_spare(self):
+        self.assertGreaterEqual(relay.HOPS_ONESHOT, 12)
+        self.assertGreaterEqual(relay.HOPS_POSITION, 12)
+        self.assertLessEqual(relay.HOPS_ONESHOT, 15)        # the header's nibble

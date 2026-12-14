@@ -62,6 +62,15 @@ DEFAULT_MAX_CREDIBLE_GAP = 64
 # identity keyframe, a log line -- and this module knows nothing about either.
 Sighting = collections.namedtuple("Sighting", "fresh restarted")
 
+# Link quality (M3 stage 1). An exponentially weighted delivery ratio per
+# neighbour, driven by the mesh sequence: every first-hand frame is one
+# delivery, every sequence number skipped before it is one loss. ALPHA 0.2
+# remembers roughly the last ten frames, i.e. a few minutes at a node's
+# normal rate. A neighbour starts at PDR_START on its first first-hand frame,
+# so it needs at least one more clean sighting before it is relied on.
+PDR_ALPHA = 0.2
+PDR_START = 0.5
+
 _NOTHING_NEW = Sighting(False, False)
 
 
@@ -189,15 +198,27 @@ class PeerTable(object):
     def _count_loss(self, peer, seq, restarted):
         """Loss measured off the mesh sequence, which counts every frame rather
         than only the beacons -- and which had to take over once the beacon
-        stopped firing whenever other traffic was already proving the link."""
+        stopped firing whenever other traffic was already proving the link.
+
+        Also drives the link-quality estimate (`pdr`): the skipped sequence
+        numbers are losses and this frame is a delivery. A caveat inherited
+        from the loss count: a sender numbers frames across ALL its radios, so
+        frames it put only on a radio this node lacks read as losses here."""
         previous = peer.get("mesh_seq")
         peer["mesh_seq"] = seq
         peer["heard"] = peer.get("heard", 0) + 1
         if previous is None or restarted:
             # A restart resets the counter to zero, so the "gap" across one is
             # not loss and counting it would report a reboot as a dead link.
+            peer["pdr"] = PDR_START
             return None
         gap = (seq - previous - 1) & 0xFFFF
+        pdr = peer.get("pdr", PDR_START)
+        if gap > self._max_credible_gap:
+            pdr = PDR_START             # a restart we did not see: start again
+        else:
+            pdr *= (1.0 - PDR_ALPHA) ** gap
+        peer["pdr"] = pdr * (1.0 - PDR_ALPHA) + PDR_ALPHA
         if 0 < gap <= self._max_credible_gap:
             peer["lost"] = peer.get("lost", 0) + gap
             return (previous, gap)
@@ -290,14 +311,64 @@ class PeerTable(object):
     # -- the coverage test --------------------------------------------------
 
     def neighbour_digest(self):
-        """A Bloom filter of the nodes this one currently hears DIRECTLY.
+        """A Bloom filter of the nodes this one currently hears DIRECTLY and
+        RELIABLY.
 
         Only connected, and only direct: a node that fell off is no longer
         coverage this node can offer, and a node reached through somebody else
         never was. Advertising either tells the rest of the mesh not to relay
-        for whoever it names.
+        for whoever it names. Since M3 stage 1, only USABLE neighbours too: a
+        marginal link is not coverage anyone should stand down for.
         """
-        return relay.digest_build(self.adjacent())
+        return relay.digest_build(self.usable())
+
+    def usable(self):
+        """Adjacent neighbours whose link-quality estimate is at least
+        relay.USABLE_PDR. A neighbour heard first-hand without a sequence
+        number has no estimate and is not counted."""
+        now = self._clock()
+        with self._lock:
+            return [n for n, p in self._peers.items()
+                    if now - p.get("last_direct", 0) <= self.connected_s
+                    and p.get("pdr", 0.0) >= relay.USABLE_PDR]
+
+    def is_usable(self, node_id):
+        return node_id in self.usable()
+
+    def pdr(self, node_id):
+        with self._lock:
+            return (self._peers.get(node_id) or {}).get("pdr")
+
+    def link_cost(self, node_id):
+        """relay.link_cost of our link to `node_id`; 255 if never measured."""
+        p = self.pdr(node_id)
+        return 255 if p is None else relay.link_cost(p)
+
+    def resolve_short(self, short):
+        """Adjacent nodes whose node id ends in the one-byte `short` -- the
+        relayer field of a format 3 header. Usually one; two or more is a
+        short-id collision and the caller must treat the transmitter as
+        unknown. Node ids here are lowercase hex strings."""
+        tail = "%02x" % (short & 0xFF)
+        now = self._clock()
+        with self._lock:
+            return [n for n, p in self._peers.items()
+                    if str(n).lower().endswith(tail)
+                    and now - p.get("last_direct", 0) <= self.connected_s]
+
+    def neighbours_of(self, node_id, me=None):
+        """The usable neighbour set `node_id` advertises, read out of its Bloom
+        digest by testing every node this table knows (plus `me`). Empty if it
+        has advertised nothing. A Bloom false positive adds a node it does not
+        really hear; see relay.py on why that error direction is the safe one."""
+        with self._lock:
+            digest = (self._peers.get(node_id) or {}).get("digest")
+            candidates = [n for n in self._peers if n != node_id]
+        if digest is None:
+            return set()
+        if me is not None and me != node_id:
+            candidates.append(me)
+        return {n for n in candidates if relay.digest_contains(digest, n)}
 
     def adjacent(self):
         """The one-hop neighbour set: heard first-hand, recently."""

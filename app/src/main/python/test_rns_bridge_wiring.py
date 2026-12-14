@@ -93,7 +93,7 @@ FM_MAX_PAYLOAD = FM_MAX_PACKET - mesh.OVERHEAD
 # carries" against "what the position path needs" -- and their having differed is
 # the whole content of the change. If they diverge again the position path has
 # broken again, and this is where that shows.
-SA_CAPABLE_PAYLOAD = 112   # 113 before mesh frame format 2 added a byte
+SA_CAPABLE_PAYLOAD = 110   # 113 before mesh frame format 2 added a byte, 112 before format 3 added two
 
 
 def setUpModule():
@@ -344,7 +344,7 @@ class TestNothingShippedChanged(unittest.TestCase):
         args = rns_bridge._consider_relay.__code__.co_varnames
         self.assertIn("link_name", args)
         self.assertEqual(rns_bridge._consider_relay.__defaults__,
-                         (rns_bridge.LINK_LORA,))
+                         (rns_bridge.LINK_LORA, None))
 
 
 class TestRelayDueTracksOriginLink(unittest.TestCase):
@@ -3410,8 +3410,13 @@ class TestTheReassemblyWindowCoversEveryRetrySchedule(unittest.TestCase):
             self.assertAlmostEqual(
                 rns_bridge._reassembler._timeout,
                 rns_bridge._reassembly_window_s(include_fm=False), places=6)
-            self.assertLess(rns_bridge._reassembler._timeout,
-                            fm_resend.span_s())
+            # Until M3 stage 1 this window was also shorter than FM's blind
+            # schedule. Lifting the one-shot hop cap from 3 to 12 made the
+            # LoRa ARQ's own worst case (a peer 13 transmissions away) the
+            # longer of the two, so that half no longer holds -- and the test
+            # above is what still guards "a LoRa node does not pay for FM".
+            self.assertLess(rns_bridge._reassembly_window_s(include_fm=False),
+                            rns_bridge._REASSEMBLY_MARGIN * 400)
         finally:
             rns_bridge._transport = before
 

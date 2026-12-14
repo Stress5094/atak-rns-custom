@@ -107,9 +107,10 @@ completion regardless -- which is the no-cancel behaviour described above, and
 is safe, just wasteful.
 
 CUMULATIVE REASSEMBLY IS LOAD-BEARING, NOT AN OPTIMISATION. FM's payload
-budget is 17 B (29 B of frame capacity less mesh.OVERHEAD), so a fragment
-carries 12 B after cot_codec's 5 B fragment header, and any real chat message
-is many fragments -- a 60 B message is five of them. Two regimes, at a
+budget is 14 B (29 B of frame capacity less mesh.OVERHEAD's 15 B since mesh
+frame format 3), so a fragment carries 9 B after cot_codec's 5 B fragment
+header, and any real chat message is many fragments -- a 60 B message is seven
+of them. Two regimes, at a
 per-burst delivery p and F fragments over N attempts:
 
     fragments accumulate across attempts:  (1 - (1-p)^N) ** F
