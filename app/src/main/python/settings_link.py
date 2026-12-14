@@ -9,6 +9,9 @@ WHERE EACH SETTING LIVES
   lora_preset / lora_freq_mhz / lora_tx_dbm   rns_bridge.set_radio_config
         (persisted; a Meshtastic board takes them through its own confirmed
         "Use the app's settings", as for a hand edit)
+  lora_raw_tx                                 rns_bridge.set_lora_raw_tx
+        (persisted, applied live; travels with the LoRa group, and only
+        when ON -- see _lora_to_share)
   passphrase                                  rns_bridge.set_mesh_passphrase
   coverage.*                                  KOTLIN's SharedPreferences
         (CoverageSettings). Kotlin passes its current values in with every
@@ -99,6 +102,7 @@ def _current():
     return {"lora_preset": cfg["preset"],
             "lora_freq_mhz": "%.3f" % (cfg["frequency_hz"] / 1e6),
             "lora_tx_dbm": int(cfg["txpower_dbm"]),
+            "lora_raw_tx": os.path.exists(rb._LORA_RAW_TX_PATH),
             "coverage": dict(_coverage),
             "passphrase": passphrase,
             **_fm_current()}
@@ -219,7 +223,7 @@ def _apply(settings):
     global _coverage_out
     rb = _bridge()
     problems = []
-    if any(k.startswith("lora_") for k in settings):
+    if any(k in settings for k in _RADIO_KEYS):
         cur = _current()
         preset = settings.get("lora_preset", cur["lora_preset"])
         freq = settings.get("lora_freq_mhz", cur["lora_freq_mhz"])
@@ -237,6 +241,8 @@ def _apply(settings):
         # PortNotOpenError, and the old key went back on.
         if problem and problem != rb.RADIO_SAVED_NO_RADIO:
             problems.append("Radio: " + problem)
+    if "lora_raw_tx" in settings:
+        rb.set_lora_raw_tx(bool(settings["lora_raw_tx"]))
     if "passphrase" in settings:
         if not rb.set_mesh_passphrase(settings["passphrase"]):
             problems.append("The network passphrase was rejected")
@@ -399,8 +405,7 @@ def share_qr(options_json, kotlin_json=""):
         cur = _current()
         settings = {}
         if opts.get("lora"):
-            for k in ("lora_preset", "lora_freq_mhz", "lora_tx_dbm"):
-                settings[k] = cur[k]
+            settings.update(_lora_to_share(cur))
         if opts.get("coverage") and cur["coverage"]:
             settings["coverage"] = cur["coverage"]
         settings.update(_fm_to_share(opts, cur))
@@ -414,6 +419,22 @@ def share_qr(options_json, kotlin_json=""):
         return {"text": bundles["qr"], "rev": rev, "host_name": host.name,
                 "host_id": host.keys.host_id, "items": shown}
     return _call(kotlin_json, run)
+
+
+# What set_radio_config takes. lora_raw_tx is in the LoRa group but is not one
+# of these: changing it alone must not re-send the radio its configuration.
+_RADIO_KEYS = ("lora_preset", "lora_freq_mhz", "lora_tx_dbm")
+
+
+def _lora_to_share(cur):
+    """The LoRa group of a share. lora_raw_tx goes only when ON: an older
+    phone refuses a whole bundle carrying a key it does not know, so sending
+    "off" would stop every LoRa share reaching it while the group is still
+    on the old format -- which is exactly when shares must keep working."""
+    out = {k: cur[k] for k in _RADIO_KEYS}
+    if cur.get("lora_raw_tx"):
+        out["lora_raw_tx"] = True
+    return out
 
 
 def _fm_to_share(opts, cur):
@@ -858,8 +879,7 @@ def host_push(options_json, kotlin_json=""):
         cur = _current()
         settings = {}
         if opts.get("lora"):
-            for k in ("lora_preset", "lora_freq_mhz", "lora_tx_dbm"):
-                settings[k] = cur[k]
+            settings.update(_lora_to_share(cur))
         if opts.get("coverage") and cur["coverage"]:
             settings["coverage"] = cur["coverage"]
         settings.update(_fm_to_share(opts, cur))

@@ -47,6 +47,10 @@ public:
 	virtual ~LoRaInterface() {
 		_name = "deleted";
 	}
+	// Raw LoRa frames (no RNS header): the mesh relay queues its own frames
+	// through the same radio queue an RNS packet uses. send_outgoing() is
+	// protected on both this class and the RNS::Interface wrapper.
+	bool send_raw(const RNS::Bytes& data) { return send_outgoing(data); }
 protected:
 	virtual void handle_incoming(const RNS::Bytes& data) {
     TRACEF("LoRaInterface.handle_incoming: (%u bytes) data: %s", data.size(), data.toHex().c_str());

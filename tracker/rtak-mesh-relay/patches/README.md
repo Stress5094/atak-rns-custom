@@ -114,3 +114,21 @@ rather than committed: this directory is the single source of truth, and a
 second versioned copy is exactly what INTEGRATION.md warns against.
 `.git/info/exclude` does not survive a re-clone, which is why its lines are
 repeated above.
+
+## 0005-raw-lora-frames.patch
+
+Raw LoRa frames (2026-12-14): mesh frames sent and received with no RNS
+HEADER_1. Two hooks in the firmware proper; everything else is in the adapter
+(`meshrelay_on_raw`, `meshrelay_set_raw_sender`, the "LoRa Raw TX" field).
+
+- `RNode_Firmware.ino`, `kiss_write_packet`: every LoRa arrival is offered to
+  `meshrelay_on_raw` BEFORE RNS. A bare mesh frame (first byte 0xFE/0xFF) is
+  consumed there; anything else goes to `lora_interface.handle_incoming` as
+  before. Host mode is unaffected: the frame still goes to the serial port
+  untouched, which is what a phone's radio needs.
+- `LoRaInterface.h`: a public `send_raw()`, because `send_outgoing()` is
+  protected on both the impl and the `RNS::Interface` wrapper. It is the same
+  queue push an RNS packet uses.
+
+**VERIFIED 2026-12-14** on the host suites and by building the V4 and native
+envs. NOT yet on a tracker: no V4 was on the bench.

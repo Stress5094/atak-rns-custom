@@ -701,7 +701,8 @@ def cmd_fingerprint(dev, args):
     return 0
 
 
-def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None):
+def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None,
+                   lora_raw_tx=None):
     """Set the mesh identity on a node, then prove it by fingerprint.
 
     `dev` is an already-constructed Device. `emit(str)` receives progress and
@@ -709,6 +710,12 @@ def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None):
     phone passes its own emitter. This is the "network key + name" step that
     esp_flash.commission cannot do: it needs the RUNNING firmware's
     provisioning subsystem, not the ROM bootloader.
+
+    `lora_raw_tx` (True/False/None) sets "LoRa Raw TX": send mesh frames with
+    no RNS header. None leaves it alone. A node whose firmware predates the
+    field is refused when asked to turn it ON -- it could not hear a group
+    that sends raw -- and silently skipped when asked to leave it OFF, which
+    is what that firmware does anyway.
     """
     say = emit or print
     _check_label("node name", node_name, MAX_NODE_NAME_BYTES)
@@ -729,6 +736,19 @@ def provision_mesh(dev, passphrase, node_name=None, callsign=None, emit=None):
         stage("Mesh Relay", "Node Name", node_name)
     if callsign:
         stage("Mesh Relay", "Callsign", callsign)
+    if lora_raw_tx is not None:
+        try:
+            stage("Mesh Relay", "LoRa Raw TX", bool(lora_raw_tx))
+        except ProvisionError:
+            if lora_raw_tx:
+                raise ProvisionError(
+                    "this node's firmware is too old to send LoRa without the "
+                    "Reticulum header; flash the current firmware first")
+            say("node firmware has no 'LoRa Raw TX' field; it sends the old "
+                "format, which is what was asked")
+    if not state:
+        say("nothing to change")
+        return 0
     for t in touched:
         say("staging %s" % t)
 
@@ -777,11 +797,12 @@ def cmd_mesh(dev, args):
         print("generated passphrase: %s" % passphrase)
         print("  (%d words, ~%.0f bits before key derivation)"
               % (len(passphrase.split("-")), bits))
-    if not passphrase and not (args.node_name or args.callsign):
+    raw = {"on": True, "off": False}.get(args.lora_raw)
+    if not passphrase and not (args.node_name or args.callsign) and raw is None:
         raise ProvisionError("nothing to do: pass --passphrase/--generate "
-                             "and/or --node-name/--callsign")
+                             "and/or --node-name/--callsign/--lora-raw")
     return provision_mesh(dev, passphrase, node_name=args.node_name,
-                          callsign=args.callsign)
+                          callsign=args.callsign, lora_raw_tx=raw)
 
 
 # -- codec self-test --------------------------------------------------------
@@ -862,6 +883,9 @@ def main(argv=None):
                    help="make a six-word passphrase with the app's generator")
     s.add_argument("--node-name", default="")
     s.add_argument("--callsign", default="")
+    s.add_argument("--lora-raw", choices=("on", "off"), default=None,
+                   help="send LoRa frames with no RNS header (step 2 of the "
+                        "raw-frame rollout); leaves it alone if not given")
     s.add_argument("--reboot-wait", type=float, default=18.0)
 
     a = p.parse_args(argv)

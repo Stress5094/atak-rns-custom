@@ -26,3 +26,18 @@ bool meshrelay_ready();
 // trusted to transmit (still on the placeholder passphrase, or transmit
 // stopped), or nullptr when all is well.
 const char *meshrelay_display_warning();
+
+#include <stddef.h>
+#include <stdint.h>
+
+// Raw LoRa frames (no RNS header). The radio's receive path offers every LoRa
+// arrival here BEFORE handing it to RNS: true means it was a bare mesh frame
+// and has been consumed; false means it is an RNS packet and RNS should have
+// it. `snr_db` is the arrival's SNR.
+bool meshrelay_on_raw(const uint8_t *data, size_t len, float snr_db);
+
+// How the adapter puts a raw frame on the LoRa radio. Set once by the
+// firmware after the LoRa interface exists; until then, and whenever the
+// "LoRa Raw TX" setting is off, frames go out inside RNS packets as before.
+typedef bool (*meshrelay_raw_sender_t)(const uint8_t *data, size_t len);
+void meshrelay_set_raw_sender(meshrelay_raw_sender_t fn);

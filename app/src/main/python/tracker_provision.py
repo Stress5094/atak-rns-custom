@@ -108,8 +108,17 @@ def provision_current(factory, node_name=None, log=None, callsign=None):
             emit("error: this phone has no mesh passphrase yet; set one in "
                  "Network settings, then provision")
         return 2
+    # The group's LoRa wire format goes with its key: a tracker joining a
+    # group that sends raw frames must send them too, or the phones' relays
+    # still hear it but nothing older does -- and one that does not would be
+    # sending the old format into a group that has moved on. See
+    # rns_bridge._lora_raw_tx.
+    try:
+        raw = bool(rns_bridge._lora_raw_tx)
+    except Exception:
+        raw = None
     return _provision_with(factory, phrase, node_name=node_name,
-                           callsign=callsign, emit=emit)
+                           callsign=callsign, emit=emit, lora_raw_tx=raw)
 
 
 def provision(factory, passphrase, node_name=None, log=None, callsign=None):
@@ -127,12 +136,14 @@ def provision(factory, passphrase, node_name=None, log=None, callsign=None):
                            callsign=callsign, emit=emit)
 
 
-def _provision_with(factory, passphrase, node_name, emit, callsign=None):
+def _provision_with(factory, passphrase, node_name, emit, callsign=None,
+                    lora_raw_tx=None):
     dev = None
     try:
         dev = _provision.Device(_factory_adapter(factory))
         return _provision.provision_mesh(dev, passphrase, node_name=node_name,
-                                         callsign=callsign, emit=emit)
+                                         callsign=callsign, emit=emit,
+                                         lora_raw_tx=lora_raw_tx)
     except _provision.ProvisionError as e:
         # The same wording the CLI prints, so a phone log and a terminal
         # transcript can be matched line for line.

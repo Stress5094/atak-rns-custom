@@ -230,6 +230,69 @@ class SettingsLinkTest(_Fixture):
         self.assertIn("not understood", json.loads(
             sl.receive(b["qr"], "qr", self._kotlin("fast", clear=False)))["error"])
 
+    # -- "send LoRa without the Reticulum header" travels with the LoRa group --
+
+    def _raw_path(self):
+        saved = (rb._LORA_RAW_TX_PATH, rb._lora_raw_tx, rb._lora_link.header_bytes)
+        rb._LORA_RAW_TX_PATH = os.path.join(self._tmp.name, "lora_raw_tx")
+        rb._lora_raw_tx = False
+
+        def restore():
+            rb._LORA_RAW_TX_PATH, rb._lora_raw_tx, rb._lora_link.header_bytes = saved
+        self.addCleanup(restore)
+
+    def test_lora_raw_is_shared_when_on_and_applied_live(self):
+        self._raw_path()
+        self._j(sl.set_pin(PIN))
+        rb.set_lora_raw_tx(True)
+        qr = self._j(sl.share_qr(json.dumps({"lora": True}), KOTLIN))
+        self.assertIn("lora_raw_tx", [i["key"] for i in qr["items"]])
+        rb.set_lora_raw_tx(False)
+        offer = self._j(sl.receive(qr["text"], "qr", KOTLIN))
+        changes = {c["key"]: c for c in offer["changes"]}
+        self.assertIs(changes["lora_raw_tx"]["new"], True)
+        self.assertTrue(changes["lora_raw_tx"]["network"])
+        out = self._j(sl.approve(offer["host"], PIN, False, KOTLIN))
+        self.assertEqual(out["outcome"], "applied")
+        self.assertTrue(rb._lora_raw_tx)                       # running now
+        self.assertTrue(os.path.exists(rb._LORA_RAW_TX_PATH))  # and saved
+        back = self._j(sl.undo(KOTLIN))
+        self.assertEqual(back["problems"], [])
+        self.assertFalse(rb._lora_raw_tx)
+
+    def test_lora_raw_off_is_not_sent_so_older_phones_still_take_lora_shares(self):
+        # An older phone refuses a whole bundle with a key it does not know.
+        self._raw_path()
+        qr = self._j(sl.share_qr(json.dumps({"lora": True}), KOTLIN))
+        self.assertNotIn("lora_raw_tx", [i["key"] for i in qr["items"]])
+
+    def test_an_older_phone_refuses_lora_raw_rather_than_going_deaf(self):
+        self._raw_path()
+        rb.set_lora_raw_tx(True)
+        qr = self._j(sl.share_qr(json.dumps({"lora": True}), KOTLIN))
+        old_keys = tuple(k for k in ss.SETTING_KEYS if k != "lora_raw_tx")
+        saved = ss.SETTING_KEYS
+        ss.SETTING_KEYS = old_keys
+        self.addCleanup(setattr, ss, "SETTING_KEYS", saved)
+        self.assertIn("update the app", json.loads(
+            sl.receive(qr["text"], "qr", KOTLIN))["error"])
+
+    def test_lora_raw_alone_does_not_reconfigure_the_radio(self):
+        self._raw_path()
+        called = []
+        saved = rb.set_radio_config
+        rb.set_radio_config = lambda *a: called.append(a) or ""
+        self.addCleanup(setattr, rb, "set_radio_config", saved)
+        self.assertEqual(sl._apply({"lora_raw_tx": True}), [])
+        self.assertEqual(called, [])
+        self.assertTrue(rb._lora_raw_tx)
+
+    def test_a_non_boolean_lora_raw_is_refused(self):
+        self._raw_path()
+        _, b = sl._get_host().bundles({"lora_raw_tx": "yes"}, switch_in_s=None)
+        self.assertIn("not understood", json.loads(
+            sl.receive(b["qr"], "qr", KOTLIN))["error"])
+
     # -- the silent pre-roll travels with the FM group ---------------------------
 
     def test_fm_pre_roll_is_shared_and_handed_back(self):

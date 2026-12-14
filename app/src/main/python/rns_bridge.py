@@ -451,6 +451,37 @@ _fm_backup_enabled = False
 # frames, since its FM peers will be sending them. Set by Kotlin before start().
 _fm_clear = False
 
+# Raw LoRa frames (2026-12-14): send mesh frames to the RNode with no RNS
+# HEADER_1, the way FM and the Meshtastic board already do. Saves 19 B a frame.
+# MEASURED 2026-12-14 at Short Slow on a V3 (radio TX duration, medians of 20,
+# interleaved; archive/rtak results/2026-12-14_lora_raw_airtime): 26.0 ms of
+# 101.0 on an ack (26%), 20.8 of 168.8 on a 61 B position (12%), 25.1 of 349.1
+# on a 200 B chat (7%) -- each within 0.5 ms of the time-on-air formula.
+#
+# RECEIVING raw frames is unconditional: any LoRa arrival whose first byte is a
+# mesh ctrl byte is taken straight to the mesh layer (see
+# mesh.is_raw_frame and BridgedRNodeInterface.process_incoming), and anything
+# else still goes through RNS as before. That is step 1 of the rollout: every
+# node learns to hear both formats while still sending the old one. Step 2
+# flips this flag on every node. A node with this on can only be heard by
+# nodes that already have the step-1 receive path.
+#
+# Persisted as a file (present = on) so it survives restarts and can be set on
+# a bench phone over adb with no UI:
+#
+#     adb shell run-as io.github.stress5094.customrnsbridge.debug touch files/.atakrns_lora_raw_tx
+#
+# and read at start() and by set_lora_raw_tx(). Meaningless on a Meshtastic
+# board, which never carried the RNS header.
+_LORA_RAW_TX_PATH = os.path.expanduser("~/.atakrns_lora_raw_tx")
+_lora_raw_tx = False
+
+# LoRa arrivals by wire format, so a bench can see which format a peer is
+# sending without a sniffer, and so step 2 can be confirmed: once every node
+# is flipped, the RNS count stops moving.
+_lora_rx_raw = 0
+_lora_rx_rns = 0
+
 # Whether start() should also bring up the WiFi interface -- same "handed in by
 # Kotlin at startup, before start()" convention as _fm_backup_enabled above,
 # via set_wifi_enabled(). Independent of _transport and _fm_backup_enabled
@@ -1987,6 +2018,14 @@ def _build_rnode_interface():
             with _rnode_tx_lock:
                 super().process_outgoing(data)
 
+        def process_incoming(self, data):
+            # Both wire formats, always (step 1 of the raw-frame rollout, see
+            # _lora_raw_tx). A bare mesh frame skips RNS entirely; anything
+            # else -- our own legacy RNS packets, other people's Reticulum
+            # traffic -- goes where it always went. RSSI/SNR are still set
+            # here: RNS 1.5.7's own process_incoming does not clear them.
+            _route_lora_incoming(self, data, super().process_incoming)
+
         def detect(self):
             # Ask, then WAIT for the answer. RNS's own caller follows this with
             # a fixed 0.2 s and then treats a missing reply as no radio at all.
@@ -2923,6 +2962,11 @@ def _link_of(packet):
     """
     if packet is _fm_iface:
         return LINK_FM
+    # A raw LoRa frame (or a Meshtastic board's delivery) passes the interface
+    # itself, the same convention as FM. Without this it fell through to
+    # _active_link, which is right only while LoRa is the active link.
+    if packet is not None and packet is _lora_iface:
+        return LINK_LORA
     receiving = getattr(packet, "receiving_interface", None)
     for name, iface in _link_ifaces.items():
         if iface is not None and iface is receiving:
@@ -3203,10 +3247,14 @@ def _transmit_sealed(sealed, link=None):
     enough to be worth using here. The link is a single pre-known broadcast
     destination with no multi-hop routing and no RNS-native encryption to lose.
 
-    LoRa still goes through RNS.Packet, unconditionally and deliberately: it
-    keeps the ~19 B Reticulum header this project chose to pay so the link stays
-    interoperable with standard Reticulum equipment, and that choice does not
-    change just because a second link now exists.
+    LoRa on an RNode goes through RNS.Packet unless _lora_raw_tx is set. Until
+    2026-12-14 that was unconditional, to keep the link readable by standard
+    Reticulum equipment. The owner reversed that on 2026-12-13: on this PLAIN
+    single-hop broadcast the header does nothing our mesh envelope does not
+    already do (RNS does no dedup for these, carries no encryption, and the
+    destination hash is the same for every RTAK network), and it costs 19 B a
+    frame. What is given up is listening in on LoRa with stock Reticulum tools.
+    See _lora_raw_tx for the two-step rollout.
 
     The interface can be None here (mid-build, or simply not built) the same way
     existing callers tolerate via getattr(..., default) -- mirrored with getattr
@@ -3240,6 +3288,15 @@ def _transmit_sealed(sealed, link=None):
         # routing this link does not do.
         send = getattr(_lora_iface, "process_outgoing", None)
         return bool(send and send(sealed))
+    if target == LINK_LORA and _lora_raw_tx:
+        # RNodeInterface.process_outgoing returns None, so success is "the
+        # interface exists and is online", the same test RNS.Transport applies
+        # before it hands a packet over.
+        iface = _lora_iface
+        if iface is None or not getattr(iface, "online", False):
+            return False
+        iface.process_outgoing(sealed)
+        return True
     return RNS.Packet(_destination, sealed).send()
 
 
@@ -5871,6 +5928,9 @@ def get_radio_config():
         "summary": radio.describe(config["preset"], config["frequency_hz"],
                                   config["txpower_dbm"]),
         "bitrate": int(radio.bitrate_bps(config["preset"]) or 0),
+        # Raw LoRa frames (see _lora_raw_tx). Read from the file rather than
+        # the global so the dialog is right before start() has run.
+        "lora_raw_tx": os.path.exists(_LORA_RAW_TX_PATH),
     })
 
 
@@ -6934,6 +6994,78 @@ def set_fm_clear(enabled):
     return _fm_clear
 
 
+def _apply_lora_header_bytes():
+    """Charge the LoRa airtime model for the header the link really sends.
+
+    Leaves a Meshtastic board alone: its builder sets the board's own wrapper
+    size, and that link never carried the RNS header either way."""
+    if _radio_firmware == RADIO_MESHTASTIC:
+        return
+    _lora_link.header_bytes = 0 if _lora_raw_tx else airtime.RNS_HEADER_BYTES
+
+
+def _load_lora_raw_tx():
+    """Read the persisted raw-TX flag. Called from start()."""
+    global _lora_raw_tx
+    _lora_raw_tx = os.path.exists(_LORA_RAW_TX_PATH)
+    _apply_lora_header_bytes()
+    return _lora_raw_tx
+
+
+def set_lora_raw_tx(enabled):
+    """Send LoRa frames raw (no RNS header) from now on, and remember it.
+
+    Takes effect on the next frame; the receive side needs no change because
+    it already accepts both formats. Returns the new state."""
+    global _lora_raw_tx
+    # Kotlin's callPython passes strings, and bool("0") is True.
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+    enabled = bool(enabled)
+    try:
+        if enabled:
+            with open(_LORA_RAW_TX_PATH, "w") as f:
+                f.write("1\n")
+        elif os.path.exists(_LORA_RAW_TX_PATH):
+            os.remove(_LORA_RAW_TX_PATH)
+    except OSError as e:
+        RNS.log("[cot-bridge] could not save the raw LoRa setting: %s" % e,
+                RNS.LOG_WARNING)
+    _lora_raw_tx = enabled
+    _apply_lora_header_bytes()
+    RNS.log("[cot-bridge] LoRa frames now sent %s"
+            % ("RAW (no RNS header)" if enabled else "inside an RNS packet"),
+            RNS.LOG_NOTICE)
+    return _lora_raw_tx
+
+
+def _route_lora_incoming(iface, data, rns_incoming):
+    """Send one LoRa arrival down the path its wire format needs.
+
+    A bare mesh frame goes straight to the mesh layer; anything else goes to
+    `rns_incoming` (RNodeInterface.process_incoming), as every arrival did
+    before raw frames existed. Module-level rather than inside
+    BridgedRNodeInterface so it can be tested without a radio."""
+    global _lora_rx_rns
+    if mesh.is_raw_frame(data):
+        iface.rxb = getattr(iface, "rxb", 0) + len(data)
+        _deliver_raw_lora(data, iface)
+        return
+    _lora_rx_rns += 1
+    rns_incoming(data)
+
+
+def _deliver_raw_lora(data, iface):
+    """A LoRa arrival that is a bare mesh frame, not an RNS packet.
+
+    Handed to the same handler RNS.Transport.inbound() would have called, with
+    the interface itself as the `packet` argument -- _link_of() recognises it
+    by identity, exactly as it does for FM."""
+    global _lora_rx_raw
+    _lora_rx_raw += 1
+    _on_rns_packet_received(data, iface)
+
+
 
 # ---------------------------------------------------------------------------
 # Auto-erase (security): wipe every setting and key on a timer.
@@ -7072,6 +7204,9 @@ _WIPE_FILES = (
     _DEAF_TO_PATH,
     _FM_RX_DUMP_PATH,
     _FM_RX_DUMP_MARKER_PATH,
+    # Which LoRa wire format this group uses. Group configuration, like the
+    # radio settings above, so it goes with them.
+    _LORA_RAW_TX_PATH,
     # Last on purpose -- see test_the_policy_file_is_wiped_last.
     _WIPE_PATH,
 )
@@ -8205,6 +8340,11 @@ def get_status():
                 _load_radio_config()["frequency_hz"],
                 _load_radio_config()["txpower_dbm"]),
             "tx_queue": _tx_queue.qsize(),
+            # Raw-frame rollout (see _lora_raw_tx): what this node sends, and
+            # what it has heard in each format since start.
+            "lora_raw_tx": _lora_raw_tx,
+            "lora_rx_raw": _lora_rx_raw,
+            "lora_rx_rns": _lora_rx_rns,
             "destination": _destination.hexhash if _destination is not None else "",
             "atak_connected": _cot_socket is not None,
             "policy": _tx_policy.summary_line(),
@@ -8380,12 +8520,14 @@ def _status_tick():
 
         RNS.log(
             "[cot-bridge] status(%s): online=%s txb=%s rxb=%s duty=%s | "
-            "tx_queue=%d | peers: %s | beacon sizes heard: %s"
+            "tx_queue=%d | peers: %s | beacon sizes heard: %s | "
+            "lora tx=%s rx raw=%d rns=%d"
             % (_active_link, getattr(iface, "online", None), txb,
                getattr(iface, "rxb", "?"),
                "n/a" if duty is None else "%.1f%%" % duty,
                _tx_queue.qsize(), peers,
-               sorted(_sizes_heard) or "none"),
+               sorted(_sizes_heard) or "none",
+               "RAW" if _lora_raw_tx else "rns", _lora_rx_raw, _lora_rx_rns),
             RNS.LOG_NOTICE,
         )
         # Its own line rather than appended to the status one, because it
@@ -8527,6 +8669,9 @@ def start():
                 RNS.log(f"[cot-bridge] Meshtastic interface could not be built: {e}", RNS.LOG_ERROR)
         else:
             RNS.log("[cot-bridge] building RNode interface (this is where the KISS detect/radio handshake happens)", RNS.LOG_NOTICE)
+            RNS.log("[cot-bridge] LoRa frames will be sent %s; both formats are received"
+                    % ("RAW (no RNS header)" if _load_lora_raw_tx()
+                       else "inside an RNS packet"), RNS.LOG_NOTICE)
             try:
                 _build_rnode_interface()  # connects to the RNode bridge socket itself, registers with RNS.Transport
             except Exception as e:

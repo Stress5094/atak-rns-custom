@@ -34,6 +34,24 @@ Registered as namespace 110 ("Mesh Relay") by
 | Relay Enabled | REBOOT_REQUIRED | off means the node is a plain RNode again |
 | Network Passphrase | **SECRET** + REBOOT_REQUIRED | write-only; excluded from GET_STATE |
 | Node Name | REBOOT_REQUIRED | what appears in other nodes' beacons |
+| LoRa Raw TX | LIVE_APPLY | id 11. On: send mesh frames with no RNS header. Both formats are always received |
+
+The metrics namespace (111) counts arrivals by format: **LoRa Raw Frames
+Heard** (48) and **LoRa RNS Frames Heard** (49). Once every node sends raw,
+the RNS count stops moving.
+
+### Raw LoRa frames: the two-step rollout
+
+Step 1: flash every tracker (and update every phone) to a build that receives
+both formats; leave LoRa Raw TX off. Step 2: turn it on everywhere -- on a
+tracker without a reflash or a reboot:
+
+    tools/provision.py --port /dev/ttyACM0 mesh --lora-raw on
+
+Asked to turn it on, a node whose firmware predates the field is refused
+("too old ... flash the current firmware first") rather than left sending a
+format the group no longer uses. The app's **Make it a tracker** with *This
+phone's key* copies the phone's own setting.
 
 ### Doing it from a script, not a browser
 

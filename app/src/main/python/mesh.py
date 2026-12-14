@@ -1140,3 +1140,17 @@ def is_mesh(packet):
 
 def is_clear(packet):
     return bool(packet) and packet[0] == cot_codec.CTRL_CLEAR
+
+
+def is_raw_frame(packet):
+    """Is this LoRa arrival a bare mesh frame rather than an RNS packet?
+
+    Decided on the first byte alone, before anything is parsed. Every frame
+    this mesh sends starts with CTRL_MESH (0xFE) or CTRL_CLEAR (0xFF). Our own
+    frames wrapped in RNS start with the RNS flags byte instead, 0x08 (HEADER_1,
+    broadcast, PLAIN, DATA), so the two formats never collide. A foreign RNS
+    packet whose flags happen to read 0xFE/0xFF (IFAC + HEADER_2 + link
+    request/proof) is sent here and then fails the tag in unwrap(), the same
+    non-event as noise.
+    """
+    return is_mesh(packet) or is_clear(packet)

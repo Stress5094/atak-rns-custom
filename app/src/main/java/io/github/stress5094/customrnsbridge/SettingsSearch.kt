@@ -101,6 +101,12 @@ object SettingsSearch {
             "Transmit power in dBm, up to the radio's maximum.",
             "lora transmit power tx dbm watts output", ACTION_NETWORK,
         ),
+        Hit(
+            "network.lora_raw_tx", "Send LoRa without the Reticulum header",
+            "Home → Type the key",
+            "Saves 19 bytes a packet. Only once every phone and tracker is updated.",
+            "lora raw header reticulum rns bytes airtime smaller packets", ACTION_NETWORK,
+        ),
 
         // -- Status -> Radio link -----------------------------------------
         Hit(

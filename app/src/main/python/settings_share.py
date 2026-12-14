@@ -78,13 +78,13 @@ PREFIX = "RTAKS1."
 # What a bundle may change. Anything else in a bundle refuses the bundle:
 # a host sending a key this phone does not know is a version mismatch, and
 # applying half of it would leave a phone on settings nobody chose.
-SETTING_KEYS = ("lora_preset", "lora_freq_mhz", "lora_tx_dbm", "fm_profile",
-                "fm_custom", "fm_clear", "fm_pre_roll_ms", "coverage",
-                "passphrase")
+SETTING_KEYS = ("lora_preset", "lora_freq_mhz", "lora_tx_dbm", "lora_raw_tx",
+                "fm_profile", "fm_custom", "fm_clear", "fm_pre_roll_ms",
+                "coverage", "passphrase")
 COVERAGE_KEYS = ("fm_mhz", "fm_w", "tx_height_m")
 # Settings that, changed on some phones and not others, split the network.
-NETWORK_KEYS = ("lora_preset", "lora_freq_mhz", "fm_profile", "fm_custom",
-                "fm_clear", "fm_pre_roll_ms", "passphrase")
+NETWORK_KEYS = ("lora_preset", "lora_freq_mhz", "lora_raw_tx", "fm_profile",
+                "fm_custom", "fm_clear", "fm_pre_roll_ms", "passphrase")
 # fm_custom is the NET CODE of a custom FM setting (fm_custom.net_code), sent
 # beside fm_profile = "custom". Only what every node must share travels;
 # keying, filter and copies are each phone's own and stay put.
@@ -95,6 +95,13 @@ NETWORK_KEYS = ("lora_preset", "lora_freq_mhz", "fm_profile", "fm_custom",
 # 2026-12-06). Measure-this-radio reports it, and it travels with the FM group.
 # fm_clear (bool) is "send FM unencrypted": a network key in the same sense,
 # because a phone with it off ignores the clear frames a phone with it on sends.
+# lora_raw_tx (bool) is "send LoRa without the Reticulum header"
+# (rns_bridge._lora_raw_tx). A network key for builds BEFORE it existed, which
+# cannot hear raw frames; every build that knows the key hears both formats.
+# Hosts send it only when it is ON (settings_link._lora_to_share), so that a
+# LoRa share still reaches an older phone during the rollout -- and an older
+# phone handed it ON refuses the bundle here, "update the app", which is right:
+# it could not hear the group afterwards.
 
 ROUTE_QR = "qr"
 ROUTE_NETWORK = "network"
@@ -331,6 +338,8 @@ def verify(text):
             raise Refused("The bundle's FM settings are not understood")
     if "fm_clear" in settings and not isinstance(settings["fm_clear"], bool):
         raise Refused("The bundle's FM settings are not understood")
+    if "lora_raw_tx" in settings and not isinstance(settings["lora_raw_tx"], bool):
+        raise Refused("The bundle's LoRa settings are not understood")
     if "fm_pre_roll_ms" in settings:
         v = settings["fm_pre_roll_ms"]
         if (isinstance(v, bool) or not isinstance(v, int)
@@ -359,7 +368,9 @@ def _flatten(settings):
 
 
 LABELS = {"lora_preset": "LoRa preset", "lora_freq_mhz": "LoRa frequency (MHz)",
-          "lora_tx_dbm": "LoRa power (dBm)", "fm_profile": "FM tone profile",
+          "lora_tx_dbm": "LoRa power (dBm)",
+          "lora_raw_tx": "LoRa sent without the Reticulum header",
+          "fm_profile": "FM tone profile",
           "fm_custom": "FM custom net code",
           "fm_clear": "FM sent unencrypted",
           "fm_pre_roll_ms": "FM silent pre-roll (ms)",

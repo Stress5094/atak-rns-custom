@@ -181,6 +181,17 @@ static void test_hops_authenticated() {
     legacy[0] = LEGACY_CTRL_CLEAR;
     ok(is_legacy_mesh(legacy, sizeof(legacy)), "format 1 clear recognised");
     ok(!is_legacy_mesh(c.frame, c.frame_len), "format 2 is not legacy");
+    // Raw LoRa frames: the receive path's format test, matching mesh.is_raw_frame.
+    ok(is_raw_frame(c.frame, c.frame_len), "a sealed frame is raw");
+    {
+        const uint8_t clear_hdr[] = {0xFF, 1};
+        const uint8_t rns_wrapped[] = {0x08, 0x00, 0xC2, 0x07};
+        ok(CTRL_MESH == 0xFE && CTRL_CLEAR == 0xFF, "ctrl bytes match cot_codec");
+        ok(is_raw_frame(clear_hdr, sizeof(clear_hdr)), "a clear frame is raw");
+        ok(!is_raw_frame(rns_wrapped, sizeof(rns_wrapped)), "an RNS packet is not raw");
+        ok(!is_raw_frame(rns_wrapped, 0), "empty is not raw");
+        ok(!is_raw_frame(legacy, sizeof(legacy)), "a format-1 frame is not raw");
+    }
 }
 
 static void test_digest() {

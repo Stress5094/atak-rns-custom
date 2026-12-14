@@ -515,6 +515,21 @@ The radio settings in detail:
 - **TX power:** up to 37 dBm. If the board can't do what you ask, it reports
   the real figure, and that is what gets saved. A Heltec v3 won't go below
   13 dBm.
+- **Send LoRa without the Reticulum header** (RNode only, off by default):
+  leaves out the 19-byte Reticulum header that every LoRa packet otherwise
+  carries. Our own encryption, duplicate checking and hop counting already do
+  everything that header did on this network. Measured at Short Slow (one
+  Heltec V3, 2026-12-14): a position report goes from 169 to 148 ms on air
+  (12% less), an acknowledgement from 101 to 75 ms (26%), a 200-byte chat
+  from 349 to 324 ms (7%).
+
+  Every build that has this switch **receives both kinds of packet**, whatever
+  the switch says. Only turn it on once **every phone and tracker** in the
+  group runs such a build: an older one cannot hear packets sent this way.
+  Turning it on also means standard Reticulum tools can no longer listen to
+  the network's LoRa traffic. It takes effect at once, with no restart. It
+  travels with the LoRa settings when you share them, and **Make it a
+  tracker** with *This phone's key* copies it to the tracker.
 
 **Which preset?** Faster isn't automatically better. Measured on a four-node
 bench:
@@ -906,7 +921,10 @@ changes at once and nobody is left on the old settings
 
 **What can be shared**
 
-- LoRa preset, frequency and power
+- LoRa preset, frequency and power, and "Send LoRa without the Reticulum
+  header" when it is on (it is not sent when off, so a phone on an older
+  build can still take a LoRa share; an older phone offered it on refuses the
+  share and says to update the app)
 - the FM settings or net code, and whether FM is sent unencrypted
 - the coverage model
 - optionally, the passphrase

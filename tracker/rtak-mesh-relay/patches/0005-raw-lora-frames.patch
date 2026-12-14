@@ -1,0 +1,56 @@
+diff --git a/LoRaInterface.h b/LoRaInterface.h
+index 862ae39..90f942d 100644
+--- a/LoRaInterface.h
++++ b/LoRaInterface.h
+@@ -47,6 +47,10 @@ public:
+ 	virtual ~LoRaInterface() {
+ 		_name = "deleted";
+ 	}
++	// Raw LoRa frames (no RNS header): the mesh relay queues its own frames
++	// through the same radio queue an RNS packet uses. send_outgoing() is
++	// protected on both this class and the RNS::Interface wrapper.
++	bool send_raw(const RNS::Bytes& data) { return send_outgoing(data); }
+ protected:
+ 	virtual void handle_incoming(const RNS::Bytes& data) {
+     TRACEF("LoRaInterface.handle_incoming: (%u bytes) data: %s", data.size(), data.toHex().c_str());
+diff --git a/RNode_Firmware.ino b/RNode_Firmware.ino
+index 70e4565..a0e39ca 100644
+--- a/RNode_Firmware.ino
++++ b/RNode_Firmware.ino
+@@ -214,6 +214,14 @@ protected:
+ // CBA RNS
+ RNS::Reticulum reticulum(RNS::Type::NONE);
+ RNS::Interface lora_interface(RNS::Type::NONE);
++// Queue one raw frame on the LoRa radio, bypassing RNS framing. Goes through
++// the interface's own send path, so the radio queue and its accounting are
++// exactly those an RNS packet would use.
++static bool lora_send_raw(const uint8_t *data, size_t len) {
++  LoRaInterface *impl = static_cast<LoRaInterface *>(lora_interface.get());
++  if (!impl) return false;
++  return impl->send_raw(RNS::Bytes(data, len));
++}
+ #if defined(UDP_TRANSPORT)
+ RNS::Interface udp_interface(RNS::Type::NONE);
+ #endif
+@@ -1105,6 +1113,8 @@ void setup() {
+       lora_interface = new LoRaInterface();
+       // Provisioning default
+       lora_interface.mode(RNS::Type::Interface::MODE_GATEWAY);
++      // Raw LoRa frames: how the relay sends a mesh frame with no RNS header.
++      meshrelay_set_raw_sender(lora_send_raw);
+ #endif
+ #if HAS_WIFI && defined(UDP_TRANSPORT)
+       if (wifi_mode != WR_WIFI_OFF) {
+@@ -1291,7 +1301,11 @@ inline void kiss_write_packet() {
+     lora_interface.r_stat_rssi(last_rssi);
+     lora_interface.r_stat_snr(((int8_t)last_snr_raw) / 4.0f);
+     lora_interface.r_stat_q(get_quality());
+-    lora_interface.handle_incoming(data);
++    // A bare mesh frame (no RNS header) goes straight to the relay; anything
++    // else is an RNS packet, as before. Both formats are always accepted.
++    if (!meshrelay_on_raw(pbuf, host_write_len, ((int8_t)last_snr_raw) / 4.0f)) {
++      lora_interface.handle_incoming(data);
++    }
+   }
+ #endif
+ 

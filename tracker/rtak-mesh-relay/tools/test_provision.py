@@ -106,10 +106,58 @@ def test_labels_longer_than_the_firmware_holds_are_refused():
     check(provision._check_label("callsign", "c" * 23, 23) is None, "23 refused")
 
 
+class _SchemaDev(object):
+    """A device that knows a fixed set of fields and records what is set."""
+    def __init__(self, has_raw):
+        self.fields = {("mesh relay", "callsign"): (110, 4, 0, 0)}
+        if has_raw:
+            self.fields[("mesh relay", "lora raw tx")] = (110, 11, 0, 0x01)
+        self.staged = None
+        self.committed = None
+
+    def find_field(self, ns, field):
+        key = (ns.lower(), field.lower())
+        if key not in self.fields:
+            raise provision.ProvisionError("namespace %r has no field %r" % (ns, field))
+        return self.fields[key]
+
+    def set_state(self, state):
+        self.staged = state
+        return sum(len(v) for v in state.values()), False
+
+    def commit(self, ids):
+        self.committed = ids
+
+
+def test_lora_raw_tx_is_staged_by_name():
+    dev = _SchemaDev(has_raw=True)
+    rc = provision.provision_mesh(dev, "", emit=lambda m: None, lora_raw_tx=True)
+    check(rc == 0, "rc %r" % rc)
+    check(dev.staged == {110: {11: True}}, "staged %r" % dev.staged)
+
+
+def test_old_firmware_refuses_raw_on_but_skips_raw_off():
+    dev = _SchemaDev(has_raw=False)
+    try:
+        provision.provision_mesh(dev, "", emit=lambda m: None, lora_raw_tx=True)
+    except provision.ProvisionError as e:
+        check("too old" in str(e), str(e))
+    else:
+        raise AssertionError("old firmware was told to send raw and accepted")
+    check(dev.staged is None, "something was written to an old node")
+    rc = provision.provision_mesh(dev, "", emit=lambda m: None, lora_raw_tx=False)
+    check(rc == 0 and dev.staged is None, "raw off on old firmware should be a no-op")
+    rc = provision.provision_mesh(dev, "", emit=lambda m: None, callsign="ABC",
+                                  lora_raw_tx=False)
+    check(dev.staged == {110: {4: "ABC"}}, "callsign lost: %r" % dev.staged)
+
+
 if __name__ == "__main__":
     test_get_info()
     test_interleaved_noise()
     test_seq_match()
     test_suggested_tracker_names()
     test_labels_longer_than_the_firmware_holds_are_refused()
-    print("test_provision: 5 passed")
+    test_lora_raw_tx_is_staged_by_name()
+    test_old_firmware_refuses_raw_on_but_skips_raw_off()
+    print("test_provision: 7 passed")

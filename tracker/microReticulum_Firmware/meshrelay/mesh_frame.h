@@ -58,6 +58,17 @@ inline bool is_mesh(const uint8_t *p, size_t n) {
     return n > 0 && p[0] == CTRL_MESH;
 }
 
+// cot_codec.CTRL_CLEAR: the unkeyed envelope FM peers may send. Never sent by
+// this firmware; named so the raw-frame test below matches the app's.
+static const uint8_t CTRL_CLEAR = (uint8_t)((PROTOCOL_VERSION << 4) | 0xF);
+
+// mesh.is_raw_frame: is this LoRa arrival a bare mesh frame rather than an
+// RNS packet? Our RNS-wrapped frames start with the RNS flags byte 0x08
+// (HEADER_1, broadcast, PLAIN, DATA), so the first byte alone decides.
+inline bool is_raw_frame(const uint8_t *p, size_t n) {
+    return n > 0 && (p[0] == CTRL_MESH || p[0] == CTRL_CLEAR);
+}
+
 // A frame in the format-1 envelope: a peer running old firmware or app.
 inline bool is_legacy_mesh(const uint8_t *p, size_t n) {
     return n > 0 && (p[0] == LEGACY_CTRL_MESH || p[0] == LEGACY_CTRL_CLEAR);

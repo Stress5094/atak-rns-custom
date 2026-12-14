@@ -59,6 +59,8 @@ static const uint8_t kRoleTnc = 0x12;   // = MODE_TNC; checked below
 #define PROV_MESHRELAY_ENABLED     1
 #define PROV_MESHRELAY_PASSPHRASE  2
 #define PROV_MESHRELAY_NODE_NAME   3
+// 4-10 are taken (callsign .. GNSS sleep mode, numbered inline below).
+#define PROV_MESHRELAY_LORA_RAW_TX 11
 #define PROV_NS_MESHRELAY_METRICS 111
 #define PROV_MR_METRIC_FP          1
 #define PROV_MR_METRIC_ORIGIN      2
@@ -73,6 +75,8 @@ static const uint8_t kRoleTnc = 0x12;   // = MODE_TNC; checked below
 #define PROV_MR_METRIC_TX_STOPPED 45
 #define PROV_MR_METRIC_EPOCH      46
 #define PROV_MR_METRIC_PLACEHOLDER 47
+#define PROV_MR_METRIC_RX_RAW     48
+#define PROV_MR_METRIC_RX_RNS     49
 #define PROV_NS_MESHRELAY_CACHE  112
 #define PROV_MR_CACHE_RECORD       1
 #define PROV_MR_IDENTITY_RECORD    2
@@ -137,14 +141,41 @@ static meshrelay::MeshRelay g_relay;
 static RNS::Destination g_dest({RNS::Type::NONE});
 static bool g_ready = false;
 
+// Raw LoRa frames (2026-12-14): send mesh frames with no RNS HEADER_1, as the
+// app does with .atakrns_lora_raw_tx. Receiving both formats is
+// unconditional (meshrelay_on_raw, called from the radio's receive path before
+// RNS sees the bytes); this switch only decides what this node SENDS. Off by
+// default: step 1 of the rollout is every node hearing both formats while
+// still sending RNS; step 2 turns this on everywhere, by provisioning (LIVE).
+//
+// A raw frame goes to the LoRa radio only. An RNS packet would also reach any
+// other registered interface (UDP on a WiFi-enabled build); raw does not.
+static bool g_lora_raw_tx = false;
+static meshrelay_raw_sender_t g_raw_sender = nullptr;
+static uint32_t g_rx_raw = 0;
+static uint32_t g_rx_rns = 0;
+
 // What one frame of `n` bytes costs on this radio. Injected rather than
 // assumed: the token bucket is stated in seconds of airtime, and seconds only
 // look portable between links. The +19 is the RNS header, matching rtak's
-// tools/bench_rnode.py airtime().
+// tools/bench_rnode.py airtime() -- charged only while frames carry it, the
+// same switch as the app's _apply_lora_header_bytes().
 static double meshrelay_airtime(size_t n) {
     const double bitrate = lora_bitrate > 0 ? (double)lora_bitrate : 3125.0;
-    return ((double)n + 19.0) * 8.0 / bitrate;
+    const double header = g_lora_raw_tx ? 0.0 : 19.0;
+    return ((double)n + header) * 8.0 / bitrate;
 }
+
+// Every frame this node originates or relays goes out through here.
+static void meshrelay_transmit(const uint8_t *buf, size_t len) {
+    if (g_lora_raw_tx && g_raw_sender) {
+        if (!g_raw_sender(buf, len)) INFO("[meshrelay] raw send refused by the radio queue");
+        return;
+    }
+    RNS::Packet(g_dest, RNS::Bytes(buf, len)).send();
+}
+
+void meshrelay_set_raw_sender(meshrelay_raw_sender_t fn) { g_raw_sender = fn; }
 
 // Enough jitter to separate two nodes reporting identical SNR, which is
 // common: RNodes report SNR in quarter-dB steps, so ties are frequent.
@@ -166,10 +197,13 @@ static double meshrelay_now() {
     return (double)clock.extend((uint32_t)millis()) / 1000.0;
 }
 
+static void meshrelay_on_frame(const uint8_t *data, size_t len,
+                               bool has_snr, float snr_db);
+
 static void meshrelay_on_packet(const RNS::Bytes &data,
                                 const RNS::Packet &packet) {
     if (!g_ready) return;
-    meshrelay::Inbound in;
+    g_rx_rns++;
     // SNR, for the relay ordering. The weakest-signal-first rule exists so the
     // node furthest from the sender speaks first and the closer ones hear it
     // and cancel; without a reading the delay falls back to the middle of the
@@ -193,9 +227,25 @@ static void meshrelay_on_packet(const RNS::Bytes &data,
         const float s = iface.r_stat_snr();
         if (s == s) { has_snr = true; snr_db = s; }   // s != s only for NaN
     }
+    meshrelay_on_frame(data.data(), data.size(), has_snr, snr_db);
+}
+
+bool meshrelay_on_raw(const uint8_t *data, size_t len, float snr_db) {
+    if (!meshrelay::is_raw_frame(data, len)) return false;
+    // Consumed even when the relay is not running (host mode, no key yet):
+    // RNS would only have dropped it as a malformed packet.
+    if (!g_ready) return true;
+    g_rx_raw++;
+    meshrelay_on_frame(data, len, true, snr_db);
+    return true;
+}
+
+static void meshrelay_on_frame(const uint8_t *data, size_t len,
+                               bool has_snr, float snr_db) {
+    meshrelay::Inbound in;
     if (has_snr) { g_last_snr_db = snr_db; g_frames_with_snr++; }
     else { g_frames_without_snr++; }
-    const bool delivered = g_relay.on_frame(data.data(), data.size(),
+    const bool delivered = g_relay.on_frame(data, len,
                                             has_snr, snr_db,
                                             meshrelay_now(), &in);
     if (!delivered) return;
@@ -854,7 +904,7 @@ static void gnss_pump(double now_s) {
     uint8_t wrapped[meshrelay::MAX_FRAME + meshrelay::OVERHEAD];
     size_t wn = 0;
     if (!g_relay.originate(frame, n, now_s, wrapped, sizeof(wrapped), &wn)) return;
-    RNS::Packet(g_dest, RNS::Bytes(wrapped, wn)).send();
+    meshrelay_transmit(wrapped, wn);
     // Committed only once the frame has actually gone out, so a refusal
     // further down cannot advance the policy's state.
     g_tx.commit(f.lat_e7, f.lon_e7, now_s, fix_mature, speed_moving);
@@ -968,6 +1018,12 @@ void meshrelay_register_provisioning() {
               return true;
           },
           []() { return g_node_name; })
+        // Raw LoRa frames: see g_lora_raw_tx. LIVE so step 2 of the rollout
+        // is a re-provision, not a reflash or a reboot.
+        .field_bool("LoRa Raw TX", PROV_MESHRELAY_LORA_RAW_TX, FF_LIVE_APPLY,
+                    g_lora_raw_tx,
+          [](const Value& v) { g_lora_raw_tx = v.as_bool(); return true; },
+          []() { return g_lora_raw_tx; })
       .end();   // close "Mesh Relay"
 
     // Not configuration: the derived group key, kept so a boot does not pay the
@@ -1061,6 +1117,12 @@ void meshrelay_register_provisioning() {
         // passphrase: the placeholder's key is public.
         .metric_bool("Placeholder Passphrase", PROV_MR_METRIC_PLACEHOLDER,
           []() { return g_placeholder_key; })
+        // Arrivals by wire format. Once every node sends raw, the RNS count
+        // stops moving -- that is how step 2 is confirmed from one node.
+        .metric_int("LoRa Raw Frames Heard", PROV_MR_METRIC_RX_RAW,
+          []() { return (int)g_rx_raw; })
+        .metric_int("LoRa RNS Frames Heard", PROV_MR_METRIC_RX_RNS,
+          []() { return (int)g_rx_rns; })
         .metric_int("Positions Sent", 7, []() { return (int)g_positions_sent; })
         .metric_int("GNSS Satellites", 8, []() { return (int)g_nmea.fix().sats; })
         .metric_int("GNSS Fix Quality", 9, []() { return (int)g_nmea.fix().quality; })
@@ -1274,7 +1336,7 @@ static bool pair_send_position(double now_s) {
     size_t wn = 0;
     if (!g_relay.originate(frame, n, now_s, wrapped, sizeof(wrapped), &wn))
         return false;
-    RNS::Packet(g_dest, RNS::Bytes(wrapped, wn)).send();
+    meshrelay_transmit(wrapped, wn);
     INFOF("[pair] A pair=%lu gap=%ums %u bytes",
           (unsigned long)g_pair_idx, (unsigned)g_pair_gap_ms, (unsigned)wn);
     return true;
@@ -1284,7 +1346,7 @@ static bool pair_send_beacon(double now_s) {
     uint8_t out[meshrelay::MAX_FRAME + meshrelay::OVERHEAD];
     size_t len = 0;
     if (!g_relay.build_beacon_now(now_s, out, sizeof(out), &len)) return false;
-    RNS::Packet(g_dest, RNS::Bytes(out, len)).send();
+    meshrelay_transmit(out, len);
     INFOF("[pair] B pair=%lu gap=%ums %u bytes",
           (unsigned long)g_pair_idx, (unsigned)g_pair_gap_ms, (unsigned)len);
     return true;
@@ -1551,7 +1613,7 @@ void meshrelay_loop() {
     uint8_t out[meshrelay::MAX_FRAME + meshrelay::OVERHEAD];
     size_t len = 0;
     if (!g_relay.poll(meshrelay_now(), out, sizeof(out), &len)) return;
-    RNS::Packet(g_dest, RNS::Bytes(out, len)).send();
+    meshrelay_transmit(out, len);
 #endif
 }
 

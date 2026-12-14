@@ -145,8 +145,12 @@ class TrackerProvisionTest(unittest.TestCase):
             def close(self):
                 pass
 
-        def fake(dev, passphrase, node_name=None, callsign=None, emit=None):
+        self.raw_args = []
+
+        def fake(dev, passphrase, node_name=None, callsign=None, emit=None,
+                 lora_raw_tx=None):
             calls.append((passphrase, node_name, callsign))
+            self.raw_args.append(lora_raw_tx)
             return 0
         tp._provision.provision_mesh, tp._provision.Device = fake, Dev
 
@@ -181,6 +185,21 @@ class TrackerProvisionTest(unittest.TestCase):
         self._patch_rns(phrase="the current phrase")
         tp.provision_current(FakeFactory(), "maple-trkr", callsign="Alpha 1")
         self.assertEqual(calls, [("the current phrase", "maple-trkr", "Alpha 1")])
+
+    def test_provision_current_copies_the_phones_lora_format(self):
+        # A tracker joining this phone's mesh must send the format it sends.
+        for phone_raw in (True, False):
+            self._capture_provision_mesh()
+            self._patch_rns(phrase="the current phrase")
+            sys.modules["rns_bridge"]._lora_raw_tx = phone_raw
+            tp.provision_current(FakeFactory(), "maple-trkr")
+            self.assertEqual(self.raw_args, [phone_raw])
+
+    def test_a_new_key_or_a_rename_leaves_the_lora_format_alone(self):
+        self._capture_provision_mesh()
+        tp.provision(FakeFactory(), "a-b-c", "maple-trkr")
+        tp.rename(FakeFactory(), "maple-trkr")
+        self.assertEqual(self.raw_args, [None, None])
 
     def test_a_label_the_firmware_cannot_hold_comes_back_as_a_code(self):
         log = Log()
