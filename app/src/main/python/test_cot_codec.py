@@ -1641,11 +1641,77 @@ class TestStalledReassembly(unittest.TestCase):
             self.r.offer(p, sender="a1b2c3")
         self.assertEqual(self.r.stats()["completed"], 1)
 
-        # The straggler's retry arrives here too.
-        self.assertIsNone(self.r.offer(self.packets[1], sender="a1b2c3"))
+        # The straggler's retry arrives here too. It is handed back whole
+        # (so the caller can ack it again -- see the next tests), but it must
+        # not open a new reassembly or provoke a report.
+        self.assertEqual(self.r.offer(self.packets[1], sender="a1b2c3"),
+                         self.wrapped)
         self.assertEqual(self.r.stats()["pending"], 0)
         self.clock.advance(10.0)
         self.assertEqual(self.r.stalled(1.5), [])
+
+    def _complete(self):
+        for p in self.packets:
+            self.assertIsNotNone(p)
+            out = self.r.offer(p, sender="a1b2c3")
+        self.assertEqual(out, self.wrapped)
+
+    def test_a_resend_after_a_lost_ack_is_handed_back_once_per_burst(self):
+        """2026-12-14 soak: our ack was lost, the sender resent every
+        fragment, and the reassembler swallowed them all -- nobody acked
+        again, and the sender declared UNDELIVERED a message we held. A full
+        resend must produce the frame exactly once, so it costs one ack."""
+        self._complete()
+        out = [self.r.offer(p, sender="a1b2c3") for p in self.packets]
+        self.assertEqual(out[0], self.wrapped)
+        self.assertEqual(out[1:], [None] * (len(self.packets) - 1))
+        self.assertEqual(self.r.stats()["reacked"], 1)
+
+    def test_every_resend_burst_is_acked_again(self):
+        # Our second ack can be lost too.
+        self._complete()
+        for _ in range(3):
+            self.clock.advance(5.0)
+            out = []
+            for p in self.packets:
+                out.append(self.r.offer(p, sender="a1b2c3"))
+                self.clock.advance(0.3)          # paced like a real burst
+            self.assertEqual(sum(o is not None for o in out), 1)
+        self.assertEqual(self.r.stats()["reacked"], 3)
+
+    def test_a_burst_whose_first_fragment_is_lost_is_still_acked(self):
+        self._complete()
+        self.r.offer(self.packets[0], sender="a1b2c3")          # burst 1
+        self.clock.advance(5.0)                                 # retry timer
+        out = [self.r.offer(p, sender="a1b2c3") for p in self.packets[1:]]
+        self.assertEqual(out[0], self.wrapped)                  # burst 2
+        self.assertEqual(out[1:], [None] * (len(self.packets) - 2))
+
+    def test_a_selective_retry_of_one_fragment_is_acked_each_time(self):
+        self._complete()
+        for _ in range(2):
+            self.assertEqual(self.r.offer(self.packets[-1], sender="a1b2c3"),
+                             self.wrapped)
+
+    def test_an_unreliable_message_is_never_handed_back(self):
+        """No ack is owed and nothing downstream would stop it reaching ATAK
+        twice, so a late fragment of an unreliable frame still stops here."""
+        frame = codec.encode(DRAWING)
+        self.assertFalse(codec.is_reliable(frame))
+        packets = codec.fragment(frame, mtu=120, msg_id=0x5151)
+        self.assertGreater(len(packets), 1)
+        for p in packets:
+            out = self.r.offer(p, sender="a1b2c3")
+        self.assertEqual(out, frame)
+        for p in packets:
+            self.assertIsNone(self.r.offer(p, sender="a1b2c3"))
+
+    def test_the_hand_back_ends_when_the_completion_is_forgotten(self):
+        self._complete()
+        self.clock.advance(self.r._timeout + 1)
+        # Expired: this is a fresh reassembly again, not a re-ack.
+        self.assertIsNone(self.r.offer(self.packets[0], sender="a1b2c3"))
+        self.assertEqual(self.r.stats()["pending"], 1)
 
     def test_a_genuinely_new_message_still_reassembles_after_one_completes(self):
         """The memory is per message, not a blanket refusal of anything seen."""
