@@ -4702,6 +4702,12 @@ class Reassembler(object):
     which keeps the caller's error handling to a single try block.
     """
 
+    # Silence that ends a resend burst, for the late-fragment re-ack: the same
+    # 1.5 s rns_bridge waits before calling a reassembly stalled. A preset slow
+    # enough to space one burst's fragments wider than this costs an extra ack,
+    # never a missing one.
+    BURST_GAP_S = 1.5
+
     def __init__(self, timeout=30.0, max_messages=16, clock=time.monotonic):
         self._timeout = timeout
         self._max_messages = max_messages
@@ -4721,6 +4727,11 @@ class Reassembler(object):
         # route to ATAK. On a two-node bench that is one wasted report; at 16
         # nodes it is fifteen, plus fifteen buffers held for the full timeout,
         # which is the airtime the feature exists to save spent somewhere else.
+        #
+        # Value: {"at": completion time, "frame": the whole frame if it is a
+        # RELIABLE one (else None), "late": fragment indices heard since the
+        # last re-emit, "late_at": when the last late fragment arrived}. The frame is kept so a resend can be acknowledged
+        # again -- see the late-fragment branch of offer().
         self._completed = collections.OrderedDict()
         self._lock = threading.Lock()
         self._stats = {
@@ -4805,8 +4816,8 @@ class Reassembler(object):
         of them. Same amortised O(1) walk as _expire: insertion-ordered, and it
         stops at the first live entry."""
         while self._completed:
-            key, done_at = next(iter(self._completed.items()))
-            if now - done_at < self._timeout:
+            key, done = next(iter(self._completed.items()))
+            if now - done["at"] < self._timeout:
                 return
             self._completed.pop(key)
 
@@ -4850,13 +4861,42 @@ class Reassembler(object):
                 now = self._clock()
                 self._expire(now)
                 self._expire_completed(now)
-                if key in self._completed:
+                done = self._completed.get(key)
+                if done is not None:
                     # Already delivered whole. A late fragment is the tail of
                     # somebody else's selective retry, not the start of a new
                     # message, and opening a reassembly for it would have this
                     # node ask for pieces of something it has already read.
                     self._stats["late"] = self._stats.get("late", 0) + 1
-                    return None
+                    # ...but it may equally be the SENDER resending because our
+                    # ack was lost. Swallowing it then meant no node ever acked
+                    # again: the sender spent every retry and declared
+                    # UNDELIVERED a message we hold (2026-12-14 soak, 3 of 29
+                    # messages with a 10% receive-drop fixture). So hand a
+                    # RELIABLE frame back once per resend burst; the caller acks
+                    # it and ReliableRx's (origin, msg_id) dedup (300 s, longer
+                    # than this table lives) keeps ATAK from seeing it twice.
+                    # Non-reliable frames have no dedup and no ack, so they
+                    # still stop here.
+                    #
+                    # Once per burst: re-emit on the first late fragment, then
+                    # again when an index repeats or BURST_GAP_S of silence
+                    # has passed -- either means a new burst. The gap matters
+                    # when bursts share no index (burst 1 heard only #0, burst
+                    # 2 lost #0). A full resend of N fragments costs one ack.
+                    frame = done["frame"]
+                    if frame is None:
+                        return None
+                    late = done["late"]
+                    quiet = now - done.get("late_at", now) >= self.BURST_GAP_S
+                    done["late_at"] = now
+                    if late and index not in late and not quiet:
+                        late.add(index)
+                        return None
+                    late.clear()
+                    late.add(index)
+                    self._stats["reacked"] = self._stats.get("reacked", 0) + 1
+                    return frame
                 entry = self._pending.get(key)
                 if entry is None:
                     if len(self._pending) >= self._max_messages:
@@ -4897,11 +4937,16 @@ class Reassembler(object):
                 if entry["have"] < count:
                     return None
                 self._pending.pop(key, None)
-                self._completed[key] = self._clock()
+                whole = b"".join(entry["parts"])
+                self._completed[key] = {
+                    "at": self._clock(),
+                    "frame": whole if is_reliable(whole) else None,
+                    "late": set(),
+                }
                 while len(self._completed) > self._max_messages * 4:
                     self._completed.popitem(last=False)
                 self._stats["completed"] += 1
-                return b"".join(entry["parts"])
+                return whole
         except Exception as e:
             _emit("frag_drop", "unexpected: %s" % e)
             return None

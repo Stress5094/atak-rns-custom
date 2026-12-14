@@ -876,6 +876,28 @@ class TestTwoNodeExchange(unittest.TestCase):
         self.assertIsNotNone(ack_frame, "a duplicate must still be acked")
         self.assertIsNotNone(self.tx.on_ack(codec.decode_ack(ack_frame, PEER_A)))
 
+    def test_lost_ack_on_a_FRAGMENTED_message_is_acked_again(self):
+        """The test above, but split into pieces -- and until 2026-12-14 it
+        failed. The reassembler remembered the message as finished and
+        swallowed every resent piece, so no ack was ever sent again: the
+        sender spent all its attempts and declared UNDELIVERED a message the
+        receiver held. Seen on the soak that day: 16 of 179 messages, every
+        one of them reassembled on the phone."""
+        _, wrapped = self.tx.register(a_frame(), ME, [PEER_A], "chat")
+        packets = codec.fragment_reliable(wrapped, 20)
+        self.assertGreater(len(packets), 1)
+        xml, _lost_ack = self.receive(packets)
+        self.assertIsNotNone(xml)
+
+        for attempt in range(2):          # and the second ack is lost too
+            self.clock.advance(reliable.DEFAULT_MIN_TIMEOUT_S * 3)
+            retries, _ = self.tx.tick()
+            self.assertEqual(len(retries), 1)
+            xml2, ack_frame = self.receive(codec.fragment_reliable(retries[0][1], 20))
+            self.assertIsNone(xml2, "a duplicate must not reach ATAK twice")
+            self.assertIsNotNone(ack_frame, "a resent split message must be acked")
+        self.assertIsNotNone(self.tx.on_ack(codec.decode_ack(ack_frame, PEER_A)))
+
     def test_lost_fragment_retransmits_the_whole_message(self):
         # No selective retry: the receiver acknowledges reassembled messages,
         # so an incomplete one is simply never acknowledged.
