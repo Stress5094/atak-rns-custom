@@ -23,6 +23,7 @@ point in production and pure cost here.
 import json
 import os
 import random
+import struct
 import unittest
 
 import cot_codec as codec
@@ -453,12 +454,12 @@ class TestLoadEpoch(unittest.TestCase):
 
     def test_the_counter_is_never_masked(self):
         with open(self.path, "w") as f:
-            f.write('{"counters": {"%s": 65534}}' % self.FP)
-        self.assertEqual(mesh.load_epoch(self.path, self.FP).counter, 65535)
+            f.write('{"counters": {"%s": 32766}}' % self.FP)
+        self.assertEqual(mesh.load_epoch(self.path, self.FP).counter, 32767)
         c = mesh.load_epoch(self.path, self.FP)
-        self.assertEqual((c.counter, c.exhausted), (65536, mesh.EXHAUSTED_SPACE))
-        # Exhaustion does not advance the stored counter: it still says 65535.
-        self.assertEqual(self._stored()["counters"][self.FP], 65535)
+        self.assertEqual((c.counter, c.exhausted), (32768, mesh.EXHAUSTED_SPACE))
+        # Exhaustion does not advance the stored counter: it still says 32767.
+        self.assertEqual(self._stored()["counters"][self.FP], 32767)
 
     def test_a_legacy_255_is_no_longer_exhausted(self):
         # Format 1 stopped at 256; format 2 carries on from it.
@@ -500,9 +501,11 @@ class TestCounterWarning(unittest.TestCase):
     def _mesh(self, counter):
         return mesh.Mesh("aa11bb", mesh.derive_key("x", rounds=1), epoch=counter)
 
-    def test_the_space_is_sixteen_bits(self):
-        self.assertEqual(mesh.EPOCH_SPACE, 65536)
-        self.assertEqual(mesh.COUNTER_WARN_AT, 65536 - 1024)
+    def test_the_space_is_fifteen_bits(self):
+        # The sixteenth is mesh.EPOCH_NO_ACK, not part of the counter.
+        self.assertEqual(mesh.EPOCH_SPACE, 32768)
+        self.assertEqual(mesh.EPOCH_NO_ACK, 0x8000)
+        self.assertEqual(mesh.COUNTER_WARN_AT, 32768 - 1024)
 
     def test_below_the_threshold_has_no_warning(self):
         m = self._mesh(mesh.COUNTER_WARN_AT - 1)
@@ -511,12 +514,12 @@ class TestCounterWarning(unittest.TestCase):
 
     def test_the_threshold_warns_with_the_count(self):
         m = self._mesh(mesh.COUNTER_WARN_AT)
-        self.assertIn("COUNTER LOW: 64512 of 65536 used", m.summary_line())
+        self.assertIn("COUNTER LOW: 31744 of 32768 used", m.summary_line())
         self.assertIn("change the passphrase soon", m.summary_line())
 
     def test_the_last_value_still_warns(self):
-        self.assertIn("COUNTER LOW: 65535 of 65536 used",
-                      self._mesh(65535).summary_line())
+        self.assertIn("COUNTER LOW: 32767 of 32768 used",
+                      self._mesh(32767).summary_line())
 
     def test_the_end_shows_the_stop_not_the_warning(self):
         line = self._mesh(65536).summary_line()
@@ -526,12 +529,12 @@ class TestCounterWarning(unittest.TestCase):
 
 @skip_without_backend
 class TestEpochExhaustion(unittest.TestCase):
-    def test_counter_65535_still_transmits_65536_does_not(self):
-        m = node(epoch=65535)
-        self.assertEqual(m.next_frame_id(), (65535, 0))
+    def test_counter_32767_still_transmits_32768_does_not(self):
+        m = node(epoch=32767)
+        self.assertEqual(m.next_frame_id(), (32767, 0))
         self.assertIsNone(m.tx_stopped())
         self.assertIsNone(node(epoch=256).tx_stopped())
-        w = node(epoch=65536)
+        w = node(epoch=32768)
         with self.assertRaises(mesh.MeshError) as cm:
             w.wrap(INNER)
         self.assertIn("nonce space exhausted", str(cm.exception))
@@ -543,10 +546,10 @@ class TestEpochExhaustion(unittest.TestCase):
         got = receiver.unwrap(sender.wrap(INNER))
         self.assertEqual(got.frame, INNER)
 
-    def test_a_seq_wrap_into_65536_stops_the_mesh_after_that_frame(self):
-        m = node(epoch=65535)
+    def test_a_seq_wrap_into_32768_stops_the_mesh_after_that_frame(self):
+        m = node(epoch=32767)
         m._seq = 0xFFFF
-        self.assertEqual(m.next_frame_id(), (65535, 0xFFFF))
+        self.assertEqual(m.next_frame_id(), (32767, 0xFFFF))
         with self.assertRaises(mesh.MeshError):
             m.next_frame_id()
         self.assertIn("TRANSMIT STOPPED", m.summary_line())
@@ -569,6 +572,20 @@ class TestEpochExhaustion(unittest.TestCase):
         m = node(epoch=0, counter_reset=True)
         self.assertIn("COUNTER FILE WAS LOST", m.summary_line())
         self.assertNotIn("COUNTER FILE WAS LOST", m.summary_line())
+
+    def test_a_tracker_sets_the_no_ack_bit_and_it_survives_a_relay(self):
+        t = node(PEER, epoch=5, acks=False)
+        packet = t.wrap(INNER, hops=3)
+        self.assertEqual(packet[4:6], b"\x80\x05")
+        self.assertFalse(mesh.epoch_acks(struct.unpack(">H", packet[4:6])[0]))
+        relayed = node(ME).forward(packet)
+        got = node("cc33dd").unwrap(relayed)
+        self.assertEqual(got.frame, INNER)
+        self.assertFalse(mesh.epoch_acks(got.epoch))
+
+    def test_a_phone_never_sets_it(self):
+        m = node(epoch=32767)
+        self.assertTrue(mesh.epoch_acks(m.next_frame_id()[0]))
 
     def test_stats_carry_the_stop(self):
         self.assertIn("tx_stopped", node(epoch=65536).stats())

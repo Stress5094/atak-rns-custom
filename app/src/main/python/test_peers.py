@@ -780,3 +780,29 @@ class TestRelayerLookup(unittest.TestCase):
         t, _ = table()
         t.note_frame(A, direct=True)
         self.assertEqual(t.neighbours_of(A), set())
+
+
+class TestNonAckingPeers(unittest.TestCase):
+    """A tracker marks its epoch (mesh.EPOCH_NO_ACK) and is left out of the
+    ack expectation; the 2026-12-14 bench had every message end UNDELIVERED
+    waiting on one."""
+
+    def test_a_tracker_is_reachable_but_not_expected_to_ack(self):
+        t, _ = table()
+        t.note_frame(A, epoch=3)
+        t.note_frame(B, epoch=0x8000 | 7, direct=False, hops_away=2)
+        self.assertEqual(sorted(t.connected()), sorted([A, B]))
+        self.assertEqual(t.ackers(), [A])
+        snap = {p["node_id"]: p for p in t.snapshot()}
+        self.assertTrue(snap[A]["acks"])
+        self.assertFalse(snap[B]["acks"])
+
+    def test_a_peer_with_no_epoch_yet_is_expected_to_ack(self):
+        t, _ = table()
+        t.note_frame(A)
+        self.assertEqual(t.ackers(), [A])
+
+    def test_the_flag_does_not_read_as_a_restart(self):
+        t, _ = table()
+        t.note_frame(B, epoch=0x8000 | 7)
+        self.assertFalse(t.note_frame(B, epoch=0x8000 | 7).restarted)

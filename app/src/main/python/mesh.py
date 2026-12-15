@@ -325,8 +325,27 @@ def node_id_hex(raw):
     return raw.hex()
 
 
-# The wire epoch is two bytes, so a key has 65536 counter values to spend.
-EPOCH_SPACE = 65536
+# The wire epoch is two bytes. The top bit is not part of the counter: it says
+# whether the ORIGIN acknowledges messages end to end (see EPOCH_NO_ACK), so a
+# key has 32768 counter values to spend.
+EPOCH_SPACE = 0x8000
+
+# Set in the wire epoch by an origin that never sends end-to-end acks -- a
+# tracker, which relays and reports its own position but has no ATAK to hand a
+# message to. A sender must not wait on such a node for an ack, or every
+# message sent within its earshot ends UNDELIVERED "owed by" the tracker (the
+# 2026-12-14 three-node bench: 38 of 41). It rides the epoch rather than the
+# beacon because a beacon is never relayed, so a node two hops from a tracker
+# would never learn it, while the epoch is in every frame's authenticated
+# header and a relay re-seals it unchanged. The bit is constant for an origin,
+# so restart detection and replay keys, which compare whole epochs, are
+# unaffected.
+EPOCH_NO_ACK = 0x8000
+
+
+def epoch_acks(epoch):
+    """Does the origin of a frame with this wire epoch acknowledge messages?"""
+    return not (int(epoch) & EPOCH_NO_ACK)
 
 # Why a Mesh will not transmit. None means it will.
 EXHAUSTED_SPACE = "space"      # the counter reached EPOCH_SPACE under this key
@@ -791,7 +810,8 @@ class Mesh(object):
 
     def __init__(self, node_id, key, epoch=0, on_epoch_change=None,
                  seen=None, clock=time.monotonic, exhausted=None,
-                 counter_reset=False, seen_clear=None, replay=None):
+                 counter_reset=False, seen_clear=None, replay=None,
+                 acks=True):
         if not HAVE_AEAD:
             raise MeshError(
                 "no AEAD backend: the cryptography package is required "
@@ -799,6 +819,9 @@ class Mesh(object):
         if len(key) != KEY_BYTES:
             raise MeshError("key must be %d bytes, got %d" % (KEY_BYTES, len(key)))
         self.origin = node_id_bytes(node_id)
+        # False only for a node that never sends end-to-end acks (a tracker;
+        # the bridge itself always acks). See EPOCH_NO_ACK.
+        self._epoch_flag = 0 if acks else EPOCH_NO_ACK
         self._aead = AESCCM(key, tag_length=TAG_LEN)
         # The full counter; it is stopped before it outgrows the wire's 16 bits.
         self._counter = int(epoch)
@@ -847,8 +870,9 @@ class Mesh(object):
     @property
     def _epoch(self):
         """The two bytes that go on the wire. The counter never reaches
-        EPOCH_SPACE while transmitting, so this is the counter itself."""
-        return self._counter & 0xFFFF
+        EPOCH_SPACE while transmitting, so this is the counter itself plus the
+        EPOCH_NO_ACK flag."""
+        return (self._counter & (EPOCH_SPACE - 1)) | self._epoch_flag
 
     def tx_stopped(self):
         """The status line explaining why this Mesh will not transmit, or None."""
@@ -891,7 +915,7 @@ class Mesh(object):
                         stuck = False
                     if stuck is False:
                         self._exhausted = EXHAUSTED_PERSIST
-            return counter & 0xFFFF, seq
+            return (counter & (EPOCH_SPACE - 1)) | self._epoch_flag, seq
 
     def wrap(self, frame, hops=DEFAULT_HOPS, cost=0):
         """One complete inner frame -> one mesh frame ready for the radio.

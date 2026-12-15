@@ -59,7 +59,20 @@ DEFAULT_MAX_TRACKED = 64
 Retransmit = collections.namedtuple("Retransmit", "frame_id packet link attempt")
 
 
-def ack_timeout_s(airtime_s, relay_window_s, link_latency_s=0.0, margin_s=0.5):
+# Slack on top of the computed hop wait. Was 0.5 s until the 2026-12-14
+# three-node bench (laptop -> V4 tracker -> phone, all at high SNR): the
+# tracker's relay reached the phone 2.50-7.94 s after the laptop's frame
+# (median 3.49, n=50), against a wait of about 3 s, so 82 of 87 hop waits
+# retransmitted on a clean channel. A strong-signal sender makes the relay sit
+# out the whole window by design (relay.Gate._delay_for), the tie jitter
+# rides on top, and the radio's own listen-before-talk adds the rest. 2.0 s
+# covers the measured median and upper quartile; the backoff on later
+# attempts covers the tail.
+DEFAULT_MARGIN_S = 2.0
+
+
+def ack_timeout_s(airtime_s, relay_window_s, link_latency_s=0.0,
+                  margin_s=DEFAULT_MARGIN_S):
     """How long to wait for evidence the next hop moved a frame on.
 
     Two airtimes (ours, then theirs), the next node's relay delay window at

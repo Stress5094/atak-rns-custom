@@ -5601,7 +5601,11 @@ def _build_reliable(payload, summary):
     # the group that existed when it was sent. Adding peers that appear
     # mid-flight would mean a message can never complete on a network anyone
     # is joining.
-    peers = [p["node_id"] for p in _peer_snapshot() if p["connected"]]
+    # Trackers are left out: they never send end-to-end acks (see
+    # mesh.EPOCH_NO_ACK), and waiting on one made every message sent in a
+    # tracker's earshot end UNDELIVERED.
+    peers = [p["node_id"] for p in _peer_snapshot()
+             if p["connected"] and p["acks"]]
 
     # A direct chat is owed an ack by the node it was addressed to, and by
     # nobody else. Bystanders acking it costs airtime that scales with the

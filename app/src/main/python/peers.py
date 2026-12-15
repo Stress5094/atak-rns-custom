@@ -51,6 +51,7 @@ import time
 
 import node_names
 import relay
+from mesh import EPOCH_NO_ACK
 
 # A jump larger than this is read as a peer that restarted rather than as lost
 # frames. The mesh sequence is 16-bit and restarts at zero under a fresh epoch,
@@ -149,6 +150,10 @@ class PeerTable(object):
                     previous_epoch = peer.get("epoch")
                     restarted = previous_epoch is not None and previous_epoch != epoch
                     peer["epoch"] = epoch
+                    # Relayed copies count too: the flag is the origin's, in
+                    # the authenticated header, and a node only ever reached
+                    # through a relay is exactly the case a beacon flag missed.
+                    peer["acks"] = not (int(epoch) & EPOCH_NO_ACK)
 
                 since_s = (self._clock() - peer["last_seen"]
                            if "last_seen" in peer else None)
@@ -481,11 +486,22 @@ class PeerTable(object):
                        if now - p.get("last_seen", 0) <= self.connected_s)
 
     def connected(self):
-        """Node ids that could plausibly answer, for the ack expectation."""
+        """Node ids reachable now, directly or through a relay."""
         now = self._clock()
         with self._lock:
             return [n for n, p in self._peers.items()
                     if now - p.get("last_seen", 0) <= self.connected_s]
+
+    def ackers(self):
+        """Node ids that could plausibly answer, for the ack expectation:
+        connected, and not marked as never acknowledging (a tracker, see
+        mesh.EPOCH_NO_ACK). A peer whose flag is unknown is expected to ack,
+        which is the old behaviour."""
+        now = self._clock()
+        with self._lock:
+            return [n for n, p in self._peers.items()
+                    if now - p.get("last_seen", 0) <= self.connected_s
+                    and p.get("acks", True)]
 
     def label(self, node_id):
         """Name a peer the way the log, the status line and the UI all do: the
@@ -536,6 +552,8 @@ class PeerTable(object):
                     "connected": age <= self.connected_s,
                     "direct": now - peer.get("last_direct", 0) <= self.connected_s,
                     "hops_away": peer.get("hops_away", 1),
+                    # False for a node that never sends end-to-end acks.
+                    "acks": peer.get("acks", True),
                     "last_link": peer.get("last_link"),
                     "rssi": peer.get("rssi"),
                     "snr": peer.get("snr"),
