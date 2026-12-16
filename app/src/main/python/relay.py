@@ -151,6 +151,39 @@ SNR_CEILING = 10.0
 # 0.25 s rarely left room for that.
 TIE_JITTER_S = 1.0
 
+# Extra wait a phone adds when a relay box (a tracker: it marks its frames
+# with mesh.EPOCH_NO_ACK) already has the frame and reaches everyone the
+# phone's relay would. A phone cannot take a relay back once it is handed to
+# its radio, and on the 2026-12-15 four-node bench that hand-off took a
+# median 0.52-0.55 s (0.35-0.96) to reach another phone, so jitter alone left
+# the tracker repeating 44% of the Pixel's relays. Yielding puts the tracker
+# first nearly every time; the phone then hears its copy while its own is
+# still cancellable in the app. Sized so that phone wait (window + jitter +
+# this, 5-6 s) clears the tracker's measured on-air time (median 3.26 s,
+# p90 4.76 s after the original). If the tracker's copy is lost, the phone's
+# relay still goes, this much later.
+TRACKER_YIELD_S = 3.0
+
+
+def yield_to(uncovered, relay_boxes, nbrs_of):
+    """The relay box we should give way to for one frame, or None.
+
+    `uncovered` is who our relay would newly reach; `relay_boxes` the usable
+    neighbours that are dedicated relays, already excluding us and this
+    copy's transmitter. A box qualifies only if the copy we heard reached it
+    (it is not itself in `uncovered`) and it reaches everyone in `uncovered`
+    -- otherwise our relay is still needed and must not be delayed for it.
+    Sorted, so the choice is deterministic."""
+    uncovered = set(uncovered)
+    if not uncovered:
+        return None
+    for box in sorted(relay_boxes):
+        if box in uncovered:
+            continue
+        if uncovered <= (set(nbrs_of(box)) | {box}):
+            return box
+    return None
+
 DEFAULT_MSG_TTL_S = 60.0
 DEFAULT_MAX_MSGS = 128
 

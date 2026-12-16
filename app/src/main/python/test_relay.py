@@ -395,6 +395,48 @@ class TestHopCaps(unittest.TestCase):
         self.assertEqual(d.reason, "no new coverage")
 
 
+class TestYieldToRelayBox(unittest.TestCase):
+    """A phone gives way to a tracker that already has the frame and reaches
+    everyone the phone's relay would (relay.TRACKER_YIELD_S)."""
+
+    NBRS = {"trk": {"far", "me", "src"}, "trk2": {"me", "src"}}
+
+    def nbrs(self, n):
+        return self.NBRS.get(n, set())
+
+    def test_yields_to_a_tracker_that_reaches_everyone_ours_would(self):
+        self.assertEqual(relay.yield_to({"far"}, ["trk"], self.nbrs), "trk")
+
+    def test_not_to_one_that_misses_somebody(self):
+        self.assertIsNone(relay.yield_to({"far"}, ["trk2"], self.nbrs))
+        self.assertIsNone(relay.yield_to({"far", "other"}, ["trk"], self.nbrs))
+
+    def test_not_to_one_that_never_got_the_frame(self):
+        # In `uncovered`: the copy we heard did not reach it, so it has
+        # nothing to relay.
+        self.assertIsNone(relay.yield_to({"far", "trk"}, ["trk"], self.nbrs))
+
+    def test_nothing_to_yield_when_nothing_is_uncovered(self):
+        self.assertIsNone(relay.yield_to(set(), ["trk"], self.nbrs))
+
+    def test_no_relay_boxes_no_yield(self):
+        self.assertIsNone(relay.yield_to({"far"}, [], self.nbrs))
+
+    def test_the_choice_is_deterministic(self):
+        nbrs = {"a": {"far"}, "b": {"far"}}.get
+        self.assertEqual(relay.yield_to({"far"}, ["b", "a"], nbrs), "a")
+
+    def test_a_strong_signal_phone_yields_past_the_trackers_on_air_time(self):
+        # The tie case: on 2026-12-15 every node heard every other at or
+        # above SNR_CEILING, so both waited the full window, and the tracker's
+        # copy reached the air a median 3.26 s, p90 4.76 s after the
+        # original. A phone that heard the frame that strongly must not hand
+        # its yielded relay over before then. (A weak-signal phone goes
+        # earlier by design: it is the further node and covers more.)
+        earliest = relay.DEFAULT_WINDOW_S + relay.TRACKER_YIELD_S
+        self.assertGreaterEqual(earliest, 4.76)
+
+
 class TestBudgetArithmetic(unittest.TestCase):
     """The numbers the design is built on, pinned so a change to the constants
     cannot quietly put relaying back over the channel."""

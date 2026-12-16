@@ -806,3 +806,29 @@ class TestNonAckingPeers(unittest.TestCase):
         t, _ = table()
         t.note_frame(B, epoch=0x8000 | 7)
         self.assertFalse(t.note_frame(B, epoch=0x8000 | 7).restarted)
+
+
+class TestRelayBoxes(unittest.TestCase):
+    """The usable trackers a phone may yield its relay to (relay.yield_to)."""
+
+    def heard(self, t, node, epoch, seqs=range(3)):
+        for s in seqs:
+            t.note_frame(node, direct=True, seq=s, epoch=epoch)
+
+    def test_a_usable_tracker_is_a_relay_box_and_a_phone_is_not(self):
+        t, _ = table()
+        self.heard(t, A, 3)
+        self.heard(t, B, 0x8000 | 7)
+        self.assertEqual(t.relay_boxes(), [B])
+
+    def test_a_tracker_heard_only_through_a_relay_is_not_one(self):
+        # Only a neighbour we hear directly and reliably can be counted on to
+        # have the frame and to be heard by us when it relays.
+        t, _ = table()
+        t.note_frame(B, epoch=0x8000 | 7, direct=False, hops_away=2)
+        self.assertEqual(t.relay_boxes(), [])
+
+    def test_a_marginal_tracker_is_not_one(self):
+        t, _ = table()
+        self.heard(t, B, 0x8000 | 7, seqs=[0, 4])
+        self.assertEqual(t.relay_boxes(), [])

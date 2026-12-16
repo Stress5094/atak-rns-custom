@@ -503,6 +503,15 @@ class PeerTable(object):
                     if now - p.get("last_seen", 0) <= self.connected_s
                     and p.get("acks", True)]
 
+    def relay_boxes(self):
+        """Usable neighbours marked as never acknowledging -- trackers, the
+        dedicated relays (mesh.EPOCH_NO_ACK). A phone yields its relay to one
+        of these when it can (relay.yield_to)."""
+        usable = set(self.usable())
+        with self._lock:
+            return [n for n in usable
+                    if not (self._peers.get(n) or {}).get("acks", True)]
+
     def label(self, node_id):
         """Name a peer the way the log, the status line and the UI all do: the
         name followed by its id (node_names.with_id), or the id alone when it

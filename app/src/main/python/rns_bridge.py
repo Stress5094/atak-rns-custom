@@ -3822,6 +3822,16 @@ def _consider_relay(packet, inbound, snr, link_name=LINK_LORA, transmitter=None)
                 % (inbound.seq, _peer_label(sender), inbound.hops,
                    link_name, decision.reason), RNS.LOG_NOTICE)
         return
+    delay_s = decision.delay_s
+    yield_note = ""
+    if link_name == LINK_LORA and usable:
+        # Give way to a tracker that already has this frame and reaches
+        # everyone ours would: see relay.TRACKER_YIELD_S.
+        boxes = set(_peers.relay_boxes()) - {_my_node(), transmitter, sender}
+        box = relay.yield_to(uncovered, boxes, _nbrs_of)
+        if box is not None:
+            delay_s += relay.TRACKER_YIELD_S
+            yield_note = ", yielding to %s" % _peer_label(box)
     cost = inbound.cost
     if transmitter is not None and cost != mesh.COST_UNKNOWN:
         cost = min(mesh.COST_UNKNOWN - 1, cost + _peers.link_cost(transmitter))
@@ -3841,13 +3851,13 @@ def _consider_relay(packet, inbound, snr, link_name=LINK_LORA, transmitter=None)
         # see _relay_due()'s own docstring for why a relay must go back out
         # on the link it was heard on, not whichever one is hardcoded or
         # currently _active_link.
-        _relay_pending[frame_id] = (time.monotonic() + decision.delay_s, forwarded, link_name)
+        _relay_pending[frame_id] = (time.monotonic() + delay_s, forwarded, link_name)
         while len(_relay_pending) > _MAX_RELAY_PENDING:
             _relay_pending.popitem(last=False)
-    RNS.log("[cot-bridge] relaying frame %d from %s in %.2fs (%d hops left, %s, %s, snr %s)"
+    RNS.log("[cot-bridge] relaying frame %d from %s in %.2fs (%d hops left, %s, %s, snr %s%s)"
             % (inbound.seq, _peer_label(sender),
-               decision.delay_s, inbound.hops, link_name, decision.reason,
-               "?" if snr is None else snr), RNS.LOG_NOTICE)
+               delay_s, inbound.hops, link_name, decision.reason,
+               "?" if snr is None else snr, yield_note), RNS.LOG_NOTICE)
 
 
 def _relay_cancel(frame_id, why):
