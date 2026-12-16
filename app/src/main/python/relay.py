@@ -143,8 +143,13 @@ SNR_FLOOR = -10.0
 SNR_CEILING = 10.0
 
 # Enough jitter to separate two nodes reporting identical SNR, which is common
-# -- RNodes report SNR in quarter-dB steps, so ties are frequent.
-TIE_JITTER_S = 0.25
+# -- RNodes report SNR in quarter-dB steps, so ties are frequent. Was 0.25 s
+# until 2026-12-15: on the four-node bench (two relayers, every SNR at or
+# above SNR_CEILING, so both waited the full window) the Pixel relayed 115
+# frames and cancelled 2. The later relayer must hear the earlier copy's whole
+# airtime and get it through its radio link before its own goes out, and
+# 0.25 s rarely left room for that.
+TIE_JITTER_S = 1.0
 
 DEFAULT_MSG_TTL_S = 60.0
 DEFAULT_MAX_MSGS = 128

@@ -693,7 +693,11 @@ class TestRetryOutlivesReassembly(unittest.TestCase):
         ask, and therefore at reliable._FALLBACK_BITRATE -- which is SF8. Hence
         _build_rnode_interface() re-sizing it once the radio reports in.
         """
-        kwargs = dict(hops=4, frame_len=464)
+        # hops=2, not 4: the relay allowance is bitrate-independent, and since
+        # TIE_JITTER_S went to 1.0 s it dominates a 4-hop span enough that the
+        # SF8/SF10 ratio fell under the 1.25 buffer (131.2 vs 130.8 s). The
+        # drift is still real at 1-3 hops, which is the case this pins.
+        kwargs = dict(hops=2, frame_len=464)
         sf8_buffer = 1.25 * reliable.max_retry_span_s(
             airtime_s=self._airtime_at(self._SF8_BPS), **kwargs)
         sf10_span = reliable.max_retry_span_s(
