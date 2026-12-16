@@ -4006,7 +4006,7 @@ def _hop_track(frame_id, packet, travelled, targets, origin_hex, link):
     heard = {n: (t, _nbrs_of(n) if _peers.is_usable(n) else ())
              for n, t in heard.items() if n != me}
     timeout = hopack.ack_timeout_s(_airtime_s(len(packet)),
-                                   relay.DEFAULT_WINDOW_S, _link_latency_s())
+                                   relay.MAX_RELAY_DELAY_S, _link_latency_s())
     _hopack.track(frame_id, packet, link, travelled, relayers, leaves,
                   timeout, heard=heard)
 

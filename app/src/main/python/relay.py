@@ -151,6 +151,14 @@ SNR_CEILING = 10.0
 # 0.25 s rarely left room for that.
 TIE_JITTER_S = 1.0
 
+# The longest a relay waits before transmitting, by its own schedule: what a
+# hop-ack wait (hopack.ack_timeout_s) must allow for the next hop. The window
+# alone was passed until 2026-12-15, harmless while the jitter was 0.25 s;
+# at 1.0 s the tracker's copy (median 3.79 s, p90 4.76 s after the original)
+# often landed after the ~4.2 s wait and the laptop resent 23 of 64 frames
+# for nothing.
+MAX_RELAY_DELAY_S = DEFAULT_WINDOW_S + TIE_JITTER_S
+
 # Extra wait a phone adds when a relay box (a tracker: it marks its frames
 # with mesh.EPOCH_NO_ACK) already has the frame and reaches everyone the
 # phone's relay would. A phone cannot take a relay back once it is handed to

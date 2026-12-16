@@ -437,6 +437,23 @@ class TestYieldToRelayBox(unittest.TestCase):
         self.assertGreaterEqual(earliest, 4.76)
 
 
+class TestHopAckAllowsTheWholeRelayDelay(unittest.TestCase):
+    """2026-12-15: the hop-ack wait was given the window but not the jitter;
+    at TIE_JITTER_S 1.0 the laptop resent 23 of 64 frames the tracker was
+    about to relay."""
+
+    def test_the_longest_scheduled_delay_is_window_plus_jitter(self):
+        self.assertAlmostEqual(relay.MAX_RELAY_DELAY_S,
+                               relay.DEFAULT_WINDOW_S + relay.TIE_JITTER_S)
+
+    def test_the_bridge_passes_it(self):
+        import inspect
+        import rns_bridge
+        src = inspect.getsource(rns_bridge._hop_track)
+        self.assertIn("relay.MAX_RELAY_DELAY_S", src)
+        self.assertNotIn("relay.DEFAULT_WINDOW_S", src)
+
+
 class TestBudgetArithmetic(unittest.TestCase):
     """The numbers the design is built on, pinned so a change to the constants
     cannot quietly put relaying back over the channel."""
