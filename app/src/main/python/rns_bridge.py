@@ -3081,14 +3081,33 @@ def _on_rns_packet_received(data, packet):
             if frame_id not in _relay_decided:
                 _consider_relay(data, inbound, snr, link,
                                 transmitter=transmitter)
-            # The transmitter sent this copy before: it is retrying because it
-            # did not hear what it was waiting for. If our forward is not
-            # coming (refused, or already sent and missed), say we have it.
-            elif retransmission and transmitter is not None:
+            elif transmitter is not None and _hop_acked(inbound.frame):
                 with _relay_lock:
                     relay_coming = frame_id in _relay_pending
-                if not relay_coming and _hop_acked(inbound.frame):
+                me = _my_node()
+                if relay_coming:
+                    pass  # our own forward will be its acknowledgement
+                # The transmitter sent this copy before: it is retrying
+                # because it did not hear what it was waiting for. If our
+                # forward is not coming (refused, or already sent and
+                # missed), say we have it.
+                elif retransmission:
                     _queue_link_ack(frame_id, transmitter, "retransmission")
+                # Its FIRST copy, but we already had the frame from someone
+                # else. If it counts us as a dependent leaf it is waiting on
+                # our answer, and since hopack stopped crediting another
+                # node's coverage (2026-12-17) nothing else will give it one:
+                # answer now rather than after its first retransmission. Not
+                # when we heard a copy from fewer hops out: the one it relayed
+                # most likely reached us too, so we were never one of its
+                # targets and it is not waiting on us.
+                elif (me is not None
+                      and not _heard_earlier_copy(frame_id, inbound.travelled)
+                      and relay.dependent_leaves(
+                          transmitter, {me}, _nbrs_of,
+                          mesh.node_id_hex(inbound.origin))):
+                    _queue_link_ack(frame_id, transmitter,
+                                    "dependent leaf, already had it")
         # This is the replay defence, and it does not fight milestone 4's rule
         # that a duplicate must still be acknowledged: an ARQ retry is wrapped
         # afresh on its way out and therefore carries a NEW sequence number, so
@@ -3939,6 +3958,13 @@ def _note_flood_copy(frame_id, transmitter, travelled):
     return again
 
 
+def _heard_earlier_copy(frame_id, travelled):
+    """Have we heard a copy of this frame that had travelled fewer hops?"""
+    with _relay_lock:
+        seen = _flood_seen.get(frame_id) or {}
+        return any(t is not None and t < travelled for t in seen.values())
+
+
 def _hop_acked(frame):
     """Is this inner frame reliable traffic, tracked hop by hop? One-shot
     traffic and end-to-end acks are. Positions (a lost one is replaced within
@@ -3994,13 +4020,34 @@ def _handle_link_ack(frame, sender):
                 % (lack.seq, _peer_label(sender)), RNS.LOG_DEBUG)
 
 
+def _hop_nbrs(me, targets):
+    """_nbrs_of for a hop wait: our own set always includes the targets we
+    transmitted for.
+
+    `targets` were our usable neighbours when the relay was decided, seconds
+    earlier. If one has dropped below relay.USABLE_PDR since (the 2026-12-15
+    soak: a 4-frame sequence gap from the laptop arrived in the same second
+    the Pixel's relay went out), our own set no longer holds it, and
+    dependent_leaves then counts the target itself as the "outside coverage"
+    that some other neighbour would relay to -- so the target is not a leaf,
+    not an expected relayer either, and nothing is waited for. The frame we
+    relayed BECAUSE of that target went out with no hop wait at all."""
+    mine = set(_nbrs_of(me)) | set(targets)
+    mine.discard(me)
+
+    def nbrs_of(node):
+        return mine if node == me else _nbrs_of(node)
+    return nbrs_of
+
+
 def _hop_track(frame_id, packet, travelled, targets, origin_hex, link):
     """Start waiting on our hop of a reliable frame we just transmitted."""
     me = _my_node()
     if me is None:
         return
-    relayers = relay.expected_relayers(me, targets, _nbrs_of, origin_hex)
-    leaves = relay.dependent_leaves(me, targets, _nbrs_of, origin_hex)
+    nbrs_of = _hop_nbrs(me, targets)
+    relayers = relay.expected_relayers(me, targets, nbrs_of, origin_hex)
+    leaves = relay.dependent_leaves(me, targets, nbrs_of, origin_hex)
     with _relay_lock:
         heard = dict(_flood_seen.get(frame_id) or {})
     heard = {n: (t, _nbrs_of(n) if _peers.is_usable(n) else ())

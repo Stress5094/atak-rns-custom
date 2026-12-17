@@ -16,7 +16,9 @@ stays responsible for its own hop until it has evidence the frame moved on:
     had to happen anyway), and
   * every DEPENDENT LEAF -- a neighbour only our copy can serve, which will
     not relay and so cannot be overheard -- either relaying after all or
-    answering with a link ack (cot_codec.encode_link_ack).
+    answering with a link ack (cot_codec.encode_link_ack). Another node's
+    copy that merely could have reached the leaf does not count: it may have
+    missed that one too.
 
 Without that evidence it retransmits the identical packet, up to `attempts`
 transmissions in all, then gives up. A receiver that already heard this
@@ -158,15 +160,23 @@ class HopAck(object):
 
     @staticmethod
     def _credit(w, node, travelled, covers):
+        # `covers` no longer clears a leaf. Until 2026-12-17 a copy from any
+        # node whose neighbour set included the leaf did, on the assumption
+        # that the leaf had heard that copy. The 45-minute soak (2026-12-15,
+        # 30% receive loss on the laptop) lost messages exactly there: the
+        # Pixel and the tracker both relayed, each saw the other's copy
+        # "cover" the laptop, both stopped waiting, and the laptop had missed
+        # both. A leaf is now cleared only by evidence from the leaf itself:
+        # its link ack, or a copy it transmitted.
         if node in w.relayers or (travelled is not None and travelled > w.travelled):
             w.relays_ok = True
         w.leaves.discard(node)
-        w.leaves.difference_update(covers or ())
 
     def heard(self, frame_id, node, travelled, covers=()):
         """A copy of `frame_id` transmitted by `node`, which had travelled
-        `travelled` hops. `covers` is node's usable neighbour set: a dependent
-        leaf it reaches no longer depends on us. Returns True if that
+        `travelled` hops. `covers` is node's usable neighbour set; it is kept
+        for the callers but no longer clears a dependent leaf (see _credit):
+        only the leaf's own link ack or copy does. Returns True if that
         completed our hop."""
         with self._lock:
             w = self._waits.get(frame_id)

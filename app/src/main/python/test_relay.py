@@ -454,6 +454,82 @@ class TestHopAckAllowsTheWholeRelayDelay(unittest.TestCase):
         self.assertNotIn("relay.DEFAULT_WINDOW_S", src)
 
 
+class TestHopWaitKeepsItsTargets(unittest.TestCase):
+    """2026-12-15 soak, frame 689: the Pixel relayed a OnePlus chat for the
+    laptop, but a 4-frame sequence gap from the laptop arrived in the same
+    second and dropped it below USABLE_PDR. Computed from the Pixel's own
+    set at send time, the laptop was neither a dependent leaf nor an expected
+    relayer, so the relay went out with no hop wait and the laptop's 30%
+    receive loss took it."""
+
+    # P = Pixel (us), T = tracker, L = laptop, O = OnePlus (the origin).
+    VIEW = {"T": {"L", "P", "O"}, "L": {"P", "T"}, "O": {"P", "T"}}
+
+    def nbrs(self, own):
+        return lambda n: own if n == "P" else self.VIEW[n]
+
+    def test_without_the_target_in_our_own_set_nothing_is_waited_for(self):
+        nbrs_of = self.nbrs({"T", "O"})
+        self.assertEqual(relay.dependent_leaves("P", {"L"}, nbrs_of, "O"), set())
+        self.assertEqual(relay.expected_relayers("P", {"L"}, nbrs_of, "O"), set())
+
+    def test_the_bridge_keeps_the_targets_in_our_own_set(self):
+        import rns_bridge
+        saved = rns_bridge._nbrs_of
+        rns_bridge._nbrs_of = self.nbrs({"T", "O"})
+        try:
+            nbrs_of = rns_bridge._hop_nbrs("P", {"L"})
+            self.assertEqual(nbrs_of("P"), {"T", "O", "L"})
+            self.assertEqual(nbrs_of("T"), self.VIEW["T"])
+            self.assertEqual(
+                relay.dependent_leaves("P", {"L"}, nbrs_of, "O"), {"L"})
+        finally:
+            rns_bridge._nbrs_of = saved
+
+    def test_the_bridge_uses_it_for_both_sets(self):
+        import inspect
+        import rns_bridge
+        src = inspect.getsource(rns_bridge._hop_track)
+        self.assertIn("_hop_nbrs(me, targets)", src)
+        self.assertNotIn("_nbrs_of, origin_hex", src)
+
+    def test_a_first_copy_we_already_had_is_answered_if_we_are_its_leaf(self):
+        import inspect
+        import rns_bridge
+        src = inspect.getsource(rns_bridge._on_rns_packet_received)
+        self.assertIn('"dependent leaf, already had it"', src)
+
+
+class TestHeardEarlierCopy(unittest.TestCase):
+    """A duplicate first copy is answered only when we might have been one of
+    the transmitter's targets: not when we heard a copy from fewer hops out
+    (the tracker hears the OnePlus first-hand, so the Pixel's relay of it is
+    not waiting on the tracker)."""
+
+    FID = (b"\x01\x02\x03", 1, 7)
+
+    def setUp(self):
+        import rns_bridge
+        self.rb = rns_bridge
+        self.saved = dict(rns_bridge._flood_seen)
+        rns_bridge._flood_seen.clear()
+
+    def tearDown(self):
+        self.rb._flood_seen.clear()
+        self.rb._flood_seen.update(self.saved)
+
+    def test_a_first_hand_copy_means_we_were_covered(self):
+        self.rb._flood_seen[self.FID] = {"origin": 0, "pixel": 1}
+        self.assertTrue(self.rb._heard_earlier_copy(self.FID, 1))
+
+    def test_copies_from_as_far_out_mean_we_may_be_its_leaf(self):
+        self.rb._flood_seen[self.FID] = {"tracker": 1, "pixel": 1}
+        self.assertFalse(self.rb._heard_earlier_copy(self.FID, 1))
+
+    def test_nothing_heard(self):
+        self.assertFalse(self.rb._heard_earlier_copy(self.FID, 1))
+
+
 class TestBudgetArithmetic(unittest.TestCase):
     """The numbers the design is built on, pinned so a change to the constants
     cannot quietly put relaying back over the channel."""

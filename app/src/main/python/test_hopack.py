@@ -51,10 +51,26 @@ class TestTracking(unittest.TestCase):
         self.assertFalse(h.heard(FID, "b", 1))
         self.assertTrue(h.link_ack(FID, "leaf"))
 
-    def test_a_relayer_that_reaches_the_leaf_covers_it(self):
+    def test_another_copy_that_could_reach_the_leaf_does_not_clear_it(self):
+        # The 2026-12-15 soak: the Pixel and the tracker both relayed to the
+        # laptop, each credited the other's coverage, and the laptop had
+        # missed both copies. Only the leaf itself can clear the leaf.
         h, _ = tracker()
         h.track(FID, b"p", "lora", 0, {"b"}, {"leaf"}, 2.0)
-        self.assertTrue(h.heard(FID, "b", 1, covers={"leaf"}))
+        self.assertFalse(h.heard(FID, "b", 1, covers={"leaf"}))
+        self.assertTrue(h.waiting_on(FID))
+        self.assertTrue(h.link_ack(FID, "leaf"))
+
+    def test_a_copy_from_the_leaf_itself_clears_it(self):
+        h, _ = tracker()
+        h.track(FID, b"p", "lora", 0, set(), {"leaf"}, 2.0)
+        self.assertTrue(h.heard(FID, "leaf", 1))
+
+    def test_coverage_heard_before_sending_does_not_clear_a_leaf(self):
+        h, _ = tracker()
+        self.assertTrue(h.track(FID, b"p", "lora", 1, set(), {"leaf"}, 2.0,
+                                heard={"tracker": (1, {"leaf"})}))
+        self.assertTrue(h.waiting_on(FID))
 
     def test_copies_heard_before_sending_are_credited(self):
         h, _ = tracker()
