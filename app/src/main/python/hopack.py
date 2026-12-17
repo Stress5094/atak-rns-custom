@@ -212,6 +212,21 @@ class HopAck(object):
             for w in self._waits.values():
                 w.due += airtime_s
 
+    def hold(self, seconds):
+        """The link to our own radio was down for `seconds`: nothing we sent
+        could have gone out and nothing we waited for could have been heard,
+        so every pending deadline moves out by that much. Without this a
+        phone whose Bluetooth/USB radio link dropped for ten seconds spent
+        its retransmission attempts on sends the interface rejected
+        (2026-12-17 four-node run: the Pixel's link dropped for 9 s and two
+        of frame 457's four attempts went nowhere)."""
+        if seconds <= 0:
+            return
+        with self._lock:
+            for w in self._waits.values():
+                w.due += seconds
+        self.stats["held_s"] += seconds
+
     def cancel(self, frame_id):
         with self._lock:
             return self._waits.pop(frame_id, None) is not None

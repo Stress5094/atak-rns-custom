@@ -125,6 +125,29 @@ class TestRetransmission(unittest.TestCase):
     def test_the_timeout_covers_both_airtimes_and_the_relay_window(self):
         self.assertAlmostEqual(hopack.ack_timeout_s(0.1, 2.25, 0.2, 0.5), 3.35)
 
+class TestHoldWhileTheRadioLinkIsDown(unittest.TestCase):
+
+    def test_a_hold_moves_every_deadline_out(self):
+        h, clock = tracker(attempts=4, jitter_s=0.0)
+        h.track(FID, b"p", "lora", 0, {"b"}, set(), 2.0)
+        clock.t += 1.5
+        h.hold(10.0)
+        clock.t += 1.0
+        self.assertEqual(h.due(), [], "2.5 s in, but 10 s of it the link was down")
+        clock.t += 10.0
+        self.assertEqual([r.attempt for r in h.due()], [2])
+        self.assertEqual(h.stats["held_s"], 10.0)
+
+    def test_no_attempt_is_spent_while_held(self):
+        h, clock = tracker(attempts=4, jitter_s=0.0)
+        h.track(FID, b"p", "lora", 0, {"b"}, set(), 2.0)
+        for _ in range(20):          # 20 s down, held a second at a time
+            clock.t += 1.0
+            h.hold(1.0)
+            self.assertEqual(h.due(), [])
+        self.assertEqual(h.stats["retransmitted"], 0)
+        self.assertTrue(h.waiting_on(FID))
+
 
 if __name__ == "__main__":
     unittest.main()

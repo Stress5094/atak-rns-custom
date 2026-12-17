@@ -530,6 +530,64 @@ class TestHeardEarlierCopy(unittest.TestCase):
         self.assertFalse(self.rb._heard_earlier_copy(self.FID, 1))
 
 
+class TestRetransmissionsWaitForTheRadioLink(unittest.TestCase):
+    """2026-12-17: the Pixel's Bluetooth radio link dropped for 9 s and two of
+    frame 457's four hop-ack attempts were rejected by the interface."""
+
+    class Iface(object):
+        online = False
+
+    def setUp(self):
+        import rns_bridge
+        import hopack
+        self.rb = rns_bridge
+        self.saved = (dict(rns_bridge._link_ifaces), rns_bridge._hopack,
+                      list(rns_bridge._retransmit_backlog),
+                      rns_bridge._hop_offline_mark)
+        self.iface = self.Iface()
+        rns_bridge._link_ifaces[rns_bridge.LINK_LORA] = self.iface
+        rns_bridge._hopack = hopack.HopAck()
+        rns_bridge._retransmit_backlog.clear()
+        rns_bridge._hop_offline_mark = None
+
+    def tearDown(self):
+        rb = self.rb
+        rb._link_ifaces.clear()
+        rb._link_ifaces.update(self.saved[0])
+        rb._hopack = self.saved[1]
+        rb._retransmit_backlog.clear()
+        rb._retransmit_backlog.extend(self.saved[2])
+        rb._hop_offline_mark = self.saved[3]
+
+    def test_held_while_down_sent_when_back(self):
+        import hopack
+        r = hopack.Retransmit((b"\x01\x02\x03", 1, 457), b"pkt",
+                              self.rb.LINK_LORA, 2)
+        self.rb._retransmit_backlog.append(r)
+        self.assertTrue(self.rb._hop_hold_while_offline())
+        out = self.rb._next_outbound()
+        self.assertTrue(out is None or out.retransmit is None,
+                        "no retransmission while the link is down")
+        self.assertEqual(list(self.rb._retransmit_backlog), [r])
+        self.iface.online = True
+        out = self.rb._next_outbound()
+        self.assertIs(out.retransmit, r)
+        self.assertEqual(out.packets, [b"pkt"])
+        self.assertIsNone(self.rb._hop_offline_mark)
+
+    def test_the_down_time_is_held(self):
+        self.rb._hop_hold_while_offline()
+        self.rb._hop_offline_mark -= 5.0      # five seconds pass, still down
+        self.rb._hop_hold_while_offline()
+        self.assertGreaterEqual(self.rb._hopack.stats["held_s"], 5.0)
+        self.assertLess(self.rb._hopack.stats["held_s"], 6.0)
+
+    def test_a_rejected_retransmission_goes_back_in_the_queue(self):
+        import inspect
+        src = inspect.getsource(self.rb)
+        self.assertIn("_retransmit_backlog.appendleft(out.retransmit)", src)
+
+
 class TestBudgetArithmetic(unittest.TestCase):
     """The numbers the design is built on, pinned so a change to the constants
     cannot quietly put relaying back over the channel."""

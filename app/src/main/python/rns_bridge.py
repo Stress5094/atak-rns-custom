@@ -1707,6 +1707,8 @@ _hop_track_on_send = {}
 # Link acks waiting to go out: (send_after, frame).
 _lack_pending = collections.deque(maxlen=32)
 _retransmit_backlog = collections.deque(maxlen=32)
+# When _hop_hold_while_offline last saw the LoRa link down; None while up.
+_hop_offline_mark = None
 _lack_sent = collections.Counter()
 _MAX_LACKS_PER_FLOOD = 3
 _LACK_JITTER_MAX_S = 0.3
@@ -5765,8 +5767,11 @@ def _enqueue(packets, link=None):
             pass
 
 
-Outbound = collections.namedtuple("Outbound", "packets sealed link",
-                                  defaults=(None,))
+# `retransmit` is the hopack.Retransmit a hop retransmission came from, so a
+# send the interface rejects while the radio link is down can be put back
+# rather than lost (see _hop_hold_while_offline).
+Outbound = collections.namedtuple("Outbound", "packets sealed link retransmit",
+                                  defaults=(None, None))
 
 
 def _hops_for(frame, _depth=0):
@@ -8355,7 +8360,17 @@ def _rns_tx_loop():
                     result = _transmit_sealed(frame, link=out.link)
                     if result is not False:
                         _hop_track_sent(plain, frame, target_link)
-                    if result is False:
+                    if (result is False and out.retransmit is not None
+                            and not _lora_link_up()):
+                        # The radio link dropped between due() and the send:
+                        # this attempt never reached the air. Back to the
+                        # front of the line for when the link returns (held
+                        # meanwhile by _hop_hold_while_offline).
+                        _retransmit_backlog.appendleft(out.retransmit)
+                        RNS.log("[cot-bridge] hop retransmission of frame %d "
+                                "held: radio link down"
+                                % out.retransmit.frame_id[2], RNS.LOG_NOTICE)
+                    elif result is False:
                         # Packet.send() returns False when Transport.outbound()
                         # found no interface willing to carry it -- RNS logs
                         # "No interfaces could process the outbound packet" and
@@ -8384,6 +8399,35 @@ def _rns_tx_loop():
         except Exception as e:
             RNS.log(f"[cot-bridge] TX loop error: {e}", RNS.LOG_ERROR)
             time.sleep(0.5)
+
+
+def _lora_link_up():
+    """Is the link to our own LoRa radio (Bluetooth or USB serial) up?"""
+    iface = _iface_for(LINK_LORA)
+    return iface is not None and bool(getattr(iface, "online", False))
+
+
+def _hop_hold_while_offline():
+    """True while the LoRa radio link is down, and hop-ack deadlines held.
+
+    A retransmission handed out while the link is down is rejected by the
+    interface ("SEND REJECTED ... online=False") but still counts as one of
+    hopack's attempts, and nothing we wait for can be heard either, so a
+    ten-second drop used up most of a frame's attempts for nothing. While
+    the link is down retransmissions stay queued and every deadline moves
+    out by the time it has been down (hopack.HopAck.hold)."""
+    global _hop_offline_mark
+    if _lora_link_up():
+        _hop_offline_mark = None
+        return False
+    now = time.monotonic()
+    if _hop_offline_mark is None:
+        RNS.log("[cot-bridge] radio link down: holding %d hop-ack wait(s) "
+                "until it is back" % len(_hopack), RNS.LOG_NOTICE)
+    else:
+        _hopack.hold(now - _hop_offline_mark)
+    _hop_offline_mark = now
+    return True
 
 
 def _next_outbound():
@@ -8448,13 +8492,14 @@ def _next_outbound():
     now = time.monotonic()
     if _lack_pending and _lack_pending[0][0] <= now:
         return Outbound([_lack_pending.popleft()[1]], False, LINK_LORA)
-    for r in _hopack.due():
-        RNS.log("[cot-bridge] hop-ack missing for frame %d: retransmission %d"
-                % (r.frame_id[2], r.attempt), RNS.LOG_NOTICE)
-        _retransmit_backlog.append(r)
-    if _retransmit_backlog:
-        r = _retransmit_backlog.popleft()
-        return Outbound([r.packet], True, r.link)
+    if not _hop_hold_while_offline():
+        for r in _hopack.due():
+            RNS.log("[cot-bridge] hop-ack missing for frame %d: retransmission %d"
+                    % (r.frame_id[2], r.attempt), RNS.LOG_NOTICE)
+            _retransmit_backlog.append(r)
+        if _retransmit_backlog:
+            r = _retransmit_backlog.popleft()
+            return Outbound([r.packet], True, r.link, r)
 
     relayed = _relay_due()
     if relayed is not None:
