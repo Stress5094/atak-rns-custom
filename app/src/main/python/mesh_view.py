@@ -41,6 +41,7 @@ IMPORTANT: the on-device interpreter is CPython 3.9 (Chaquopy). Keep this module
 """
 
 import node_names
+from mesh_graph import MeshGraph
 
 # The node list's values, so the two views agree; see the module docstring for
 # where they come from. TestKotlinAgrees holds them equal to MainActivity's.
@@ -98,8 +99,34 @@ def build(me, peers, connected_s, beacon_interval_s, probable=None):
     `peers`: peers.PeerTable.snapshot().
     `probable`: [(node_a, node_b), ...] remote pairs one of them claims to
     hear -- see the module docstring of relay for why a claim is all it is.
+
+    Two rings no longer mean "direct" and "everything else". Every node's
+    ring is its distance from this phone in transmissions: 1 heard directly,
+    2+ through claimed adjacency (mesh_graph), or -- where no evidence gets
+    that far -- the peer table's own last-observed distance, with a departed
+    one-hop neighbour kept on the inner ring as it always was. `relay_path`
+    lists the relays a message travels through, and is empty whenever the
+    route is known only as a distance.
     """
     nodes, lines = [], []
+
+    # Claimed adjacency goes to the graph in its original direction -- which
+    # node claims to hear which matters (mesh_graph requires both directions
+    # before an edge may carry traffic). Only between nodes already on the
+    # picture, so a digest naming a stranger adds nothing here either.
+    on_picture = {p["node_id"] for p in peers}
+    if me.get("node_id"):
+        on_picture.add(me["node_id"])
+    claims, seen_claims = [], set()
+    for a, b in probable or []:
+        if (a and b and a != b and (a, b) not in seen_claims
+                and a in on_picture and b in on_picture):
+            seen_claims.add((a, b))
+            claims.append((a, b))
+
+    graph = MeshGraph().build(me.get("node_id"), peers, claims=claims)
+    found_hops, found_paths = graph["hops"], graph["paths"]
+
     for peer in peers:
         node_id = peer["node_id"]
         peer_lines = []
@@ -124,27 +151,44 @@ def build(me, peers, connected_s, beacon_interval_s, probable=None):
                 "lost": row.get("lost"),
             })
         lines.extend(peer_lines)
+
+        # Where this node sits, in transmissions from this phone. First-hand
+        # hearing wins over any claimed route; then the graph's own distance;
+        # then the legacy rule for everything it could not reach: a direct
+        # neighbour that has gone silent stays inner, and everybody else keeps
+        # the last distance the peer table observed -- relay unknown, so no
+        # path is drawn for them either.
+        if peer.get("direct"):
+            dist, relay_path = 1, []
+        elif node_id in found_hops:
+            dist = found_hops[node_id]
+            relay_path = found_paths.get(node_id) or []
+        else:
+            own = peer.get("hops_away") or 1
+            try:
+                own = max(1, int(own))
+            except (TypeError, ValueError):
+                own = 1
+            dist, relay_path = (1, []) if not peer.get("connected") and own <= 1 \
+                else (max(2, own), [])
+
         nodes.append({
             "node_id": node_id,
             "label": node_names.with_id(peer.get("name"), node_id),
             "callsign": peer.get("callsign") or "",
             "age_s": peer.get("age_s"),
-            # Inner ring for a node heard first-hand on ANY radio within the
-            # connected window; everything else, including a direct neighbour
-            # that has gone silent, is placed by its last known distance.
-            "ring": 1 if peer.get("direct") or (
-                not peer.get("connected") and peer.get("hops_away", 1) <= 1
-            ) else 2,
-            "hops": peer.get("hops_away", 1),
+            "ring": dist,
+            "hops_away": dist,
+            "relay_path": relay_path,
             "grade": _best(l["grade"] for l in peer_lines) if peer_lines
                      else (GOOD if peer.get("connected") else GONE),
         })
 
-    known = {n["node_id"] for n in nodes}
+    known_ids = {n["node_id"] for n in nodes}
     pairs = []
     for a, b in probable or []:
         # Only between nodes already on the picture, once per pair.
-        if a in known and b in known and a != b:
+        if a in known_ids and b in known_ids and a != b:
             pair = tuple(sorted((a, b)))
             if pair not in pairs:
                 pairs.append(pair)
@@ -160,6 +204,15 @@ def build(me, peers, connected_s, beacon_interval_s, probable=None):
         "nodes": nodes,
         "lines": lines,
         "probable": [{"a": a, "b": b} for a, b in pairs],
+        # The graph's own evidence, plus every drawn node's final distance and
+        # relays -- found by BFS or fallback -- so the note under the diagram
+        # counts from one source. `hops`/`paths` here are keyed exactly like
+        # the nodes' ring/relay_path fields; they agree by construction.
+        "topology": {
+            "edges": graph["edges"],
+            "hops": {n["node_id"]: n["ring"] for n in nodes},
+            "paths": {n["node_id"]: n["relay_path"] for n in nodes},
+        },
         # Only the radio types in this picture -- this phone's own and any a
         # peer is heard on -- so a LoRa-only team is not shown an FM legend.
         "kinds": [{"kind": k, "label": l, "tag": t} for k, l, t in KINDS

@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import org.json.JSONObject
+import java.util.TreeMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -25,7 +26,8 @@ import kotlin.math.sin
  * node list beside it is worse than none.
  *
  * Plain Canvas rather than a graph library: the project keeps to three Gradle
- * dependencies on purpose, and a star with two rings is not worth a fourth.
+ * dependencies on purpose, and concentric rings placed by hop distance are all
+ * the layout this picture needs.
  *
  * Every mark carries its meaning in more than colour -- line pattern and a text
  * tag for the radio kind, thickness and fill for health -- so it survives
@@ -34,6 +36,8 @@ import kotlin.math.sin
 class MeshDiagramView(context: Context) : View(context) {
 
     var showProbable = true
+        set(value) { field = value; invalidate() }
+    var showRoutingPaths = true
         set(value) { field = value; invalidate() }
     var selected: String? = null
         set(value) { field = value; invalidate() }
@@ -60,6 +64,7 @@ class MeshDiagramView(context: Context) : View(context) {
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val probablePath = Path()
+    private val routingPath = Path()
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = col(R.color.draw_ring)
@@ -91,7 +96,10 @@ class MeshDiagramView(context: Context) : View(context) {
             val how = when (n.optString("grade")) {
                 "good" -> "good link"; "weak" -> "weak link"; else -> "not heard recently"
             }
-            "${n.optString("label")}, ${if (n.optInt("ring", 1) == 2) "through another node" else "direct"}, $how"
+            val ring = n.optInt("ring", 1)
+            val hops = if (ring > 1) ", ${n.optInt("hops_away", ring)} hops away through relays"
+                       else ""
+            "${n.optString("label")}${if (ring == 1) ", direct" else hops}, $how"
         }
         return "Mesh diagram: ${nodes.length()} other node${if (nodes.length() == 1) "" else "s"}. " +
             parts.joinToString("; ")
@@ -115,6 +123,11 @@ class MeshDiagramView(context: Context) : View(context) {
 
         if (showProbable) drawProbable(canvas, m, positions)
 
+        // Routing lines from this phone through each claimed relay. Python's
+        // relay_path names the relays, so the picture can only ever draw a
+        // route that actually exists in the graph -- never invent one.
+        if (showRoutingPaths) drawRoutingPaths(canvas, positions, m, meId)
+        
         // Lines first, nodes on top, so a node is never hidden by its own lines.
         val lines = m.optJSONArray("lines")
         val byNode = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -145,28 +158,43 @@ class MeshDiagramView(context: Context) : View(context) {
         drawLegend(canvas, m)
     }
 
-    /** This phone in the middle, direct neighbours on the inner ring, relayed
-     *  nodes on the outer one. Sorted by id so nodes keep their places across
-     *  refreshes instead of shuffling every 2 s as ages change. */
+    /** Concentric rings by the distance Python computed: inner ring is heard
+     *  first-hand, outer rings are reached through claimed relays. Every node
+     *  gets a place -- there is no "unreachable" any more, because mesh_view
+     *  falls back to the last observed distance for nodes no claim reaches.
+     *  Sorted by id within a ring so nodes keep their places across refreshes,
+     *  and staggered half a step on odd rings so they sit between the inner
+     *  ring's nodes rather than directly behind them. */
     private fun layoutHops(m: JSONObject): Map<String, Pair<Float, Float>> {
         val size = width.toFloat()
         val cx = size / 2f
         val cy = size / 2f
         val out = HashMap<String, Pair<Float, Float>>()
         out[m.optJSONObject("me")?.optString("node_id") ?: ""] = cx to cy
+
+        val byRing = TreeMap<Int, MutableList<String>>()
         val nodes = m.optJSONArray("nodes") ?: return out
-        val rings = mapOf(1 to mutableListOf<String>(), 2 to mutableListOf())
         for (i in 0 until nodes.length()) {
             val n = nodes.getJSONObject(i)
-            rings[if (n.optInt("ring", 1) == 2) 2 else 1]!!.add(n.optString("node_id"))
+            // ring is always >= 1 from Python; anything else reads as inner.
+            byRing.getOrPut(max(1, n.optInt("ring", 1))) { mutableListOf() }
+                .add(n.optString("node_id"))
         }
-        for ((ring, ids) in rings) {
+        if (byRing.isEmpty()) return out
+
+        // Radii spread evenly between an inner and outer circle so even a deep
+        // mesh stays on the canvas; node labels hang ~25 dp below the mark.
+        val rings = byRing.keys.sorted()
+        val inner = size * 0.27f
+        val outer = size * 0.43f
+        for ((index, ring) in rings.withIndex()) {
+            val ids = byRing[ring]!!
             ids.sort()
-            val radius = size * (if (ring == 1) 0.27f else 0.42f)
+            val fraction = if (rings.size == 1) 0.5f else index.toFloat() / (rings.size - 1)
+            val radius = inner + (outer - inner) * fraction
             ids.forEachIndexed { i, id ->
-                // Outer ring starts half a step round so its nodes sit between
-                // the inner ring's, not behind them.
-                val a = -PI / 2 + 2 * PI * (i + if (ring == 2) 0.5 else 0.0) / ids.size
+                val a = -PI / 2 + (if (ring % 2 == 0) 0.0 else PI / ids.size) +
+                    2 * PI * i / ids.size
                 out[id] = (cx + radius * cos(a)).toFloat() to (cy + radius * sin(a)).toFloat()
             }
         }
@@ -261,6 +289,45 @@ class MeshDiagramView(context: Context) : View(context) {
         linePaint.alpha = 255
     }
 
+    /** Dashed lines from this phone, through each relay, to every node reached
+     *  in two or more hops. The relays are Python's relay_path for the node --
+     *  it only names nodes the graph actually routed through -- so a path here
+     *  is always a real one. Nodes whose distance came from the peer table's
+     *  last observation rather than a claim have no known relays, and get no
+     *  line: "via mesh" without a route is honest, a drawn guess is not. */
+    private fun drawRoutingPaths(canvas: Canvas, positions: Map<String, Pair<Float, Float>>,
+                                 m: JSONObject, meId: String) {
+        val nodes = m.optJSONArray("nodes") ?: return
+        val start = positions[meId] ?: return
+
+        // Informational rather than primary: thinner and fainter than the
+        // probable lines, on its own dash so the two never read as one thing.
+        linePaint.color = col(R.color.draw_line)
+        linePaint.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+        linePaint.strokeWidth = dp(1.5f)
+        linePaint.alpha = 140
+
+        for (i in 0 until nodes.length()) {
+            val n = nodes.getJSONObject(i)
+            val pathIds = n.optJSONArray("relay_path") ?: continue
+            if (pathIds.length() == 0) continue
+            routingPath.reset()
+            routingPath.moveTo(start.first, start.second)
+            var complete = true
+            for (j in 0 until pathIds.length()) {
+                val at = positions[pathIds.optString(j)]
+                if (at == null) { complete = false; break }
+                routingPath.lineTo(at.first, at.second)
+            }
+            if (!complete) continue
+            val targetAt = positions[n.optString("node_id")] ?: continue
+            routingPath.lineTo(targetAt.first, targetAt.second)
+            canvas.drawPath(routingPath, linePaint)
+        }
+
+        linePaint.alpha = 255
+    }
+
     private fun drawNode(canvas: Canvas, at: Pair<Float, Float>, label: String, grade: String,
                          age: String, isSelected: Boolean) {
         val r = dp(11f)
@@ -299,12 +366,13 @@ class MeshDiagramView(context: Context) : View(context) {
     }
 
     /** Top-left: one sample line per kind, from Python's list, plus the
-     *  probable-line pattern when those are shown. */
+     *  probable-line pattern when those are shown, and routing path legend. */
     private fun drawLegend(canvas: Canvas, m: JSONObject) {
         val kinds = m.optJSONArray("kinds") ?: return
         var y = dp(14f)
         val x = dp(6f)
         textPaint.textAlign = Paint.Align.LEFT
+        
         for (i in 0 until kinds.length()) {
             val k = kinds.getJSONObject(i)
             val kind = k.optString("kind")
@@ -315,13 +383,25 @@ class MeshDiagramView(context: Context) : View(context) {
             canvas.drawText(k.optString("label"), x + dp(28f), y, textPaint)
             y += dp(15f)
         }
+        
         if (showProbable) {
             linePaint.color = col(R.color.draw_line)
             linePaint.pathEffect = DashPathEffect(floatArrayOf(dp(2f), dp(5f)), 0f)
             linePaint.strokeWidth = dp(1f)
             canvas.drawLine(x, y - dp(4f), x + dp(22f), y - dp(4f), linePaint)
             canvas.drawText("probable", x + dp(28f), y, textPaint)
+            y += dp(15f)
         }
+
+        // Routing paths only get a legend entry when they are actually drawn.
+        if (showRoutingPaths) {
+            linePaint.color = col(R.color.draw_line)
+            linePaint.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+            linePaint.strokeWidth = dp(1.5f)
+            canvas.drawLine(x, y - dp(4f), x + dp(22f), y - dp(4f), linePaint)
+            canvas.drawText("via relays", x + dp(28f), y, textPaint)
+        }
+
         textPaint.textAlign = Paint.Align.CENTER
     }
 

@@ -787,6 +787,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        box.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "Show routing paths through relays"
+            textSize = 13f
+            isChecked = prefs.getBoolean("routing_paths", true)
+            setOnCheckedChangeListener { _, checked ->
+                meshDiagram.showRoutingPaths = checked
+                prefs.edit().putBoolean("routing_paths", checked).apply()
+            }
+        })
+
         meshNote = TextView(this).apply {
             textSize = 12f
             setTextColor(COLOR_IDLE)
@@ -1702,13 +1712,24 @@ class MainActivity : AppCompatActivity() {
     /** One line saying what the picture is, and what it cannot say. */
     private fun renderMeshNote(view: JSONObject) {
         meshNote.setTextColor(COLOR_IDLE)
-        val n = view.optJSONArray("nodes")?.length() ?: 0
-        if (n == 0) {
+        val nodes = view.optJSONArray("nodes")
+        if (nodes == null || nodes.length() == 0) {
             meshNote.text = "No other nodes heard yet."
             return
         }
-        meshNote.text = "Inner ring: heard directly. Outer ring: only reached through " +
-            "others. Probable links are guesses from what other nodes say they hear, LoRa only."
+        // Counted from the same rings the picture draws: inner is first-hand,
+        // outer is reached through claimed relays (mesh_view.py decides).
+        var direct = 0
+        var relayed = 0
+        for (i in 0 until nodes.length()) {
+            if (nodes.getJSONObject(i).optInt("ring", 1) == 1) direct++ else relayed++
+        }
+        val parts = mutableListOf<String>()
+        if (direct > 0) parts.add("$direct directly heard")
+        if (relayed > 0) parts.add("$relayed reached through relays")
+        meshNote.text = if (parts.isEmpty()) "No other nodes heard yet." else
+            "${parts.joinToString(", ")}. Inner ring: first-hand. Outer rings: " +
+                "through other nodes -- dashed lines show the route messages take."
     }
 
     private fun renderMeshList(view: JSONObject) {
